@@ -34,7 +34,7 @@ public static class FanTranslator
 			{
 				name = FanNames.BasicOps.TryGetValue(act, out string b) ? b : ("基本操作#" + act.ToString("X2"));
 			}
-			else if (!FanNames.Actions.TryGetValue((sub, act), out name))
+			else if (!FanNames.Actions.TryGetValue(sub * 1000 + act, out name))
 			{
 				name = "#" + act.ToString("X2");
 			}

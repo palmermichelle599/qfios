@@ -58,8 +58,15 @@ public class TextPage : ContentPage
 		bool binary = !isFan && (_item.Ext == ".dat" || _item.Ext == ".csx" || _item.Ext == ".ca5" || _item.Ext == ".sh5");
 		if (isFan)
 		{
-			byte[] bytes = await HpgData.ReadBytesAsync(_item);
-			_editor.Text = FanTranslator.Translate(bytes);
+			try
+			{
+				byte[] bytes = await HpgData.ReadBytesAsync(_item);
+				_editor.Text = FanTranslator.Translate(bytes);
+			}
+			catch (System.Exception ex)
+			{
+				_editor.Text = "解析 .fan 失败：" + ex.GetType().Name + "\n" + ex.Message;
+			}
 			return;
 		}
 		if (binary)
