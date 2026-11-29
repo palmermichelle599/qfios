@@ -20,30 +20,27 @@ public class ListPage : ContentPage
 	{
 		Title = title;
 		_groups = groups;
-		BackgroundColor = Color.FromArgb("#F6F2EA");
+		BackgroundColor = Color.FromArgb("#EEF2F7");
 
-		_search = new SearchBar { Placeholder = "搜索名称…", Margin = new Thickness(10, 6) };
+		_search = new SearchBar
+		{
+			Placeholder = "搜索名称…",
+			Margin = new Thickness(10, 6),
+			BackgroundColor = Colors.White
+		};
 		_search.TextChanged += delegate { ApplyFilter(); };
 
 		_list = new CollectionView
 		{
-			ItemTemplate = new DataTemplate(delegate
-			{
-				Label name = new Label { FontSize = 15, TextColor = Color.FromArgb("#3A2E2A") };
-				name.SetBinding(Label.TextProperty, "Name");
-				Label size = new Label { FontSize = 11, TextColor = Color.FromArgb("#9A8F80") };
-				VerticalStackLayout cell = new VerticalStackLayout { Padding = new Thickness(14, 10), Spacing = 2 };
-				cell.Children.Add(name);
-				cell.Children.Add(size);
-				return new ViewCell { View = cell };
-			}),
+			BackgroundColor = Colors.White,
+			ItemTemplate = new DataTemplate(delegate { return Cell(); }),
 			SelectionMode = SelectionMode.Single
 		};
 		_list.SelectionChanged += async delegate
 		{
 			HpgItem item = _list.SelectedItem as HpgItem;
 			_list.SelectedItem = null;
-			if (item != null && Navigation != null)
+			if (item != null)
 			{
 				await Navigation.PushAsync(new TextPage(item));
 			}
@@ -55,11 +52,43 @@ public class ListPage : ContentPage
 			{
 				new RowDefinition { Height = GridLength.Auto },
 				new RowDefinition { Height = GridLength.Star }
-			}
+			},
+			Padding = new Thickness(0, 0, 0, 0)
 		};
 		grid.Add(_search, 0, 0);
 		grid.Add(_list, 0, 1);
 		Content = grid;
+	}
+
+	private static View Cell()
+	{
+		Grid g = new Grid
+		{
+			Padding = new Thickness(16, 12),
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = 14 }
+			}
+		};
+		VerticalStackLayout txt = new VerticalStackLayout { Spacing = 2 };
+		Label name = new Label { FontSize = 15, TextColor = Color.FromArgb("#1F2A36") };
+		name.SetBinding(Label.TextProperty, "Name");
+		Label size = new Label { FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
+		size.SetBinding(Label.TextProperty, "Size", stringFormat: "{0} 字节");
+		txt.Children.Add(name);
+		txt.Children.Add(size);
+		Label arrow = new Label
+		{
+			Text = "›",
+			FontSize = 20,
+			TextColor = Color.FromArgb("#B8C4D2"),
+			VerticalOptions = LayoutOptions.Center,
+			HorizontalOptions = LayoutOptions.End
+		};
+		g.Add(txt, 0, 0);
+		g.Add(arrow, 1, 0);
+		return g;
 	}
 
 	protected override async void OnAppearing()
@@ -67,8 +96,15 @@ public class ListPage : ContentPage
 		base.OnAppearing();
 		if (_all.Count == 0)
 		{
-			_all.AddRange(await HpgData.GetGroupAsync(_groups));
-			ApplyFilter();
+			try
+			{
+				_all.AddRange(await HpgData.GetGroupAsync(_groups));
+				ApplyFilter();
+			}
+			catch (Exception ex)
+			{
+				await DisplayAlertAsync("读取失败", ex.Message, "好");
+			}
 		}
 	}
 
