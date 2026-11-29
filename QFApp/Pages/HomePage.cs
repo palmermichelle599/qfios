@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
@@ -20,7 +19,6 @@ public class HomePage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(0, 6, 0, 24) };
-
 		root.Children.Add(new Label
 		{
 			Text = "清风逍遥",
@@ -38,28 +36,22 @@ public class HomePage : ContentPage
 		root.Children.Add(Row("📅", "分组功能", "窗口6：公式分组/同位提取", delegate { NotReady("分组功能"); }));
 		root.Children.Add(Row("📐", "方案设计", "窗口7：多步方案设计与管理", delegate
 		{
-			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组/各类"));
+			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组"));
 		}));
 		root.Children.Add(Row("🎲", "随机公式", "窗口8：随机生成公式库", delegate { NotReady("随机公式"); }));
-
-		root.Children.Add(new Label
-		{
-			Text = "数据",
-			FontSize = 13,
-			TextColor = SubColor,
-			Margin = new Thickness(24, 14, 0, 2)
-		});
-		root.Children.Add(Row("🧮", "分公式", "F000期 ~ 分公式文本", delegate
-		{
-			_ = Navigation.PushAsync(new ListPage("分公式", HpgData.GroupAttr));
-		}));
-		root.Children.Add(Row("🏆", "开奖数据", "香港彩 / 新澳门记录", delegate
+		root.Children.Add(Row("📜", "Lua脚本", "窗口9：编写运行 Lua 脚本", delegate { NotReady("Lua脚本"); }));
+		root.Children.Add(Row("🎨", "主题外观", "Flutter 默认", delegate { NotReady("主题外观"); }));
+		root.Children.Add(Row("🎱", "开奖数据", "香港 / 新澳门 历史开奖（只读）", delegate
 		{
 			_ = Navigation.PushAsync(new ListPage("开奖数据", HpgData.GroupRecord));
 		}));
-		root.Children.Add(Row("🧩", "参数与固定号码", "参数选择 / 固定号码", delegate
+		root.Children.Add(Row("⚙️", "设置逍遥自定义属性", "大年初一变肖（固定）、自定义属性库（368 条）", delegate
 		{
-			_ = Navigation.PushAsync(new ListPage("参数与固定号码", HpgData.GroupFormula, HpgData.GroupMagic));
+			_ = Navigation.PushAsync(new ListPage("自定义属性", HpgData.GroupMagic));
+		}));
+		root.Children.Add(Row("📏", "设置逍遥自定义参数", "自定参数（108 条，7 位置元素：一X~六X、特X）", delegate
+		{
+			_ = Navigation.PushAsync(new ListPage("自定义参数", HpgData.GroupFormula));
 		}));
 
 		Content = new ScrollView { Content = root };
@@ -101,26 +93,13 @@ public class HomePage : ContentPage
 			HeightRequest = 38,
 			VerticalOptions = LayoutOptions.Center
 		};
-		iconBox.Content = new Label
-		{
-			Text = icon,
-			FontSize = 20,
-			HorizontalOptions = LayoutOptions.Center,
-			VerticalOptions = LayoutOptions.Center
-		};
+		iconBox.Content = new Label { Text = icon, FontSize = 20, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center };
 
 		VerticalStackLayout txt = new VerticalStackLayout { Spacing = 3, VerticalOptions = LayoutOptions.Center };
 		txt.Children.Add(new Label { Text = title, FontSize = 17, TextColor = TitleColor });
 		txt.Children.Add(new Label { Text = desc, FontSize = 12, TextColor = SubColor });
 
-		Label arrow = new Label
-		{
-			Text = "›",
-			FontSize = 22,
-			TextColor = Color.FromArgb("#C3CEDA"),
-			VerticalOptions = LayoutOptions.Center,
-			HorizontalOptions = LayoutOptions.End
-		};
+		Label arrow = new Label { Text = "›", FontSize = 22, TextColor = Color.FromArgb("#C3CEDA"), VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.End };
 
 		g.Add(iconBox, 0, 0);
 		g.Add(txt, 1, 0);
