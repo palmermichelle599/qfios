@@ -70,4 +70,15 @@ public static class HpgData
 			return await reader.ReadToEndAsync();
 		}
 	}
+
+	public static async Task<byte[]> ReadBytesAsync(HpgItem item)
+	{
+		string path = "qf/" + item.Id + item.Ext;
+		using (System.IO.Stream stream = await FileSystem.OpenAppPackageFileAsync(path))
+		using (System.IO.MemoryStream ms = new System.IO.MemoryStream())
+		{
+			await stream.CopyToAsync(ms);
+			return ms.ToArray();
+		}
+	}
 }

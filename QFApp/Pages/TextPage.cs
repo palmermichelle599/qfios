@@ -54,7 +54,14 @@ public class TextPage : ContentPage
 		{
 			return;
 		}
-		bool binary = _item.Ext == ".fan" || _item.Ext == ".dat" || _item.Ext == ".csx" || _item.Ext == ".ca5" || _item.Ext == ".sh5";
+		bool isFan = _item.Ext == ".fan";
+		bool binary = !isFan && (_item.Ext == ".dat" || _item.Ext == ".csx" || _item.Ext == ".ca5" || _item.Ext == ".sh5");
+		if (isFan)
+		{
+			byte[] bytes = await HpgData.ReadBytesAsync(_item);
+			_editor.Text = FanTranslator.Translate(bytes);
+			return;
+		}
 		if (binary)
 		{
 			_editor.Text = "（二进制文件，暂不支持预览）\n\n" + _item.Rel + "\n" + _item.Size + " 字节";
