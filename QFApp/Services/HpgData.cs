@@ -53,6 +53,11 @@ public static class HpgData
 		return _cache;
 	}
 
+	public static async Task<List<HpgItem>> GetAllAsync()
+	{
+		return (await GetManifestAsync()).Items;
+	}
+
 	public static async Task<List<HpgItem>> GetGroupAsync(params string[] groups)
 	{
 		HpgManifest manifest = await GetManifestAsync();

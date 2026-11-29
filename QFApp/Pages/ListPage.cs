@@ -11,15 +11,31 @@ namespace QFApp.Pages;
 
 public class ListPage : ContentPage
 {
-	private readonly string[] _groups;
-	private readonly List<HpgItem> _all = new List<HpgItem>();
-	private readonly CollectionView _list;
-	private readonly SearchBar _search;
+	private string[] _groups;
+	private string _prefix;
+	private bool _prefixMode;
+	private List<HpgItem> _all = new List<HpgItem>();
+	private CollectionView _list;
+	private SearchBar _search;
+
+	public ListPage(string title, string prefix, bool prefixMode)
+		{
+		Title = title;
+		_groups = new string[0];
+		_prefix = prefix;
+		_prefixMode = prefixMode;
+		Build();
+	}
 
 	public ListPage(string title, params string[] groups)
 	{
 		Title = title;
 		_groups = groups;
+		Build();
+	}
+
+	private void Build()
+	{
 		BackgroundColor = Color.FromArgb("#EEF2F7");
 
 		_search = new SearchBar
@@ -98,7 +114,15 @@ public class ListPage : ContentPage
 		{
 			try
 			{
-				_all.AddRange(await HpgData.GetGroupAsync(_groups));
+				if (_prefixMode)
+				{
+					System.Collections.Generic.List<HpgItem> all = await HpgData.GetAllAsync();
+					_all.AddRange(all.Where((HpgItem x) => (x.Rel ?? "").Replace('\\', '/').StartsWith(_prefix + "/", StringComparison.Ordinal)));
+				}
+				else
+				{
+					_all.AddRange(await HpgData.GetGroupAsync(_groups));
+				}
 				ApplyFilter();
 			}
 			catch (Exception ex)

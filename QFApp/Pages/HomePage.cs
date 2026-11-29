@@ -45,7 +45,7 @@ public class HomePage : ContentPage
 		VerticalStackLayout rows = new VerticalStackLayout { Spacing = 0 };
 		rows.Children.Add(Row("📑", "方案组", "328 个 .fan 方案", delegate
 		{
-			_ = Navigation.PushAsync(new ListPage("方案组", HpgData.GroupPlan));
+			_ = _ = Navigation.PushAsync(new FolderPage("方案组", "方案组/各类"));
 		}));
 		rows.Children.Add(Divider());
 		rows.Children.Add(Row("🧮", "分公式", "F000期 ~ 分公式文本", delegate
