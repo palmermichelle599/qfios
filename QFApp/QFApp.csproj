@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 正式构建：net10.0-ios（GitHub Actions macOS runner）
+         Windows 本地编译校验：dotnet build -p:LocalCheck=true -->
+    <TargetFrameworks>net10.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(LocalCheck)' == 'true'">net10.0</TargetFrameworks>
+    <UseMaui Condition="'$(LocalCheck)' != 'true'">true</UseMaui>
+    <SingleProject Condition="'$(LocalCheck)' != 'true'">true</SingleProject>
+
+    <OutputType Condition="'$(LocalCheck)' == 'true'">Library</OutputType>
+    <OutputType Condition="'$(LocalCheck)' != 'true'">Exe</OutputType>
+    <RootNamespace>QFApp</RootNamespace>
+    <AssemblyName>QFApp</AssemblyName>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <ApplicationTitle>清风逍遥</ApplicationTitle>
+    <ApplicationId>com.palmermichelle599.qf</ApplicationId>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
+
+    <!-- CI 的 Xcode 小版本经常和 .NET iOS SDK 对不上，跳过精确校验 -->
+    <ValidateXcodeVersion>false</ValidateXcodeVersion>
+    <MtouchLink Condition="'$(LocalCheck)' != 'true'">SdkOnly</MtouchLink>
+    <NoWarn>$(NoWarn);CS0067;CS0169;CS0414;CS0649;CS1998;CS8618;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LocalCheck)' == 'true'">
+    <Compile Remove="Platforms\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LocalCheck)' != 'true'">
+    <MauiIcon Include="Resources\AppIcon\appicon.png" Color="#B71C1C" />
+  </ItemGroup>
+
+</Project>
