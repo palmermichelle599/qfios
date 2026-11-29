@@ -9,8 +9,8 @@ namespace QFApp.Pages;
 
 public class HomePage : ContentPage
 {
-	private static readonly Color BarColor = Color.FromArgb("#0B4F8A");
-	private static readonly Color PageColor = Color.FromArgb("#EEF2F7");
+	private static readonly Color BarColor = Color.FromArgb("#0E6E6E");
+	private static readonly Color PageColor = Color.FromArgb("#EEF4F3");
 	private static readonly Color TextColor = Color.FromArgb("#1F2A36");
 	private static readonly Color SubColor = Color.FromArgb("#7C8A99");
 
@@ -23,7 +23,13 @@ public class HomePage : ContentPage
 		Grid bar = new Grid { BackgroundColor = BarColor, HeightRequest = 96, Padding = new Thickness(18, 0) };
 		VerticalStackLayout barText = new VerticalStackLayout { VerticalOptions = LayoutOptions.Center, Spacing = 2 };
 		barText.Children.Add(new Label { Text = "清风逍遥", FontSize = 22, FontAttributes = FontAttributes.Bold, TextColor = Colors.White });
-		barText.Children.Add(new Label { Text = "iOS 数据版 · 方案可读", FontSize = 12, TextColor = Color.FromArgb("#CFE0F0") });
+		barText.Children.Add(new Label { Text = "iOS 数据版 · 方案可读", FontSize = 12, TextColor = Color.FromArgb("#CDE7E4") });
+		bar.ColumnDefinitions.Add(new ColumnDefinition { Width = 48 });
+		bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Image logo = new Image { Source = "logo.png", WidthRequest = 44, HeightRequest = 44, VerticalOptions = LayoutOptions.Center, Aspect = Aspect.AspectFit };
+		bar.SetColumn(logo, 0);
+		bar.SetColumn(barText, 1);
+		bar.Children.Add(logo);
 		bar.Children.Add(barText);
 
 		// 分组卡片
