@@ -83,6 +83,7 @@ public class ListPage : ContentPage
 			Padding = new Thickness(16, 12),
 			ColumnDefinitions =
 			{
+				new ColumnDefinition { Width = 30 },
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = 14 }
 			}
@@ -91,9 +92,10 @@ public class ListPage : ContentPage
 		Label name = new Label { FontSize = 15, TextColor = Color.FromArgb("#1F2A36") };
 		name.SetBinding(Label.TextProperty, "Name");
 		Label size = new Label { FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
-		size.SetBinding(Label.TextProperty, "Size", stringFormat: "{0} 字节");
+		size.SetBinding(Label.TextProperty, "SizeText");
 		txt.Children.Add(name);
 		txt.Children.Add(size);
+		Label icon = new Label { Text = "📄", FontSize = 18, VerticalOptions = LayoutOptions.Center };
 		Label arrow = new Label
 		{
 			Text = "›",
@@ -102,8 +104,10 @@ public class ListPage : ContentPage
 			VerticalOptions = LayoutOptions.Center,
 			HorizontalOptions = LayoutOptions.End
 		};
-		g.Add(txt, 0, 0);
-		g.Add(arrow, 1, 0);
+		g.Add(icon, 0, 0);
+		Grid.SetColumnSpan(txt, 1);
+		g.Add(txt, 1, 0);
+		g.Add(arrow, 2, 0);
 		return g;
 	}
 

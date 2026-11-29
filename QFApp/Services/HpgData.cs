@@ -15,6 +15,14 @@ public class HpgItem
 	public string Rel { get; set; }
 	public string Group { get; set; }
 	public long Size { get; set; }
+
+	public string SizeText
+	{
+		get
+		{
+			return Size >= 1024 ? (Size / 1024.0).ToString("0.0") + " KB" : Size + " 字节";
+		}
+	}
 }
 
 public class HpgManifest
