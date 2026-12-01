@@ -1621,31 +1621,19 @@ internal static class XyFanganOps
 		int dir = XyW2Engine.NormDir(ctx.Dir);
 		sb.Append("方向：").Append(XyW2Engine.DirName(dir)).Append("，记录 ").Append(records.Count).Append(" 条\n\n");
 
-		int ok = 0;
-		long[] periods = new long[55];
-		long[] times = new long[55];
+		// 真正送进数据中心（SendDataCeterDuoqi 58191：先清空再整表）
+		XyDataCenter dc = XyDataCenter.Global;
+		dc.AttachDrawRows(ctx.Rows);
+		List<XyDcPeriod> list = new List<XyDcPeriod>();
 		foreach (XyFanResultText.Record r in records)
 		{
-			XyZhu z = r.Zhu;
-			if (z == null || z.F[XyZhu.FieldType] < 0) continue;
-			ok++;
-			for (int i = 1; i <= 49; i++)
-			{
-				if (z.F[i] <= 0) continue;
-				periods[i]++;
-				times[i] += z.F[i];
-			}
+			if (r.Zhu == null || r.Zhu.F[XyZhu.FieldType] < 0) continue;
+			list.Add(XyDcPeriod.FromZhu(r.Zhu, r.Pos, dir, "", ctx.Rows));
 		}
-		sb.Append("送进数据中心的记录 ").Append(ok).Append(" 条。\n");
-		sb.Append("号码  出现期数  累计次数  平均\n");
-		for (int i = 1; i <= 49; i++)
-		{
-			if (periods[i] == 0) continue;
-			double avg = (double)times[i] / periods[i];
-			sb.Append(i.ToString("00")).Append("    ").Append(periods[i]).Append(" 期    ")
-			  .Append(times[i]).Append(" 次    ").Append(avg.ToString("0.00")).Append('\n');
-		}
-		sb.Append("\n（数据中心本体 g_xiazhuDA1Cpu / SendDataCeterDuoqi 待移植，这里输出的是要送进去的那张表。）\n");
+		int sent = dc.SendDuoqi(list);
+		sb.Append("送进数据中心的记录 ").Append(sent).Append(" 条。\n\n");
+		sb.Append(dc.Summary());
+		sb.Append(dc.Show());
 		return sb.ToString();
 	}
 }
