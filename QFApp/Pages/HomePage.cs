@@ -153,11 +153,11 @@ public class HomePage : ContentPage
 
 		root.Children.Add(Section("计算"));
 		root.Children.Add(Row("🔍", "公式查询", "窗口1 · X 期内命中 Y 期 / 级别挑选", delegate { Open("query"); }));
-		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { Open("verify"); }));
-		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { Open("batch"); }));
-		root.Children.Add(Row("📊", "号码统计", "窗口4 · 属性号码统计分析", delegate { Open("stats"); }));
-		root.Children.Add(Row("🧩", "结果综合", "窗口5 · 多窗口结果综合提取", delegate { Open("synth"); }));
-		root.Children.Add(Row("📅", "分组功能", "窗口6 · 公式分组 / 同位提取", delegate { Open("group"); }));
+		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { _ = Navigation.PushAsync(new VerifyPage()); }));
+		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { _ = Navigation.PushAsync(new BatchPage()); }));
+		root.Children.Add(Row("📊", "号码统计", "窗口4 · 属性号码统计分析", delegate { _ = Navigation.PushAsync(new StatsPage()); }));
+		root.Children.Add(Row("🧩", "结果综合", "窗口5 · 多窗口结果综合提取", delegate { _ = Navigation.PushAsync(new SynthPage()); }));
+		root.Children.Add(Row("📅", "分组功能", "窗口6 · 公式分组 / 同位提取", delegate { _ = Navigation.PushAsync(new GroupPage()); }));
 
 		root.Children.Add(Section("方案与公式"));
 		root.Children.Add(Row("📐", "方案设计", "窗口7 · 方案文件（XY/方案组）", delegate
@@ -165,8 +165,8 @@ public class HomePage : ContentPage
 			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组"));
 		}));
 		root.Children.Add(Row("🛠", "方案运算", "窗口7 · 按 .fan 逐步执行 / 目录连算", delegate { Open("fangan"); }));
-		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { Open("random"); }));
-		root.Children.Add(Row("📜", "Lua 脚本", "窗口9 · 编写运行 Lua 脚本", delegate { NotReady("Lua 脚本"); }, "即将开放"));
+		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { _ = Navigation.PushAsync(new RandomPage()); }));
+		root.Children.Add(Row("📜", "方案脚本", "窗口9 · 脚本编辑与执行", delegate { _ = Navigation.PushAsync(new LuaPage()); }));
 
 		root.Children.Add(Section("数据与设置"));
 		root.Children.Add(Row("🎱", "开奖数据", "全部历史记录（只读）", delegate

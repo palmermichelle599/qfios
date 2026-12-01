@@ -175,6 +175,11 @@ public class WorkbenchPage : ContentPage
 			int i = win.SelectedIndex;
 			if (i < 0 || i >= modes.Length) return;
 			if (modes[i] == _mode) return;
+			if (modes[i] == "verify") { _ = Navigation.PushAsync(new VerifyPage()); return; }
+			if (modes[i] == "batch") { _ = Navigation.PushAsync(new BatchPage()); return; }
+			if (modes[i] == "stats") { _ = Navigation.PushAsync(new StatsPage()); return; }
+			if (modes[i] == "synth") { _ = Navigation.PushAsync(new SynthPage()); return; }
+			if (modes[i] == "group") { _ = Navigation.PushAsync(new GroupPage()); return; }
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		root.Children.Add(win);

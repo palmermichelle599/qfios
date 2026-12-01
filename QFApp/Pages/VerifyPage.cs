@@ -1,0 +1,386 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Graphics;
+using QFApp.Services;
+
+namespace QFApp.Pages;
+
+/// <summary>
+/// 窗口2 · 公式验证 —— 版式照清风逍遥：
+///   公式输入框（右上角 行数 / ⛶ / ⋮）
+///   Σ 共 N 条公式        数据大时可暂停/中断
+///   验证期数 ▾ | 期数 | 方向 ▾ | 左界 | 右界
+///   参数A | 参数B | 功能选择 ▾ | [执行]
+///   验证结果（⛶ / ⋮）→ 共验证 N 条公式，耗时 X 毫秒 + 每条公式的逐期明细
+/// </summary>
+public class VerifyPage : ContentPage
+{
+	private static readonly Color PageColor = Color.FromArgb("#F3F5F7");
+	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
+	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
+
+	private readonly Editor _input = new Editor
+	{
+		Placeholder = "[L肖位类]平五码+…  每行一条公式",
+		HeightRequest = 130,
+		FontSize = 13,
+		BackgroundColor = Colors.White
+	};
+	private readonly Label _count = new Label { Text = "Σ 共 0 条公式", FontSize = 12, TextColor = TitleColor };
+	private readonly Label _lines = new Label { Text = "0行", FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
+	private readonly Picker _period = new Picker { Title = "验证期数", WidthRequest = 120 };
+	private readonly Entry _terms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
+	private readonly Picker _dir = new Picker { Title = "方向", WidthRequest = 100 };
+	private readonly Entry _left = new Entry { Text = "0", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
+	private readonly Entry _right = new Entry { Text = "0", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
+	private readonly Entry _paramA = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
+	private readonly Entry _paramB = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
+	private readonly Picker _func = new Picker { Title = "功能选择", WidthRequest = 130 };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
+	private Grid _resultBox;
+	private Border _formBox;
+
+	public VerifyPage()
+	{
+		Title = "公式验证 窗口2";
+		BackgroundColor = PageColor;
+
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
+
+		// 顶部窗口切换
+		Picker win = new Picker { Title = "切换窗口", FontSize = 13 };
+		string[] modes = { "query", "verify", "batch", "stats", "synth", "group", "fangan", "random", "lua" };
+		string[] names =
+		{
+			"公式查询 窗口1", "公式验证 窗口2", "批量计算 窗口3", "号码统计 窗口4",
+			"结果综合 窗口5", "分组功能 窗口6", "方案设计 窗口7", "随机公式 窗口8", "方案脚本 窗口9"
+		};
+		foreach (string n in names) win.Items.Add(n);
+		win.SelectedIndex = 1;
+		win.SelectedIndexChanged += delegate
+		{
+			int i = win.SelectedIndex;
+			if (i == 1 || i < 0) return;
+			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
+		};
+		root.Children.Add(win);
+
+		// 公式输入框
+		Border inBox = new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E8ECF1"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = new Thickness(10)
+		};
+		VerticalStackLayout inIn = new VerticalStackLayout { Spacing = 6 };
+		Grid inHead = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		inHead.Add(new Label { Text = "📄 公式输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		inHead.Add(_lines, 1, 0);
+		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 200 ? 130 : 320; };
+		inHead.Add(inEx, 2, 0);
+		Button more = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		more.Clicked += delegate { _ = ShowMenu(); };
+		inHead.Add(more, 2, 0);
+		inIn.Children.Add(inHead);
+		inIn.Children.Add(_input);
+		inBox.Content = inIn;
+		_formBox = inBox;
+		root.Children.Add(inBox);
+
+		// 条数
+		Grid cntRow = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		cntRow.Add(_count, 0, 0);
+		Label tip = new Label { Text = "数据大时可暂停/中断", FontSize = 11, TextColor = Color.FromArgb("#B9C4BE"), VerticalOptions = LayoutOptions.Center };
+		cntRow.Add(tip, 1, 0);
+		root.Children.Add(cntRow);
+
+		// 验证期数 / 期数 / 方向 / 左右界
+		Grid r1 = new Grid { ColumnSpacing = 6 };
+		for (int i = 0; i < 5; i++) r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		r1.Add(F("验证期数", _period), 0, 0);
+		r1.Add(F("期数", _terms), 1, 0);
+		r1.Add(F("方向", _dir), 2, 0);
+		r1.Add(F("左界", _left), 3, 0);
+		r1.Add(F("右界", _right), 4, 0);
+		root.Children.Add(r1);
+
+		// 参数A / 参数B / 功能选择 / 执行
+		Grid r2 = new Grid { ColumnSpacing = 6 };
+		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		r2.Add(F("参数A", _paramA), 0, 0);
+		r2.Add(F("参数B", _paramB), 1, 0);
+		r2.Add(F("功能选择", _func), 2, 0);
+		Button run = new Button
+		{
+			Text = "执行",
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White,
+			CornerRadius = 10,
+			WidthRequest = 84,
+			HeightRequest = 40,
+			VerticalOptions = LayoutOptions.End
+		};
+		run.Clicked += delegate { _ = ExecuteAsync(); };
+		r2.Add(run, 3, 0);
+		root.Children.Add(r2);
+
+		// 验证结果
+		Border outBox = new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E8ECF1"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = new Thickness(10)
+		};
+		VerticalStackLayout outIn = new VerticalStackLayout { Spacing = 6 };
+		Grid outHead = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		outHead.Add(new Label { Text = "✅ 验证结果", FontSize = 12, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		Button ex = new Button { Text = "⛶", FontSize = 15, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		ex.Clicked += delegate { _formBox.IsVisible = !_formBox.IsVisible; };
+		outHead.Add(ex, 1, 0);
+		Button om = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		om.Clicked += delegate { _ = ShowResultMenu(); };
+		outHead.Add(om, 2, 0);
+		outIn.Children.Add(outHead);
+		outIn.Children.Add(_hint);
+		outIn.Children.Add(_out);
+		outBox.Content = outIn;
+		root.Children.Add(outBox);
+
+		Content = new ScrollView { Content = root };
+
+		// 初始化
+		_func.Items.Add("验证");
+		_func.Items.Add("球模验证");
+		_func.Items.Add("定位验证");
+		_func.Items.Add("批量验证");
+		_func.Items.Add("球模批量验证");
+		_func.Items.Add("定位批量验证");
+		_func.Items.Add("公式挑选(1)");
+		_func.Items.Add("公式变异(2)");
+		_func.SelectedIndex = 3;   // 默认批量验证（原版这次就是批量验证）
+
+		_dir.Items.Add("特别号");
+		_dir.Items.Add("平码一");
+		_dir.Items.Add("平码二");
+		_dir.Items.Add("平码三");
+		_dir.Items.Add("平码四");
+		_dir.Items.Add("平码五");
+		_dir.Items.Add("平码六");
+		_dir.SelectedIndex = 0;
+
+		_input.TextChanged += delegate { UpdateCount(); };
+	}
+
+	private static View F(string label, View control)
+	{
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 2 };
+		v.Children.Add(new Label { Text = label, FontSize = 11, TextColor = SubColor });
+		v.Children.Add(control);
+		return v;
+	}
+
+	private int CurDir
+	{
+		get
+		{
+			int i = _dir.SelectedIndex;
+			return i <= 0 ? 6 : i - 1;
+		}
+	}
+
+	private void UpdateCount()
+	{
+		int n = 0;
+		foreach (string raw in (_input.Text ?? "").Replace("\r", "").Split('\n'))
+		{
+			string s = raw.Trim();
+			if (s.Length == 0 || s.StartsWith("#")) continue;
+			if (s.IndexOf("类]", StringComparison.Ordinal) >= 0 || s.IndexOf('+') >= 0) n++;
+		}
+		_count.Text = "Σ 共 " + n + " 条公式";
+		_lines.Text = ((_input.Text ?? "").Replace("\r", "").Split('\n').Length) + "行";
+	}
+
+	protected override async void OnAppearing()
+	{
+		base.OnAppearing();
+		if (DrawStore.Rows.Count == 0)
+		{
+			await DrawStore.LoadAsync(false);
+		}
+		FillPeriods();
+		UpdateCount();
+	}
+
+	private void FillPeriods()
+	{
+		_period.Items.Clear();
+		List<Draw> rows = DrawStore.Rows;
+		if (rows.Count == 0) return;
+		int from = Math.Max(0, rows.Count - 60);
+		for (int i = from; i < rows.Count; i++)
+		{
+			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
+		}
+		_period.SelectedIndex = _period.Items.Count - 1;
+	}
+
+	private async System.Threading.Tasks.Task ExecuteAsync()
+	{
+		if (DrawStore.Rows.Count == 0)
+		{
+			await DisplayAlert("提示", "开奖记录还没载入。", "好");
+			return;
+		}
+		string text = _input.Text ?? "";
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(text, out bad);
+		if (list.Count == 0)
+		{
+			await DisplayAlert("提示", "公式输入框里还没有公式。", "好");
+			return;
+		}
+
+		int total = DrawStore.Rows.Count;
+		int baseFrom = Math.Max(0, total - 60);
+		int end = _period.SelectedIndex >= 0 ? Math.Min(total - 1, baseFrom + _period.SelectedIndex) : total - 1;
+		int terms = ParseInt(_terms.Text, 10);
+		if (terms < 1) terms = 1;
+
+		List<XyVerify.Row> rows = new List<XyVerify.Row>(total);
+		foreach (Draw d in DrawStore.Rows)
+		{
+			int y;
+			int.TryParse(d.Date.Substring(0, 4), out y);
+			rows.Add(new XyVerify.Row { Year = y, Period = d.Period, Balls = d.Balls });
+		}
+
+		Stopwatch sw = Stopwatch.StartNew();
+		StringBuilder sb = new StringBuilder();
+		int dir = CurDir;
+		HashSet<int> dirs = new HashSet<int> { dir };
+		int left = ParseInt(_left.Text, 0);
+		int right = ParseInt(_right.Text, 0);
+		string func = _func.SelectedIndex >= 0 ? (_func.Items[_func.SelectedIndex] ?? "验证") : "验证";
+
+		XyVerify.Mode mode = XyVerify.Mode.Xiaoyao;
+		if (func == "球模验证" || func == "球模批量验证") mode = XyVerify.Mode.Qiumo;
+		else if (func == "定位验证" || func == "定位批量验证") mode = XyVerify.Mode.Dingwei;
+
+		try
+		{
+			if (func == "公式挑选(1)" || func == "公式变异(2)")
+			{
+				XyFuncContext ctx0 = new XyFuncContext
+				{
+					Input = text,
+					Rows = rows,
+					EndIndex = end,
+					Terms = terms,
+					Dir = dir,
+					ParamA = ParseInt(_paramA.Text, 0),
+					ParamB = ParseInt(_paramB.Text, 0),
+					ParamAText = _paramA.Text ?? "",
+					ParamBText = _paramB.Text ?? "",
+					Left = left,
+					Right = right,
+				};
+				sb.Append(XyFuncRegistry.Run(func.Replace("(1)", "").Replace("(2)", ""), ctx0) ?? "");
+			}
+			else
+			{
+				foreach (FormulaParser.Formula f in list)
+				{
+					sb.Append(XyVerify.Run(f, rows, end, terms, dirs, mode, left, right).Text);
+					sb.Append('\n');
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			sb.Append("执行出错：").Append(ex.Message);
+		}
+		sw.Stop();
+
+		_hint.Text = "共验证 " + list.Count + " 条公式，耗时 " + sw.ElapsedMilliseconds + " 毫秒";
+		_out.Text = sb.ToString();
+	}
+
+	private async System.Threading.Tasks.Task ShowResultMenu()
+	{
+		string pick = await DisplayActionSheet("结果操作", "取消", null, "复制全部", "另存为", "清除结果");
+		if (pick == null || pick == "取消") return;
+		try
+		{
+			if (pick == "复制全部")
+			{
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_out.Text ?? "");
+			}
+			else if (pick == "另存为")
+			{
+				XyDirs.Ensure();
+				string path = System.IO.Path.Combine(XyDirs.Root, "验证_" + DateTime.Now.ToString("MMdd_HHmmss") + ".txt");
+				await System.IO.File.WriteAllTextAsync(path, _hint.Text + "\n" + (_out.Text ?? ""));
+				await DisplayAlert("已另存为", path, "好");
+			}
+			else if (pick == "清除结果")
+			{
+				_out.Text = "";
+				_hint.Text = "";
+			}
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("失败", ex.Message, "好");
+		}
+	}
+
+	private async System.Threading.Tasks.Task ShowMenu()
+	{
+		string pick = await DisplayActionSheet("输入框", "取消", null, "清空", "粘贴");
+		if (pick == "清空") _input.Text = "";
+	}
+
+	private static int ParseInt(string s, int def)
+	{
+		int v;
+		return int.TryParse((s ?? "").Trim(), out v) ? v : def;
+	}
+}
