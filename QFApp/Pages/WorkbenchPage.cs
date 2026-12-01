@@ -22,8 +22,7 @@ public class WorkbenchPage : ContentPage
 	private static List<int[]> _pool;
 
 	private readonly string _mode;
-	private readonly Picker _from = new Picker { Title = "起始期" };
-	private readonly Picker _to = new Picker { Title = "结束期" };
+	private readonly Entry _termsN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 80 };
 	private readonly Entry _groupSize = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
 	private readonly Entry _minCount = new Entry { Text = "3", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
 	private readonly Entry _topN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
@@ -137,9 +136,11 @@ public class WorkbenchPage : ContentPage
 		((HorizontalStackLayout)_paramBRow).Children.Add(_paramB);
 		form.Children.Add(_paramARow);
 		form.Children.Add(_paramBRow);
-		form.Children.Add(new Label { Text = "期次范围", FontSize = 13, TextColor = SubColor });
-		form.Children.Add(_from);
-		form.Children.Add(_to);
+		form.Children.Add(new Label { Text = "查询期数（从最新一期往前算）", FontSize = 13, TextColor = SubColor });
+		HorizontalStackLayout termRow = new HorizontalStackLayout { Spacing = 8 };
+		termRow.Children.Add(_termsN);
+		termRow.Children.Add(new Label { Text = "期", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		form.Children.Add(termRow);
 
 		Grid nums = new Grid
 		{
@@ -266,23 +267,9 @@ public class WorkbenchPage : ContentPage
 
 	private void FillPickers(List<Draw> rows)
 	{
-		_from.Items.Clear();
-		_to.Items.Clear();
-		int from = Math.Max(0, rows.Count - 60);
-		for (int i = from; i < rows.Count; i++)
-		{
-			_from.Items.Add(rows[i].Label);
-			_to.Items.Add(rows[i].Label);
-		}
-		_from.SelectedIndex = _from.Items.Count - 1;
-		_to.SelectedIndex = _to.Items.Count - 1;
+		// 原版只有「查询期数」，从最新一期往前算，不需要起始/结束期
 	}
 
-	private int AbsIndex(Picker p)
-	{
-		int from = Math.Max(0, DrawStore.Rows.Count - 60);
-		return from + Math.Max(0, p.SelectedIndex);
-	}
 
 	private static List<FormulaParser.Formula> ToFormulas(List<int[]> pool)
 	{
@@ -379,13 +366,16 @@ public class WorkbenchPage : ContentPage
 			await DisplayAlertAsync("提示", "开奖记录还没载入。", "好");
 			return;
 		}
-		int a = Math.Min(AbsIndex(_from), AbsIndex(_to));
-		int b = Math.Max(AbsIndex(_from), AbsIndex(_to));
+		// 原版口径：一个「查询期数 N」，从最新一期往前算 N 期
+		int nTerms = ParseInt(_termsN.Text, 10);
+		if (nTerms < 1) nTerms = 1;
+		int b = DrawStore.Rows.Count - 1;
+		int a = Math.Max(0, b - nTerms + 1);
 
 		// 原版功能清单里本版没做的，直接说明，不要用一个笼统按钮糊过去
 		int fi = _func.SelectedIndex;
 		string func = (_spec != null && fi >= 0 && fi < _spec.Funcs.Length) ? _spec.Funcs[fi] : "";
-		if (func.Length > 0 && !WindowSpecs.Implemented.Contains(func))
+		if (func.Length > 0 && !WindowSpecs.Implemented.Contains(func) && !XyFuncRegistry.Has(WindowSpec.CleanName(func)))
 		{
 			await DisplayAlertAsync("未实现",
 				"原版的「" + WindowSpec.CleanName(func) + "」本版还没做。\n\n" +
@@ -393,6 +383,13 @@ public class WorkbenchPage : ContentPage
 			return;
 		}
 		string funcPickerName = WindowSpec.CleanName(func);
+
+		// 原版功能注册表优先（按源码移植的实现），后面才是历史兜底
+		if (XyFuncRegistry.Has(funcPickerName))
+		{
+			_out.Text = XyFuncRegistry.Run(funcPickerName, BuildContext(a, b, funcPickerName));
+			return;
+		}
 
 		// 文本/属性转换类功能：直接处理输入框文字，不走公式池
 		string textOut = TryTextFunc(funcPickerName, b);
@@ -474,6 +471,34 @@ public class WorkbenchPage : ContentPage
 		return res;
 	}
 
+	/// <summary>按界面当前状态构造功能上下文。</summary>
+	private XyFuncContext BuildContext(int from, int to, string func)
+	{
+		List<XyVerify.Row> rows = new List<XyVerify.Row>(DrawStore.Rows.Count);
+		foreach (Draw d in DrawStore.Rows)
+		{
+			rows.Add(new XyVerify.Row { Year = ParseYear(d.Date), Period = d.Period, Balls = d.Balls });
+		}
+		XyFuncContext ctx = new XyFuncContext
+		{
+			Input = _formulas.Text ?? "",
+			Rows = rows,
+			EndIndex = Math.Max(0, Math.Min(to, rows.Count - 1)),
+			Terms = Math.Max(0, to - from + 1),
+			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
+			Dir = s_dir,
+			ParamA = ParseInt(_paramA.Text, 0),
+			ParamB = ParseInt(_paramB.Text, 0),
+			ParamAText = _paramA.Text ?? "",
+			ParamBText = _paramB.Text ?? "",
+			Left = s_left,
+			Right = s_right,
+			SizeOrder = true,
+			Note = func
+		};
+		return ctx;
+	}
+
 	/// <summary>
 	/// 窗口4 的文本/属性转换类功能（原版 MakeXy4* 系列）。
 	/// 返回 null 表示这个功能不走这条路径，继续走公式池。
@@ -525,7 +550,7 @@ public class WorkbenchPage : ContentPage
 		order.Sort(delegate (int x, int y) { return count[y].CompareTo(count[x]); });
 
 		StringBuilder sb = new StringBuilder();
-		sb.AppendLine(note + "；" + periods + " 期（" + DrawStore.Rows[a].Date + " ~ " + DrawStore.Rows[b].Date + "）");
+		sb.AppendLine(note + "；最近 " + periods + " 期（到 " + DrawStore.Rows[b].Date + "）");
 		int total = 0;
 		for (int n = 1; n <= 49; n++) total += count[n];
 		sb.AppendLine("合计 " + total + " 次，平均 " + (total / 49.0).ToString("0.0") + " 次/号");
