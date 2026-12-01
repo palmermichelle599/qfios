@@ -39,7 +39,7 @@ internal sealed class W1F
 {
 	public int[] Items = new int[0];
 	public int Number;
-	public int Sort;      // m_nSort：0 = 大小序(D)，1 = 落球序(L)
+	public int Sort;      // m_nSort：0 = 落球序(L)，1 = 升球序(D，即大小序)
 	public int Type;      // m_nType：公式类下标
 }
 
@@ -47,7 +47,7 @@ internal sealed class W1F
 internal sealed class W1P
 {
 	public int Dir = 6;          // [1] 计算方向
-	public int Sort;             // [0] 球序 0=大小序 1=落球序
+	public int Sort;             // [0] 球序 0=落球序(L) 1=升球序(D)
 	public int Type;             // [3] 公式类
 	public int Pos;              // [10] 基准期下标
 
@@ -128,7 +128,7 @@ internal sealed class W1P
 		p.Dir = ctx.Dir;
 		if (p.Dir < 0) p.Dir = 0;
 		if (p.Dir > 8) p.Dir = 8;
-		p.Sort = ctx.SizeOrder ? 0 : 1;
+		p.Sort = ctx.SizeOrder ? 1 : 0;
 		p.Type = cls;
 		p.Pos = ctx.EndIndex;
 
@@ -248,11 +248,12 @@ internal sealed class W1P
 	{
 		StringBuilder sb = new StringBuilder();
 		sb.Append(W1Kit.DirName(Dir)).Append("方向,");
-		sb.Append("按平码").Append(Sort == 0 ? "大小序" : "落球序").Append("排序,");
+		sb.Append("按平码").Append(Sort == 0 ? "落球序" : "升球序").Append("排序,");
 		// GetXy1ClassNameText 自身以「级/期」结尾，源码这里不再补逗号
 		sb.Append(ClassNameText());
 		sb.Append(Terms >= 1 && Terms < NumCn.Length ? NumCn[Terms] : Terms.ToString()).Append("项");
-		sb.Append(className).Append("类公式");
+		// 源码：类名（本身已带「类」字）+ "公式 [模NN]"
+		sb.Append(className).Append("公式");
 		sb.Append(" [模").Append(mod.ToString("00")).Append("]");
 		if (UseNumber) sb.Append("(有附加数值) ");
 		else sb.Append("(无附加数值,默认").Append((Number % (mod <= 0 ? 49 : mod)).ToString("00")).Append(") ");
@@ -387,7 +388,7 @@ internal sealed class W1D
 			W1F f = new W1F();
 			f.Items = src.Terms;
 			f.Number = src.Const;
-			f.Sort = src.SizeOrder ? 0 : 1;
+			f.Sort = src.SizeOrder ? 1 : 0;
 			int type = string.IsNullOrEmpty(src.Tag) ? ClassIdx : XyClassValue.IndexOf(src.Tag);
 			f.Type = type < 0 ? ClassIdx : type;
 			Gongshi.Add(f);
@@ -395,12 +396,12 @@ internal sealed class W1D
 		Note = "输入公式 " + Gongshi.Count + " 条" + (bad > 0 ? "（跳过 " + bad + " 行）" : "");
 	}
 
-	/// <summary>一期的 81 个属性值；sort 0 = 大小序，1 = 落球序。</summary>
+	/// <summary>一期的 81 个属性值；sort 0 = 落球序(L)，1 = 升球序(D，大小序)。</summary>
 	public int[] Attrs(int row, int sort)
 	{
 		if (row < 0 || row >= Rows.Count) return new int[MxyEngine.Count];
 		if (Rows[row].Balls == null || Rows[row].Balls.Length < 7) return new int[MxyEngine.Count];
-		int[][] cache = sort == 0 ? _d : _l;
+		int[][] cache = sort == 1 ? _d : _l;
 		if (cache[row] == null)
 		{
 			XyVerify.Row r = Rows[row];
@@ -410,7 +411,7 @@ internal sealed class W1D
 				for (int k = 0; k < 7; k++) prevTotal += Rows[row - 1].Balls[k];
 			}
 			// 原版开奖年/月/日来自 m_Tx50DataDA1；XyVerify.Row 只保留年，月/日按 1/1 传入（与 XyVerify 同一口径）
-			cache[row] = MxyEngine.Attributes(r.Balls, sort == 0, r.Period, prevTotal, r.Year, 1, 1);
+			cache[row] = MxyEngine.Attributes(r.Balls, sort == 1, r.Period, prevTotal, r.Year, 1, 1);
 		}
 		return cache[row];
 	}
@@ -488,14 +489,14 @@ internal sealed class W1D
 		}
 	}
 
-	/// <summary>第 row 期某方向球的号码（sort 0 = 大小序）。</summary>
+	/// <summary>第 row 期某方向球的号码（sort 1 = 升球序/大小序，0 = 落球序）。</summary>
 	public int Ball(int row, int sort, int idx)
 	{
 		if (row < 0 || row >= Rows.Count) return 0;
 		int[] b = Rows[row].Balls;
 		if (b == null) return 0;
 		if (idx < 0 || idx > 6) return 0;
-		if (sort == 0 && idx < 6)
+		if (sort == 1 && idx < 6)
 		{
 			int[] flat = new int[6];
 			Array.Copy(b, flat, 6);
@@ -594,6 +595,10 @@ internal static class W1Kit
 	{
 		get
 		{
+			// 原版 m_strTxDir 下的 Xy 目录；这里落 App 数据目录（iOS 沙盒）。
+			// 环境变量 QFAPP_XY_DIR 可改到别处（自检/测试用），不设置时行为不变。
+			string over = Environment.GetEnvironmentVariable("QFAPP_XY_DIR");
+			if (!string.IsNullOrEmpty(over)) return over;
 			string dir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 			if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
 			return Path.Combine(Path.Combine(dir, "QFApp"), "XY");
@@ -610,8 +615,8 @@ internal static class W1Kit
 		string[] cn = { "平码一", "平码二", "平码三", "平码四", "平码五", "平码六" };
 		if (dir >= 0 && dir <= 5) return cn[dir];
 		if (dir == 6) return "特别号";
-		if (dir == 7) return "平码全部";
-		return "全部号码";
+		if (dir == 7) return "纯平码";
+		return "平特码";
 	}
 
 	public static string QiText(List<XyVerify.Row> rows, int row)
@@ -815,7 +820,7 @@ internal static class W1Kit
 		if (showMode >= 4) return "";
 		int[] attrs = d.Attrs(pos, f.Sort);
 		StringBuilder sb = new StringBuilder();
-		sb.Append('[').Append(f.Sort == 0 ? 'D' : 'L').Append(XyClassValue.NameOf(f.Type)).Append(']');
+		sb.Append('[').Append(f.Sort == 1 ? 'D' : 'L').Append(XyClassValue.NameOf(f.Type)).Append(']');
 		for (int i = 0; i < f.Items.Length; i++)
 		{
 			int item = f.Items[i];
@@ -856,7 +861,7 @@ internal static class W1Kit
 	public static string SaveLine(W1D d, W1F f, int pos)
 	{
 		StringBuilder sb = new StringBuilder();
-		sb.Append('[').Append(f.Sort == 0 ? 'D' : 'L').Append(XyClassValue.NameOf(f.Type)).Append(']');
+		sb.Append('[').Append(f.Sort == 1 ? 'D' : 'L').Append(XyClassValue.NameOf(f.Type)).Append(']');
 		for (int i = 0; i < f.Items.Length; i++)
 		{
 			if (i > 0) sb.Append('+');
@@ -928,7 +933,7 @@ internal static class W1Kit
 					W1F f = new W1F();
 					f.Items = src.Terms;
 					f.Number = src.Const;
-					f.Sort = src.SizeOrder ? 0 : 1;
+					f.Sort = src.SizeOrder ? 1 : 0;
 					int type = string.IsNullOrEmpty(src.Tag) ? d.ClassIdx : XyClassValue.IndexOf(src.Tag);
 					f.Type = type < 0 ? d.ClassIdx : type;
 					list.Add(f);
@@ -1412,24 +1417,27 @@ internal static class W1Run
 		if (d.Note.Length > 0) sb.Append("  ").Append(d.Note).Append('\n');
 		if (spanCapped) sb.Append("  （期数范围超过 200 期，本次极限只回溯最近 200 期）\n");
 
-		// 年 + 期列表（每行 15 期）
+		// 年 + 期列表（每行 15 期）。原版标签取 data[nPosScroll+1]（= 该期预测的那一期），
+		// 基准期若后面没有下一行，就用本期的期次并标注(本期)，避免与上一行的预测期重名。
 		int curYear = -1;
 		int countInLine = 0;
 		for (int i = 0; i < found.Count; i++)
 		{
 			int label = found[i] + 1;
-			if (label >= d.Rows.Count) label = found[i];
+			bool noNext = label >= d.Rows.Count;
+			if (noNext) label = found[i];
 			XyVerify.Row r = d.Rows[label];
+			string tail = noNext ? "期(本期), " : "期, ";
 			if (r.Year > curYear)
 			{
 				if (countInLine > 0) sb.Append("\r\n");
-				sb.Append(r.Year).Append("年: ").Append(r.Period.ToString("000")).Append("期, ");
+				sb.Append(r.Year).Append("年: ").Append(r.Period.ToString("000")).Append(tail);
 				curYear = r.Year;
 				countInLine = 1;
 			}
 			else
 			{
-				sb.Append(r.Period.ToString("000")).Append("期, ");
+				sb.Append(r.Period.ToString("000")).Append(tail);
 				countInLine++;
 				if (countInLine >= 15)
 				{
@@ -1482,7 +1490,7 @@ internal static class W1BaiLi
 
 		StringBuilder sb = new StringBuilder();
 		sb.Append(d.NianQi(pos)).Append(" 百里定位条件:");
-		sb.Append(" 平码按").Append(sort == 0 ? "大小序" : "落球序").Append("排序");
+		sb.Append(" 平码按").Append(sort == 0 ? "落球序" : "升球序").Append("排序");
 		sb.Append(d.P.ExcludeSame ? " 同期属性不重复" : " 同期属性可重复");
 		sb.Append("\r\n");
 		sb.Append(W1Kit.WagerText(d, pos, sort)).Append("\r\n");
@@ -1682,7 +1690,7 @@ internal static class W1ZxRun
 		for (int c = 0; c < 30; c++)
 		{
 			int row = pos - c;
-			drawn[c] = (row >= 0 && row < d.Rows.Count) ? d.Ball(row, 1, dir) : 0;
+			drawn[c] = (row >= 0 && row < d.Rows.Count) ? d.Ball(row, 0, dir) : 0;
 		}
 		int nextNo = 0;
 		if (pos + 1 < d.Rows.Count && d.Rows[pos + 1].Balls != null) nextNo = d.Rows[pos + 1].Balls[dir];
@@ -2013,6 +2021,21 @@ internal static class W1ZxRun
 		int minLimit = 3;
 		if (p.Thr[1] > 3 && p.Thr[1] < 22) minLimit = p.Thr[1];
 		if (pos < 29) return "宁静数据需要基准期之前 30 期开奖数据（当前基准期是第 " + (pos + 1) + " 期）。";
+		if (p.HistoryMode)
+		{
+			// MakeXy1LingjingFenxiData（31873）历史方式：逐期跑一遍 LingjingFenxi
+			if (p.History < 2) return "历史分析的期数必须大于2";
+			int from = pos - p.History + 1;
+			if (from <= 40) from = 41;
+			StringBuilder sb = new StringBuilder();
+			for (int cur = from; cur <= pos; cur++)
+			{
+				if (cur < 29) continue;
+				int np;
+				sb.Append(Analyze(d, items, cur, true, minLimit, out np));
+			}
+			return sb.ToString();
+		}
 		int nPos;
 		return Analyze(d, items, pos, true, minLimit, out nPos);
 	}
@@ -2029,7 +2052,7 @@ internal static class W1ZxRun
 
 		int total = d.Rows.Count;
 		int[] panSpecialNo = new int[total];
-		for (int i = 0; i < total; i++) panSpecialNo[i] = d.Ball(i, 1, dir);
+		for (int i = 0; i < total; i++) panSpecialNo[i] = d.Ball(i, 0, dir);
 
 		StringBuilder sb = new StringBuilder();
 		sb.Append("■").Append(W1Kit.DirName(d.P.Dir)).Append("方向的杂项极限:\r\n");

@@ -152,7 +152,8 @@ public class LocalCalcPage : ContentPage
 			return;
 		}
 		_hint.Text = "共 " + _rows.Count + " 期（" + _rows[0].Date + " ~ "
-			+ _rows[_rows.Count - 1].Date + "）；公式池 " + PoolCount + " 条";
+			+ _rows[_rows.Count - 1].Date + "）；公式池 " + PoolCount + " 条"
+			+ (DrawData.LastSource.Length > 0 ? "；数据源 " + DrawData.LastSource : "");
 	}
 
 	private async Task UpdateDataAsync(bool showResult)
@@ -174,7 +175,7 @@ public class LocalCalcPage : ContentPage
 			UpdateHint();
 			if (showResult)
 			{
-				await DisplayAlertAsync("更新成功", "已更新到最新开奖记录。\n" + _hint.Text, "好");
+				await DisplayAlertAsync("更新成功", "已更新到最新开奖记录。\n来源：" + DrawData.LastSource + "\n" + _hint.Text, "好");
 			}
 		}
 		else

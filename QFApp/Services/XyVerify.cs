@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 
@@ -93,8 +93,10 @@ public static class XyVerify
 			for (int t = 0; t < formula.Terms.Length; t++)
 			{
 				int v = attrs[formula.Terms[t]];
-				sum += v;
-				if (t > 0) col.Append('+');
+				bool minus = formula.Signs != null && t < formula.Signs.Length && formula.Signs[t] < 0;
+				sum += minus ? -v : v;
+				if (t > 0) col.Append(minus ? '-' : '+');
+				else if (minus) col.Append('-');
 				col.Append(v.ToString(v >= 100 ? "000" : "00"));
 			}
 			col.Append(string.Format(" {0:+0;-0;+0}]", formula.Const));

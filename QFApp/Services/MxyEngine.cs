@@ -329,14 +329,21 @@ public static class MxyEngine
     /// <summary>按指定模求值（原版不同属性类型用不同模：号码49、生肖/肖位12、尾10、头5、波3）。</summary>
     public static int EvalMod(int[] attrs, int[] terms, int constValue, int mod)
     {
+        return EvalMod(attrs, terms, constValue, mod, null);
+    }
+
+    /// <summary>带符号的求值：signs[i] &lt; 0 表示该项是减项（原版负数参数项）。</summary>
+    public static int EvalMod(int[] attrs, int[] terms, int constValue, int mod, int[] signs)
+    {
         int s = constValue;
         for (int i = 0; i < terms.Length; i++)
         {
-            s += attrs[terms[i]];
+            int v = attrs[terms[i]];
+            s += (signs != null && i < signs.Length && signs[i] < 0) ? -v : v;
         }
         int r = s % mod;
-        if (r < 0) r += mod;
-        return r == 0 ? mod : r;
+        while (r <= 0) r += mod;
+        return r;
     }
 
     /// <summary>生成公式池：固定 期数合+总分合，另取 3 个互不相同的其余属性，常量 1。</summary>

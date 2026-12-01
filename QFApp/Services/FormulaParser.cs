@@ -13,6 +13,20 @@ public static class FormulaParser
 		public bool SizeOrder = true;   // [D…]=大小序, [L…]=落球序
 		public string Tag = "";         // 例：肖位类 / 生肖类 / 单特类
 		public int Mod;                 // 由 Tag 决定的模数；0 = 未指定（调用方回落）
+		/// <summary>每一项的符号：+1 = 加，-1 = 减（原版 GONGSHIT.m_nItem 用负数表示减项）。</summary>
+		public int[] Signs;
+
+		/// <summary>按符号求和各参数项（不含常数）。</summary>
+		public int SumTerms(int[] attrs)
+		{
+			int s = 0;
+			for (int i = 0; i < Terms.Length; i++)
+			{
+				int v = attrs[Terms[i]];
+				s += (Signs != null && i < Signs.Length && Signs[i] < 0) ? -v : v;
+			}
+			return s;
+		}
 	}
 
 	/// <summary>
@@ -54,13 +68,41 @@ public static class FormulaParser
 				}
 			}
 
-			string[] parts = line.Split('+');
+			// 按 + / - 切分，'-' 表示减项（原版对称）
+			List<string> rawParts = new List<string>();
+			List<int> signs = new List<int>();
+			{
+				System.Text.StringBuilder cur = new System.Text.StringBuilder();
+				int sign = 1;
+				bool any = false;
+				foreach (char ch in line)
+				{
+					if (ch == '+')
+					{
+						if (any) { rawParts.Add(cur.ToString()); signs.Add(sign); }
+						cur.Length = 0; sign = 1; any = false;
+					}
+					else if (ch == '-')
+					{
+						if (any) { rawParts.Add(cur.ToString()); signs.Add(sign); }
+						cur.Length = 0; sign = -1; any = false;
+					}
+					else
+					{
+						cur.Append(ch);
+						any = true;
+					}
+				}
+				if (any) { rawParts.Add(cur.ToString()); signs.Add(sign); }
+			}
+
 			List<int> terms = new List<int>();
+			List<int> termSigns = new List<int>();
 			int constVal = 0;
 			bool ok = true;
-			foreach (string rawPart in parts)
+			for (int pi = 0; pi < rawParts.Count; pi++)
 			{
-				string p = rawPart.Trim();
+				string p = rawParts[pi].Trim();
 				if (p.Length == 0) continue;
 				int paren = p.IndexOf('(');
 				if (paren > 0) p = p.Substring(0, paren).Trim();
@@ -68,7 +110,7 @@ public static class FormulaParser
 				int num;
 				if (int.TryParse(p, out num))
 				{
-					constVal += num;
+					constVal += signs[pi] * num;      // 常数项也带符号
 					continue;
 				}
 				int idx;
@@ -78,6 +120,7 @@ public static class FormulaParser
 					break;
 				}
 				terms.Add(idx);
+				termSigns.Add(signs[pi]);
 			}
 			if (!ok || terms.Count == 0)
 			{
@@ -86,6 +129,7 @@ public static class FormulaParser
 			}
 			Formula f = new Formula();
 			f.Terms = terms.ToArray();
+			f.Signs = termSigns.ToArray();
 			f.Const = constVal;
 			f.SizeOrder = sizeOrder;
 			f.Tag = tagText;

@@ -116,7 +116,7 @@ public class HomePage : ContentPage
 		});
 		txt.Children.Add(new Label
 		{
-			Text = Theme.AppSlogan,
+			Text = Theme.AppSlogan + "  ·  " + Theme.BuildStamp,
 			FontSize = Theme.FontSub,
 			TextColor = Theme.SubText
 		});

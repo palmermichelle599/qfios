@@ -290,7 +290,7 @@ public class WorkbenchPage : ContentPage
 		if (spec == null) return list;
 		foreach (string f in spec.Funcs)
 		{
-			if (WindowSpecs.Implemented.Contains(f)) list.Add(WindowSpec.CleanName(f));
+			if (WindowSpecs.Implemented.Contains(f) || XyFuncRegistry.Has(WindowSpec.CleanName(f))) list.Add(WindowSpec.CleanName(f));
 		}
 		return list;
 	}
@@ -303,7 +303,7 @@ public class WorkbenchPage : ContentPage
 		int need = WindowSpec.NeedArgs(func);
 		_paramARow.IsVisible = need >= 1;
 		_paramBRow.IsVisible = need >= 2;
-		bool done = WindowSpecs.Implemented.Contains(func);
+		bool done = WindowSpecs.Implemented.Contains(func) || XyFuncRegistry.Has(WindowSpec.CleanName(func));
 		_funcNote.Text = done
 			? "本版已实现 · " + WindowSpec.CleanName(func)
 			: "⚠ 原版有此功能，本版尚未实现：" + WindowSpec.CleanName(func);

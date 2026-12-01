@@ -1,22 +1,45 @@
 using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading.Tasks;
 using Microsoft.Maui.Storage;
 
 namespace QFApp.Services;
 
-/// <summary>开奖数据：优先用手机本地已更新的副本，其次用包内随附的记录。</summary>
+/// <summary>
+/// 开奖数据：多个更新源依次尝试，取到就落盘到 App 数据目录。
+///
+/// 源顺序（与 .github/workflows/update-draw.yml 一致）：
+///   1. 新澳门直连  https://wuweicb9.com/kj/CBAM1DHK1.txt   （原始 CSV，需现场转换）
+///   2. 仓库原始文件 raw.githubusercontent.com
+///   3. ghproxy 加速镜像
+///
+/// 直连源是 GBK 编码，但需要用的字段（日期、期号、7 个号码）都是 ASCII，
+/// 所以按 Latin1 逐字节解码即可正确解析，不依赖 GBK 代码页（iOS 上常拿不到）。
+/// </summary>
 public static class DrawData
 {
-	// 远端（仓库里的原始文件，每天更新这一份即可）
+	/// <summary>新澳门原始数据（与桌面版「新澳门自动更新器」同源）。</summary>
+	public const string SourceXinAoMen = "https://wuweicb9.com/kj/CBAM1DHK1.txt";
+
 	public const string RemoteUrl =
 		"https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt";
 
-	// 国内加速镜像
 	public const string MirrorUrl =
 		"https://ghproxy.net/https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt";
 
+	/// <summary>界面展示用的源列表（顺序即尝试顺序）。</summary>
+	public static readonly string[][] Sources =
+	{
+		new[] { "新澳门直连", SourceXinAoMen },
+		new[] { "仓库原始", RemoteUrl },
+		new[] { "国内镜像", MirrorUrl },
+	};
+
 	public const string Bundled = "qf/q00011.txt";
+
+	/// <summary>上次更新用的是哪个源（界面显示用）。</summary>
+	public static string LastSource = "";
 
 	public static string LocalPath
 	{
@@ -41,33 +64,44 @@ public static class DrawData
 		return await reader.ReadToEndAsync();
 	}
 
-	/// <summary>联网更新；有新数据返回 true。失败或没变化返回 false。</summary>
+	/// <summary>联网更新；有新数据返回 true。</summary>
 	public static async Task<bool> UpdateAsync()
 	{
-		string text = await TryGetAsync(RemoteUrl);
+		string text = null;
+		LastSource = "";
+
+		// 1) 直连原始源（需要转换）
+		string raw = await TryGetBytesAsLatin1Async(SourceXinAoMen);
+		if (!string.IsNullOrEmpty(raw))
+		{
+			string converted = ConvertXinAoMen(raw);
+			if (converted != null) { text = converted; LastSource = "新澳门直连"; }
+		}
+
+		// 2) / 3) 仓库文件（已是目标格式）
 		if (string.IsNullOrEmpty(text))
 		{
-			text = await TryGetAsync(MirrorUrl);
+			string t = await TryGetAsync(RemoteUrl);
+			if (!string.IsNullOrEmpty(t) && t.Length > 1000) { text = t; LastSource = "仓库原始"; }
 		}
-		if (string.IsNullOrEmpty(text) || text.Length < 1000)
+		if (string.IsNullOrEmpty(text))
 		{
-			return false;
+			string t = await TryGetAsync(MirrorUrl);
+			if (!string.IsNullOrEmpty(t) && t.Length > 1000) { text = t; LastSource = "国内镜像"; }
 		}
+
+		if (string.IsNullOrEmpty(text) || text.Length < 1000) return false;
+
 		string old = "";
 		try
 		{
-			if (System.IO.File.Exists(LocalPath))
-			{
-				old = await System.IO.File.ReadAllTextAsync(LocalPath);
-			}
+			if (System.IO.File.Exists(LocalPath)) old = await System.IO.File.ReadAllTextAsync(LocalPath);
 		}
 		catch
 		{
 		}
-		if (old == text)
-		{
-			return false;
-		}
+		if (old == text) return false;
+
 		try
 		{
 			await System.IO.File.WriteAllTextAsync(LocalPath, text);
@@ -79,6 +113,63 @@ public static class DrawData
 		}
 	}
 
+	/// <summary>
+	/// 把新澳门原始 CSV 转成 App 用的格式：
+	///   输入：日期,期号,号1..号6,特码(可能带非数字)
+	///   输出：YYYY-MM-DD 期号(3位) 号1..号7（两位、空格分隔）
+	/// 与 update-draw.yml 的转换逻辑一致。
+	/// </summary>
+	public static string ConvertXinAoMen(string raw)
+	{
+		if (string.IsNullOrEmpty(raw)) return null;
+		List<string[]> rows = new List<string[]>();
+		foreach (string line0 in raw.Split('\n'))
+		{
+			string line = line0.Trim().TrimEnd('\r');
+			if (line.Length == 0) continue;
+			string[] p = line.Split(',');
+			if (p.Length < 9) continue;
+
+			string date = p[0].Trim();
+			int period;
+			if (!int.TryParse(p[1].Trim(), out period)) continue;
+
+			int[] nums = new int[7];
+			bool ok = true;
+			for (int i = 0; i < 6; i++)
+			{
+				if (!int.TryParse(p[2 + i].Trim(), out nums[i])) { ok = false; break; }
+			}
+			if (!ok) continue;
+
+			string digits = "";
+			foreach (char ch in p[8])
+			{
+				if (ch >= '0' && ch <= '9') digits += ch;
+			}
+			if (!int.TryParse(digits, out nums[6])) continue;
+
+			rows.Add(new[] { date, period.ToString(), string.Join(" ", nums) });
+		}
+		if (rows.Count < 100) return null;
+
+		rows.Sort(delegate (string[] a, string[] b)
+		{
+			int c = string.CompareOrdinal(a[0], b[0]);
+			if (c != 0) return c;
+			return int.Parse(a[1]).CompareTo(int.Parse(b[1]));
+		});
+
+		System.Text.StringBuilder sb = new System.Text.StringBuilder();
+		foreach (string[] r in rows)
+		{
+			sb.Append(r[0]).Append(' ')
+			  .Append(int.Parse(r[1]).ToString("000")).Append(' ')
+			  .Append(r[2]).Append('\n');
+		}
+		return sb.ToString();
+	}
+
 	private static async Task<string> TryGetAsync(string url)
 	{
 		try
@@ -87,6 +178,26 @@ public static class DrawData
 			http.Timeout = TimeSpan.FromSeconds(20);
 			http.DefaultRequestHeaders.Add("User-Agent", "QFApp/1.0");
 			return await http.GetStringAsync(url);
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	/// <summary>按字节取回并按 Latin1 解码（GBK 页面里的 ASCII 字段不会失真）。</summary>
+	private static async Task<string> TryGetBytesAsLatin1Async(string url)
+	{
+		try
+		{
+			using HttpClient http = new HttpClient();
+			http.Timeout = TimeSpan.FromSeconds(25);
+			http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0");
+			byte[] bytes = await http.GetByteArrayAsync(url);
+			if (bytes == null || bytes.Length < 500) return null;
+			char[] chars = new char[bytes.Length];
+			for (int i = 0; i < bytes.Length; i++) chars[i] = (char)bytes[i];
+			return new string(chars);
 		}
 		catch
 		{
