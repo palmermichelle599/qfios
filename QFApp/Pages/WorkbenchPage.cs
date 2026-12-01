@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Layouts;
 using Microsoft.Maui.Graphics;
 using QFApp.Services;
 
@@ -113,14 +114,20 @@ public class WorkbenchPage : ContentPage
 		}
 
 		form.Children.Add(new Label { Text = "公式类（决定模数） · 项数 · 左右界", FontSize = 13, TextColor = SubColor });
-		HorizontalStackLayout tm = new HorizontalStackLayout { Spacing = 10 };
-		tm.Children.Add(_class);
-		tm.Children.Add(_terms);
-		tm.Children.Add(_mod);
-		tm.Children.Add(new Label { Text = "左界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
-		tm.Children.Add(_left);
-		tm.Children.Add(new Label { Text = "右界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
-		tm.Children.Add(_right);
+		// 用 FlexLayout 换行，否则窄屏下「右界」会被裁掉
+		FlexLayout tm = new FlexLayout
+		{
+			Direction = FlexDirection.Row,
+			Wrap = FlexWrap.Wrap,
+			AlignItems = FlexAlignItems.Center
+		};
+		AddFlex(tm, _class, 10);
+		AddFlex(tm, _terms, 10);
+		AddFlex(tm, _mod, 10);
+		AddFlex(tm, new Label { Text = "左界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 4);
+		AddFlex(tm, _left, 12);
+		AddFlex(tm, new Label { Text = "右界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 4);
+		AddFlex(tm, _right, 0);
 		form.Children.Add(tm);
 		Button pick = new Button { Text = "选择参数（基础 " + ParamPool.Count + " 个 / 可组 " + ParamPool.ComboCount.ToString("N0") + " 条 · 扩展 " + ParamPool.CountXy + " 个）", BackgroundColor = Color.FromArgb("#F1F6FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 10, FontSize = 13 };
 		pick.Clicked += delegate { _ = Navigation.PushAsync(new ParamSelectPage()); };
@@ -238,6 +245,12 @@ public class WorkbenchPage : ContentPage
 			list.Add(f);
 		}
 		return list;
+	}
+
+	private static void AddFlex(FlexLayout parent, View child, double rightMargin)
+	{
+		child.Margin = new Thickness(0, 4, rightMargin, 4);
+		parent.Children.Add(child);
 	}
 
 	private int ClassMod()
