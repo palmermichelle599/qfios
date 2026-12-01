@@ -1276,10 +1276,13 @@ internal static class W1Run
 		if (d.P.SaveFormula && saveText.Length > 0) W1Kit.AppendTempFormula(d, saveText.ToString());
 
 		StringBuilder sb = new StringBuilder();
+		// 原版：符合条件的结果列在前面（显示方式 <4 时），末尾再统一列出「此次查询到的公式有：」
+		bool listed = false;
 		if (d.P.ShowMode < 4 && formulaText.Length > 0)
 		{
 			sb.Append(formulaText.ToString());
 			if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，结果框只列出前 ").Append(shown).Append(" 条\n");
+			listed = true;
 		}
 
 		// 说明条件（CalXy1DataNew 37447 / M49 30893 / Dawei 21598）
@@ -1331,6 +1334,21 @@ internal static class W1Run
 			if (chuma.Length > 0) sb.Append("出码位置(").Append(chuma).Append(" ),");
 			double avg = modOfCls > 0 ? (double)valid / modOfCls : 0.0;
 			sb.Append("平均值:[").Append(avg.ToString("0.00")).Append("次]\r\n\r\n");
+		}
+
+		// 符合条件的所有公式，统一列在最后（原版「此次查询到的公式有：」）
+		if (!listed)
+		{
+			sb.Append("\r\n此次查询到的公式有：\r\n");
+			if (formulaText.Length > 0)
+			{
+				sb.Append(formulaText.ToString());
+				if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，只列出前 ").Append(shown).Append(" 条\n");
+			}
+			else
+			{
+				sb.Append("（本次没有符合条件的公式）\r\n");
+			}
 		}
 		return sb.ToString();
 	}

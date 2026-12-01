@@ -627,6 +627,13 @@ public class WorkbenchPage : ContentPage
 		{
 			rows.Add(new XyVerify.Row { Year = ParseYear(d.Date), Period = d.Period, Balls = d.Balls });
 		}
+		// 窗口1：把「公式显示和保存 / 保存公式」传给查询内核（ParseTokens 认 显示=N、保存公式）
+		string pa = _paramA.Text ?? "";
+		if (_mode == "query")
+		{
+			pa = "显示=" + s_displayMode + (_saveFormula.IsChecked ? ";保存公式" : "");
+		}
+
 		XyFuncContext ctx = new XyFuncContext
 		{
 			Input = _formulas.Text ?? "",
@@ -637,7 +644,7 @@ public class WorkbenchPage : ContentPage
 			Dir = s_dir,
 			ParamA = _limitFind.IsChecked ? ParseInt(_findN.Text, 200) : ParseInt(_paramA.Text, 0),
 			ParamB = _excludeSame.IsChecked ? ParseInt(_excludeN.Text, 10) : ParseInt(_paramB.Text, 0),
-			ParamAText = _paramA.Text ?? "",
+			ParamAText = pa,
 			ParamBText = _paramB.Text ?? "",
 			Left = s_left,
 			Right = s_right,
