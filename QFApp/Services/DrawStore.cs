@@ -1,0 +1,96 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace QFApp.Services;
+
+public class Draw
+{
+	public string Date;
+	public int Period;
+	public int[] Balls = new int[7];
+	public int Total;
+
+	public string Label
+	{
+		get { return Date + "  " + Period.ToString("000") + "期"; }
+	}
+}
+
+/// <summary>开奖记录仓库：全 App 共用一份。</summary>
+public static class DrawStore
+{
+	public static readonly List<Draw> Rows = new List<Draw>();
+
+	public static async Task<List<Draw>> LoadAsync(bool force)
+	{
+		if (Rows.Count > 0 && !force)
+		{
+			return Rows;
+		}
+		string text = await DrawData.LoadAsync();
+		List<Draw> list = Parse(text);
+		Rows.Clear();
+		Rows.AddRange(list);
+		return Rows;
+	}
+
+	public static List<Draw> Parse(string text)
+	{
+		List<Draw> list = new List<Draw>();
+		if (string.IsNullOrEmpty(text))
+		{
+			return list;
+		}
+		foreach (string raw in text.Split('\n'))
+		{
+			string line = raw.Trim();
+			if (line.Length < 12) continue;
+			string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+			if (parts.Length < 9) continue;
+			int period;
+			if (!int.TryParse(parts[1], out period)) continue;
+			Draw d = new Draw();
+			d.Date = parts[0];
+			d.Period = period;
+			bool ok = true;
+			for (int i = 0; i < 7; i++)
+			{
+				int n;
+				if (!int.TryParse(parts[2 + i], out n)) { ok = false; break; }
+				d.Balls[i] = n;
+				d.Total += n;
+			}
+			if (ok) list.Add(d);
+		}
+		return list;
+	}
+
+	public static DrawInput InputAt(int index)
+	{
+		Draw cur = Rows[index];
+		string[] d = cur.Date.Split('-');
+		DrawInput input = new DrawInput();
+		input.Date = cur.Date;
+		input.Period = cur.Period;
+		input.Balls = cur.Balls;
+		input.PrevTotal = index > 0 ? Rows[index - 1].Total : 0;
+		input.Year = int.Parse(d[0]);
+		input.Month = int.Parse(d[1]);
+		input.Day = int.Parse(d[2]);
+		if (index + 1 < Rows.Count)
+		{
+			input.NextDate = Rows[index + 1].Date;
+			input.NextPeriod = Rows[index + 1].Period;
+			input.NextBalls = Rows[index + 1].Balls;
+		}
+		return input;
+	}
+
+	public static int[] AttributesAt(int index)
+	{
+		DrawInput input = InputAt(index);
+		return MxyEngine.Attributes(input.Balls, true, input.Period, input.PrevTotal,
+			input.Year, input.Month, input.Day);
+	}
+}

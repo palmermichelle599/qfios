@@ -3,6 +3,10 @@ name: build-ios-ipa
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      # 每日自动更新开奖数据时不必重新打包 App
+      - 'QFApp/Resources/Raw/qf/q00011.txt'
+      - '**.md'
   workflow_dispatch:
 
 jobs:

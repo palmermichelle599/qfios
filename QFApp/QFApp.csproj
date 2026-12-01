@@ -16,7 +16,7 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
 
-    <ApplicationTitle>清风逍遥</ApplicationTitle>
+    <ApplicationTitle>xb</ApplicationTitle>
     <ApplicationId>com.palmermichelle599.qf</ApplicationId>
     <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
@@ -37,7 +37,10 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(LocalCheck)' != 'true'">
-    <MauiIcon Include="Resources\AppIcon\appicon.png" Color="#B71C1C" />
+    <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- 图标：传统散图方式（本工程的 actool/Assets.car 一直不生成） -->
+    <BundleResource Include="Platforms\iOS\Icons\*.png" LogicalName="%(Filename)%(Extension)" />
+    <ImageAsset Include="Platforms\iOS\Assets.xcassets\**" />
   </ItemGroup>
 
 </Project>

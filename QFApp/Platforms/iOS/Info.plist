@@ -27,13 +27,21 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>CFBundleDisplayName</key>
-	<string>清风逍遥</string>
+	<string>xb</string>
 	<key>CFBundleName</key>
-	<string>清风逍遥</string>
+	<string>xb</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>Icon-60</string>
+		<string>Icon-76</string>
+		<string>Icon-83.5</string>
+	</array>
 	<key>CFBundleIdentifier</key>
 	<string>com.palmermichelle599.qf</string>
 	<key>NSAppTransportSecurity</key>

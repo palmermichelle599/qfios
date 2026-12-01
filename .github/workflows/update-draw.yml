@@ -1,0 +1,56 @@
+name: update-draw-data
+
+on:
+  schedule:
+    # 北京时间 21:35（= UTC 13:35）开奖后立刻更新
+    - cron: "35 13 * * *"
+    # 北京时间 22:05 再补一次，防止开奖延迟或上一次失败
+    - cron: "5 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch and convert (新澳门)
+        run: |
+          python3 - <<'PY'
+          import io, re, urllib.request
+          URL = "https://wuweicb9.com/kj/CBAM1DHK1.txt"
+          req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
+          raw = urllib.request.urlopen(req, timeout=40).read()
+          txt = raw.decode("gbk", errors="replace")
+          rows = []
+          for line in txt.splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              p = line.split(",")
+              if len(p) < 9:
+                  continue
+              nums = [int(x) for x in p[2:8]]
+              t = int(re.sub(r"\D", "", p[8]) or 0)
+              rows.append((p[0], int(p[1]), nums + [t]))
+          rows.sort(key=lambda r: (r[0], r[1]))
+          out = ["%s %03d %s" % (d, q, " ".join("%02d" % n for n in ns)) for d, q, ns in rows]
+          path = "QFApp/Resources/Raw/qf/q00011.txt"
+          io.open(path, "w", encoding="ascii", newline="\n").write("\n".join(out) + "\n")
+          print("rows:", len(out), "last:", out[-1])
+          PY
+
+      - name: Commit if changed
+        run: |
+          git config user.name "xb-bot"
+          git config user.email "bot@users.noreply.github.com"
+          if git diff --quiet -- QFApp/Resources/Raw/qf/q00011.txt; then
+            echo "no change"
+          else
+            git add QFApp/Resources/Raw/qf/q00011.txt
+            git commit -m "data: auto update draw records"
+            git push
+          fi
