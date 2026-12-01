@@ -1,0 +1,2927 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace QFApp.Services;
+
+// ============================================================================
+// 窗口7「方案运算」的步骤执行引擎（XyFuncs_Window7.cs 的补充文件）
+//
+// 本文件把「一个方案步骤」翻译成「一次已注册功能的调用」+「原版的循环/提取/上交」，
+// 对应源码（Dth742，GBK）：
+//   CFanganXy::ComputeStep             FanganXy.cpp 2625  本步骤 → 结果上存 → 兄弟步骤
+//   CFanganXy::JieguoShangcun          FanganXy.cpp 2698  上交父步骤 / 暂存器
+//   CBaseData::BuzouTiquDataShangchuan BaseData.cpp 41597 次数数组合并（跨类折算成号码）
+//   CFanganXy::ChuliFanganWindow0      FanganXy.cpp 1820  目录循环类（汇总/数字/子目录/名称/方案/同位/多期）
+//   CFanganXy::XunhuanTongwei          FanganXy.cpp 3146  同位循环
+//   CFanganXy::DuoqiJishuanSongDataCenter FanganXy.cpp 3264 多期计算直送数据中心
+//   CBaseData::HandleFangangTiaojianIn0 BaseData.cpp 41402 基本操作类（文本框/文件/公式库）
+//   CBaseData::HandleFangangTiaojianIn1 BaseData.cpp 40554 公式查询类
+//   CBaseData::HandleFangangTiaojianIn2 BaseData.cpp 40829 公式验证类
+//   CBaseData::HandleFangangTiaojianIn3 BaseData.cpp 41043 批量计算类
+//   CBaseData::HandleFangangTiaojianIn4 BaseData.cpp 41148 号码统计类
+//   CBaseData::HandleFangangTiaojianIn5 BaseData.cpp 41299 结果综合类
+//   CBaseData::HandleFangangTiaojianIn6 BaseData.cpp 41341 分组功能类
+//   CBaseData::HandleFangangTiaojianIn8 BaseData.cpp 41232 随机公式类
+//   CBaseData::HandleFangangTiaojianIn9 BaseData.cpp 40473 方案后期处理类
+//   CBaseData::MakeFanganJieguoTiqu     48393 / ZuheTiqu 48486 / Tongwei 48571 / ToDataCenter 48639
+//   CBaseData::HuodeFaJieguoQianqiData  44607  读「方案结果」文件的最近 N 期
+//   CBaseData::TiquFanganTongwei        44720  方案结果同位（6 种模式）
+//   CBaseData::GetMorenFileFullPath     45974  默认库 = 当前目录\当前名称.txt(.xyk)
+//
+// 与原版的对应关系（步骤字段 → 功能参数）：
+//   m_nWorkHelp1/2   → XyFuncContext.ParamA / ParamB
+//   m_iPosPathfile   → XyFuncContext.ParamAText（参数文本：文件/目录/提取条件）
+//   m_iPosCanshu     → 方案里的 1024 字节查询参数表
+//   m_iPosXySetValue → 窗口设置值 XIAZHU（[1]=计算方向、[10]=期次，[3]/[4]=公式类，
+//                      [53]/[33]=定位左右界，其余按窗口语义，见各 XyTokens* 函数）
+//   m_bResultMake    → 步骤结束时统一套 TiquTiaojianData（1..13）或直送数据中心（14）
+//
+// 文本框模型：原版方案步骤靠 richedit 12..82 传文本（21 窗口1 结果、31 窗口3 输入、
+// 41/51/61 同理）。本版把「编号 → 文本」放在 XyFanState.Box 里，窗口 N 的输出写
+// OutBox(N)，输入读 InBox(N)；目标框为空时退回「最近一次步骤输出的文本」（原版靠
+// 基本操作类步骤搬框，这里只是省掉那一步也能跑通，命中这个回退会记一条说明）。
+// ============================================================================
+
+/// <summary>
+/// 一次方案执行的可变状态：对应 CFanganXy 的 m_nDangqianQici / m_nDangqianFangxiang /
+/// m_strDangqianMulu / m_strDangqianMingchen / m_nDangqianShuzi，加上文本框、暂存器、
+/// 数据中心和「设置」类步骤保存的窗口设置值。
+/// </summary>
+internal sealed class XyFanState
+{
+	public const int TempCount = 11;
+
+	/// <summary>当前期次位置（对应 XyVerify.Row 下标，1 起；0 是方案基准）。</summary>
+	public int Pos = 1;
+
+	/// <summary>当前计算方向 0..8。</summary>
+	public int Dir = 6;
+
+	/// <summary>当前默认目录（m_strDangqianMulu）。</summary>
+	public string Mulu = "";
+
+	/// <summary>当前默认名称（m_strDangqianMingchen，不含扩展名）。</summary>
+	public string Mingchen = "";
+
+	/// <summary>当前循环数字（m_nDangqianShuzi）。</summary>
+	public int Shuzi;
+
+	/// <summary>本版剪贴板（原版 WM_COPY/WM_PASTE 的替身）。</summary>
+	public string Clipboard = "";
+
+	/// <summary>g_nYunxuWriteTemp11：允许写测试暂存器 11（后期处理类第 1 个动作）。</summary>
+	public bool AllowWriteTemp11;
+
+	/// <summary>m_strXyTempDataFile 的内容（基本操作类「文本框→暂存 / 暂存→文本框」）。</summary>
+	public string TempData = "";
+
+	/// <summary>「选择公式查询参数」步骤给的 1024 字节参数表（文本形式，只作说明用）。</summary>
+	public string QueryCanshu = "";
+
+	/// <summary>文本框（原版 richedit 编号 12..82 → 文本）。</summary>
+	public readonly Dictionary<int, string> Box = new Dictionary<int, string>();
+
+	/// <summary>暂存器 1..11（原版 g_memfileTempSave）。</summary>
+	public readonly string[] Temp = new string[TempCount];
+
+	/// <summary>各窗口的「窗口设置值」（原版 m_anXy1Third..m_anXy8Third），下标 = 窗口号。</summary>
+	public readonly XyZhu[] WinSet = new XyZhu[10];
+
+	/// <summary>数据中心（原版 g_xiazhuDA1Cpu，这里每条留着期次/方向/公式类）。</summary>
+	public readonly List<XyZhu> DataCenter = new List<XyZhu>();
+
+	/// <summary>最近一次步骤输出的文本（文本框为空时的回退来源）。</summary>
+	public string LastText = "";
+
+	/// <summary>最近一次写过的输出框编号。</summary>
+	public int LastBox;
+
+	public XyFanState()
+	{
+		for (int i = 0; i < WinSet.Length; i++)
+		{
+			WinSet[i] = new XyZhu();
+		}
+		for (int i = 0; i < Temp.Length; i++)
+		{
+			Temp[i] = "";
+		}
+	}
+
+	/// <summary>RuzanCaozuo 1400：入栈只保存 5 个循环变量（原版就是这样）。</summary>
+	public XyFanState Save()
+	{
+		XyFanState s = new XyFanState();
+		s.Pos = Pos;
+		s.Dir = Dir;
+		s.Mulu = Mulu;
+		s.Mingchen = Mingchen;
+		s.Shuzi = Shuzi;
+		s.Clipboard = Clipboard;
+		s.AllowWriteTemp11 = AllowWriteTemp11;
+		return s;
+	}
+
+	/// <summary>ChuzanCaozuo 1426：出栈恢复 5 个循环变量，不动文本框/暂存器/数据中心。</summary>
+	public void Restore(XyFanState s)
+	{
+		if (s == null) return;
+		Pos = s.Pos;
+		Dir = s.Dir;
+		Mulu = s.Mulu;
+		Mingchen = s.Mingchen;
+		Shuzi = s.Shuzi;
+		Clipboard = s.Clipboard;
+		AllowWriteTemp11 = s.AllowWriteTemp11;
+	}
+
+	public string Get(int box)
+	{
+		string s;
+		return Box.TryGetValue(box, out s) ? (s ?? "") : "";
+	}
+
+	public void Set(int box, string text)
+	{
+		Box[box] = text ?? "";
+	}
+
+	public void Append(int box, string text)
+	{
+		Box[box] = Get(box) + (text ?? "");
+	}
+
+	public string TempText(int no)
+	{
+		return (no >= 1 && no <= TempCount) ? (Temp[no - 1] ?? "") : "";
+	}
+
+	public void TempAppend(int no, string text)
+	{
+		if (no < 1 || no > TempCount) return;
+		Temp[no - 1] = TempText(no) + (text ?? "");
+	}
+
+	/// <summary>m_strDangqianMulu + "\" + m_strDangqianMingchen + 扩展名（GetMorenFileFullPath 45974）。</summary>
+	public string DefaultFile(bool zhuanyong)
+	{
+		if (string.IsNullOrEmpty(Mulu)) return "";
+		string dir = Mulu;
+		if (!dir.EndsWith("\\", StringComparison.Ordinal) && !dir.EndsWith("/", StringComparison.Ordinal)) dir += "\\";
+		return dir + (Mingchen ?? "") + (zhuanyong ? ".xyk" : ".txt");
+	}
+}
+
+/// <summary>步骤文本 ↔ 次数数组（TiquTiaojianData 的输入/输出口径）。</summary>
+internal static class XyFanText
+{
+	public static int Clamp(int v, int lo, int hi)
+	{
+		if (v < lo) return lo;
+		if (v > hi) return hi;
+		return v;
+	}
+
+	public static int ModOf(int cls)
+	{
+		if (cls < 0 || cls >= XyClassTables.Count) return 49;
+		int m = XyClassTables.Mods[cls];
+		return m > 0 ? m : 49;
+	}
+
+	public static bool ValidClass(int cls)
+	{
+		return cls >= 0 && cls < XyClassTables.Count;
+	}
+
+	/// <summary>一个「无效数据」：m_nfield[54] = -1（源码 ZeroMemory + 置 -1）。</summary>
+	public static XyZhu Empty()
+	{
+		XyZhu z = new XyZhu();
+		z.F[XyZhu.FieldType] = -1;
+		return z;
+	}
+
+	/// <summary>
+	/// GBK(936) 解码。.NET 里要先注册 CodePagesEncodingProvider 才能取到 936
+	/// （XykParamMap 也做这件事，但方案文件可能在它之前被读，所以这里自己保证注册过）；
+	/// 注册不上就退化成逐字节。
+	/// </summary>
+	public static string Gbk(byte[] raw)
+	{
+		if (raw == null || raw.Length == 0) return "";
+		EnsureGbk();
+		Encoding enc = null;
+		try
+		{
+			enc = Encoding.GetEncoding(936);
+		}
+		catch (Exception)
+		{
+			enc = null;
+		}
+		if (enc != null)
+		{
+			try
+			{
+				return enc.GetString(raw);
+			}
+			catch (Exception)
+			{
+			}
+		}
+		StringBuilder sb = new StringBuilder(raw.Length);
+		for (int i = 0; i < raw.Length; i++) sb.Append((char)raw[i]);
+		return sb.ToString();
+	}
+
+	private static bool _gbkReady;
+
+	private static void EnsureGbk()
+	{
+		if (_gbkReady) return;
+		_gbkReady = true;
+		try
+		{
+			Type t = Type.GetType("System.Text.CodePagesEncodingProvider, System.Text.Encoding.CodePages", false);
+			if (t == null) return;
+			System.Reflection.PropertyInfo pi = t.GetProperty("Instance",
+				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+			if (pi == null) return;
+			object inst = pi.GetValue(null, null);
+			System.Reflection.MethodInfo m = typeof(Encoding).GetMethod("RegisterProvider",
+				new Type[] { typeof(EncodingProvider) });
+			if (m != null && inst != null) m.Invoke(null, new object[] { inst });
+		}
+		catch (Exception)
+		{
+		}
+	}
+
+	/// <summary>GBK 解码（参数表 / 目录名字串），失败退化成逐字节。</summary>
+	public static string Bytes(byte[] b)
+	{
+		if (b == null) return "";
+		int n = 0;
+		while (n < b.Length && b[n] != 0) n++;
+		if (n == 0) return "";
+		byte[] raw = new byte[n];
+		Array.Copy(b, raw, n);
+		return Gbk(raw);
+	}
+
+	/// <summary>取值名表（下标 1..模数，对应 m_NameSxValueDA1Xy）。</summary>
+	public static string[] Names(int cls, int year)
+	{
+		int mod = ModOf(cls);
+		return Xy56.ValueNameTable(cls, mod, year);
+	}
+
+	/// <summary>文本里的一个取值 → 下标（号码或属性值名）。</summary>
+	public static int ValueOf(string token, int cls, int year)
+	{
+		if (string.IsNullOrEmpty(token)) return 0;
+		string t = token.Trim();
+		if (t.Length == 0) return 0;
+		int v;
+		if (int.TryParse(t, out v))
+		{
+			return (v >= 1 && v <= 49) ? v : 0;
+		}
+		string[] names = Names(cls, year);
+		for (int i = 1; i < names.Length; i++)
+		{
+			if (!string.IsNullOrEmpty(names[i]) && string.Equals(names[i], t, StringComparison.Ordinal)) return i;
+		}
+		// 名字带前后缀（如「平码一」「01波」）时按尾部匹配，源码也是只找回字符
+		int maxLen = Math.Min(t.Length, 4);
+		for (int len = maxLen; len >= 1; len--)
+		{
+			string tail = t.Substring(t.Length - len);
+			for (int i = 1; i < names.Length; i++)
+			{
+				if (!string.IsNullOrEmpty(names[i]) && string.Equals(names[i], tail, StringComparison.Ordinal)) return i;
+			}
+		}
+		return 0;
+	}
+
+	/// <summary>
+	/// 把「〖N次〗:01,02,(2码)」这类统计文本（ShowXyTongjiShuju 37570 的输出）累加成次数数组。
+	/// 文本里有多个统计块时只取**最后一块**（原版方案步骤只把本期那块当结果，前面的期只是明细；
+	/// 见 MakeXy3NewFilePiliang 28045 里 nPosScroll == nPosScrollEnd 才 TiquTiaojianData）。
+	/// cls &lt; 0 时自动认公式类：全是号码 → 单特类（0），否则按取值名表匹配
+	/// （对应 GetTextResultData 42527 的 GetHaomaDataFromText 分支）。
+	/// 文本里没有 〖〗 统计行时返回 m_nfield[54] = -1 的空数据。
+	/// </summary>
+	public static XyZhu Parse(string text, int cls, int year)
+	{
+		XyZhu z = Empty();
+		if (string.IsNullOrEmpty(text)) return z;
+
+		List<int> times = new List<int>();
+		List<List<string>> toks = new List<List<string>>();
+		bool boundary = false;
+		string[] lines = text.Replace("\r", "").Split('\n');
+		for (int li = 0; li < lines.Length; li++)
+		{
+			string line = lines[li];
+			int a = line.IndexOf('〖');
+			int b = line.IndexOf("次〗", StringComparison.Ordinal);
+			if (a < 0 || b <= a)
+			{
+				// 非统计行：后面再出现统计行就算新的一块
+				if (line.Trim().Length > 0 && times.Count > 0) boundary = true;
+				continue;
+			}
+			int c = line.IndexOf(':', b);
+			if (c < 0) continue;
+			int n;
+			if (!int.TryParse(line.Substring(a + 1, b - a - 1).Trim(), out n)) continue;
+			if (n <= 0) continue;
+			string data = line.Substring(c + 1);
+			int par = data.IndexOf('(');
+			if (par >= 0) data = data.Substring(0, par);
+			List<string> one = new List<string>();
+			string[] parts = data.Split(',', '，');
+			for (int pi = 0; pi < parts.Length; pi++)
+			{
+				string t = parts[pi].Replace("★", "").Replace("☆", "").Replace(" ", "").Replace("\t", "").Trim();
+				if (t.Length == 0) continue;
+				one.Add(t);
+			}
+			if (one.Count == 0) continue;
+			if (boundary && times.Count > 0)
+			{
+				times.Clear();
+				toks.Clear();
+			}
+			boundary = false;
+			times.Add(n);
+			toks.Add(one);
+		}
+		if (times.Count == 0) return z;
+
+		int use = cls;
+		if (!ValidClass(use))
+		{
+			bool allNum = true;
+			for (int i = 0; i < toks.Count && allNum; i++)
+			{
+				for (int k = 0; k < toks[i].Count; k++)
+				{
+					int v;
+					if (!int.TryParse(toks[i][k], out v)) { allNum = false; break; }
+				}
+			}
+			if (allNum)
+			{
+				use = 0;
+			}
+			else
+			{
+				use = -1;
+				for (int c2 = 0; c2 < XyClassTables.Count && use < 0; c2++)
+				{
+					bool ok = true;
+					for (int i = 0; i < toks.Count && ok; i++)
+					{
+						for (int k = 0; k < toks[i].Count; k++)
+						{
+							if (ValueOf(toks[i][k], c2, year) <= 0) { ok = false; break; }
+						}
+					}
+					if (ok) use = c2;
+				}
+				if (use < 0) use = 0;
+			}
+		}
+
+		int mod = ModOf(use);
+		for (int i = 0; i < toks.Count; i++)
+		{
+			for (int k = 0; k < toks[i].Count; k++)
+			{
+				int v = ValueOf(toks[i][k], use, year);
+				if (v < 1 || v > mod) continue;
+				z.F[v] += times[i];
+			}
+		}
+		z.F[XyZhu.FieldType] = use;
+		return z;
+	}
+
+	/// <summary>次数数组 → 「01,02,03,」（源码 m_NameSxValueDA1Xy 顺序，只列 &gt; 0 的项）。</summary>
+	public static string ValueList(XyZhu z, int cls, int year, int maxCount)
+	{
+		if (z == null) return "";
+		int mod = ModOf(cls);
+		string[] names = Names(cls, year);
+		StringBuilder sb = new StringBuilder();
+		int n = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (z.F[v] <= 0) continue;
+			string nm = (v < names.Length && !string.IsNullOrEmpty(names[v])) ? names[v] : v.ToString("00");
+			sb.Append(nm).Append(',');
+			n++;
+			if (maxCount > 0 && n >= maxCount) break;
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>次数数组 → 一行摘要（窗口7 结果文本里用）。</summary>
+	public static string Brief(XyZhu z, int year)
+	{
+		if (z == null || z.F[XyZhu.FieldType] < 0) return "（无数据）";
+		int cls = (int)z.F[XyZhu.FieldType];
+		int mod = ModOf(cls);
+		StringBuilder sb = new StringBuilder();
+		sb.Append(XyClassValue.NameOf(cls)).Append(':');
+		string[] names = Names(cls, year);
+		int n = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (z.F[v] <= 0) continue;
+			if (n > 0) sb.Append(',');
+			sb.Append(v < names.Length && !string.IsNullOrEmpty(names[v]) ? names[v] : v.ToString("00"));
+			n++;
+			if (n >= 20) { sb.Append("…"); break; }
+		}
+		return sb.ToString();
+	}
+}
+
+/// <summary>
+/// 「方案结果」文件的读写 —— BaocunFanganResult 48393 / HuodeFaJieguoQianqiData 44607。
+/// 文件存在 XY\方案结果\&lt;方案简称&gt;.txt，一期一块：
+///   ---------------[FALS0323]---------------
+///   〖2次〗:01,07,★12,(3码)
+/// 后期处理类的「提取 / 组合提取 / 同位提取 / 送数据中心」都读这份数据。
+/// </summary>
+internal static class XyFanResult
+{
+	/// <summary>%sXy\方案结果。</summary>
+	public static string Dir
+	{
+		get { return XyGongshiIo.Dir("方案结果"); }
+	}
+
+	/// <summary>方案简称：源码取路径里「方案组」之后的部分、小写、去掉 .fan。</summary>
+	public static string ShortName(string fanPath)
+	{
+		if (string.IsNullOrEmpty(fanPath)) return "未命名";
+		string s = fanPath.Replace('/', '\\');
+		int p = s.IndexOf("方案组", StringComparison.Ordinal);
+		if (p >= 0) s = s.Substring(p + 3);
+		else s = Path.GetFileName(fanPath);
+		int dot = s.ToLowerInvariant().IndexOf(".fan", StringComparison.Ordinal);
+		if (dot >= 0) s = s.Substring(0, dot);
+		s = s.Trim('\\', ' ');
+		while (s.StartsWith("\\", StringComparison.Ordinal)) s = s.Substring(1);
+		return s.Length == 0 ? "未命名" : s.ToLowerInvariant();
+	}
+
+	public static string FileOf(string fanPath)
+	{
+		string name;
+		try
+		{
+			name = Path.Combine(Dir, ShortName(fanPath) + ".txt");
+		}
+		catch (Exception)
+		{
+			return "";
+		}
+		try
+		{
+			string sub = Path.GetDirectoryName(name);
+			if (!string.IsNullOrEmpty(sub) && !Directory.Exists(sub)) Directory.CreateDirectory(sub);
+		}
+		catch (Exception)
+		{
+		}
+		return name;
+	}
+
+	/// <summary>BaocunFanganResult 48393：按位置排序插入（同期覆盖）。</summary>
+	public static void Save(string fanPath, int pos, string blockText)
+	{
+		string path = FileOf(fanPath);
+		if (path.Length == 0 || pos < 1) return;
+		List<KeyValuePair<int, string>> blocks = ReadBlocks(path);
+		for (int i = blocks.Count - 1; i >= 0; i--)
+		{
+			if (blocks[i].Key == pos) blocks.RemoveAt(i);
+		}
+		blocks.Add(new KeyValuePair<int, string>(pos, blockText ?? ""));
+		blocks.Sort(delegate(KeyValuePair<int, string> x, KeyValuePair<int, string> y)
+		{
+			return x.Key.CompareTo(y.Key);
+		});
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < blocks.Count; i++)
+		{
+			sb.Append("---------------[FALS").Append(blocks[i].Key.ToString("0000")).Append("]---------------\r\n");
+			sb.Append(blocks[i].Value ?? "");
+			if (!blocks[i].Value.EndsWith("\n", StringComparison.Ordinal)) sb.Append("\r\n");
+		}
+		try
+		{
+			File.WriteAllText(path, sb.ToString());
+		}
+		catch (Exception)
+		{
+		}
+	}
+
+	/// <summary>读回「位置 → 该期文本」。</summary>
+	public static List<KeyValuePair<int, string>> ReadBlocks(string path)
+	{
+		List<KeyValuePair<int, string>> list = new List<KeyValuePair<int, string>>();
+		if (string.IsNullOrEmpty(path) || !File.Exists(path)) return list;
+		string text;
+		try
+		{
+			text = File.ReadAllText(path);
+		}
+		catch (Exception)
+		{
+			return list;
+		}
+		int curPos = -1;
+		StringBuilder cur = new StringBuilder();
+		string[] lines = text.Replace("\r", "").Split('\n');
+		for (int li = 0; li < lines.Length; li++)
+		{
+			string raw = lines[li];
+			int mark = raw.IndexOf("[FALS", StringComparison.Ordinal);
+			if (mark >= 0)
+			{
+				if (curPos >= 0) list.Add(new KeyValuePair<int, string>(curPos, cur.ToString()));
+				cur.Length = 0;
+				curPos = 0;
+				for (int i = mark + 5; i < raw.Length && raw[i] >= '0' && raw[i] <= '9'; i++)
+					curPos = curPos * 10 + (raw[i] - '0');
+				continue;
+			}
+			if (curPos >= 0) cur.Append(raw).Append('\n');
+		}
+		if (curPos >= 0) list.Add(new KeyValuePair<int, string>(curPos, cur.ToString()));
+		return list;
+	}
+
+	/// <summary>
+	/// HuodeFaJieguoQianqiData 44607：取 [nPosScroll - nQishu, nPosScroll] 共 nQishu+1 期
+	/// 的方案结果；只有这些期的公式类全都一致时才返回 true（源码同样要求）。
+	/// </summary>
+	public static bool LoadPeriods(string fanPath, int posEnd, int qishu, int year,
+		out List<XyZhu> periods, out List<int> poses, out int commonCls)
+	{
+		periods = new List<XyZhu>();
+		poses = new List<int>();
+		commonCls = -1;
+		int basePos = posEnd - qishu;
+		if (qishu < 0 || basePos < 1) return false;
+
+		List<KeyValuePair<int, string>> blocks = ReadBlocks(FileOf(fanPath));
+		for (int i = 0; i <= qishu; i++)
+		{
+			periods.Add(XyFanText.Empty());
+			poses.Add(basePos + i);
+		}
+		for (int i = 0; i < blocks.Count; i++)
+		{
+			int pos = blocks[i].Key;
+			if (pos < basePos || pos > posEnd) continue;
+			XyZhu z = XyFanText.Parse(blocks[i].Value, -1, year);
+			if (z.F[XyZhu.FieldType] < 0) continue;
+			periods[pos - basePos] = z;
+			poses[pos - basePos] = pos;
+		}
+
+		int cls = (int)periods[0].F[XyZhu.FieldType];
+		if (!XyFanText.ValidClass(cls)) return false;
+		for (int i = 1; i <= qishu; i++)
+		{
+			if ((int)periods[i].F[XyZhu.FieldType] != cls) return false;
+		}
+		commonCls = cls;
+		return true;
+	}
+
+	/// <summary>这个方案有没有方案结果（给「提取」类步骤判断用）。</summary>
+	public static bool HasResult(string fanPath)
+	{
+		string path = FileOf(fanPath);
+		return path.Length > 0 && File.Exists(path) && new FileInfo(path).Length > 0;
+	}
+
+	/// <summary>
+	/// 「当前方案」的 .fan 路径 —— 源码 MakeFanganJieguoTiqu 48393 用的是
+	/// m_strDangqianMulu + "\" + m_strDangqianWenbenXy（当前循环的目录/名称），
+	/// 所以方案循环里的后期处理步骤读的是**被循环的那个方案**的结果，不是外层方案。
+	/// 拼出来的路径不含「方案组」或文件不存在时退回外层方案自己的路径。
+	/// </summary>
+	public static string CurrentFanPath(XyFanRun run)
+	{
+		if (run == null) return "";
+		string mulu = run.State.Mulu ?? "";
+		string ming = run.State.Mingchen ?? "";
+		string cur = "";
+		if (mulu.Length > 0)
+		{
+			string dir = mulu;
+			if (!dir.EndsWith("\\", StringComparison.Ordinal) && !dir.EndsWith("/", StringComparison.Ordinal)) dir += "\\";
+			cur = dir + ming + ".fan";
+		}
+		if (cur.Length > 0 && cur.IndexOf("方案组", StringComparison.Ordinal) >= 0)
+		{
+			try
+			{
+				if (File.Exists(cur)) return cur;
+			}
+			catch (Exception)
+			{
+			}
+		}
+		return run.Scheme != null ? (run.Scheme.Path ?? "") : "";
+	}
+
+	// -------------------------------------------------------- TiquFanganTongwei 44720
+
+	/// <summary>
+	/// TiquFanganTongwei 44720：按 6 种模式从「方案结果的前 N 期 + 本期」里取同位。
+	/// mode 0 同位 / 1 最高同位 / 2 最低同位 / 3 绝对同位 / 4 最高绝对同位 / 5 最低绝对同位。
+	/// periods[0..qishu]，第 qishu 项是本期；poses 是对应的期次位置。
+	/// 取不到时返回 null。
+	/// </summary>
+	public static XyZhu Tongwei(XyFanRun run, int cls, int dir, int qishu, int mode,
+		List<XyZhu> periods, List<int> poses, out string tiquText)
+	{
+		tiquText = "";
+		if (!XyFanText.ValidClass(cls) || periods == null || poses == null) return null;
+		if (periods.Count <= qishu || poses.Count <= qishu) return null;
+		int mod = XyFanText.ModOf(cls);
+
+		// 归一化：mode < 3 用「定位」（GetXyDingweiSpecialNo 31131），否则「绝对定位」（31182）
+		List<long[]> rank = new List<long[]>();
+		for (int i = 0; i <= qishu; i++)
+		{
+			if (periods[i] == null || periods[i].F[XyZhu.FieldType] < 0) return null;
+			long[] r = mode < 3 ? DingweiRank(mod, periods[i].F) : JueduiRank(mod, periods[i].F);
+			if (r == null) return null;
+			rank.Add(r);
+		}
+
+		XyZhu outZhu = XyFanText.Empty();
+		outZhu.F[XyZhu.FieldType] = cls;
+		outZhu.F[XyZhu.FieldPos] = poses[qishu];
+		outZhu.F[XyZhu.FieldDir] = dir;
+
+		int nTiqu = 0;
+		if (mode == 0 || mode == 3)
+		{
+			// 同位：最近 qishu 期每一期都开出「同一个次数档」的球，本期就取那个次数档的取值
+			long[] anGroupCi = new long[55];
+			bool noFinish = true;
+			for (int g = 0; g < qishu && noFinish; g++)
+			{
+				noFinish = false;
+				long[] anDanqiCi = new long[55];
+				int[] drawn = Xy56.Drawn(RowOf(run, poses[g]), cls, dir);
+				for (int k = 0; k < drawn.Length; k++)
+				{
+					int v = drawn[k];
+					if (v < 1 || v > mod) continue;
+					long t = rank[g][v];
+					if (t < 1 || t > mod) continue;
+					if (anDanqiCi[t] >= 1) continue;
+					anDanqiCi[t] = 1;
+					anGroupCi[t]++;
+					if (anGroupCi[t] == g + 1) noFinish = true;
+					else anGroupCi[t] = 0;
+				}
+			}
+			if (noFinish)
+			{
+				for (int v = 1; v <= mod; v++)
+				{
+					long t = rank[qishu][v];
+					if (t < 1 || t > mod) continue;
+					if (anGroupCi[t] != qishu) continue;
+					outZhu.F[v]++;
+					nTiqu++;
+				}
+			}
+		}
+		else if (mode == 1 || mode == 4)
+		{
+			// 最高同位：每一期开出的球都是本期次数最高的那一档，本期取最高档的取值
+			int termsTw = 0;
+			bool ok = true;
+			for (int g = 0; g < qishu && ok; g++)
+			{
+				ok = false;
+				long top = rank[g][1];
+				for (int v = 2; v <= mod; v++)
+				{
+					if (top < rank[g][v]) top = rank[g][v];
+				}
+				int[] drawn = Xy56.Drawn(RowOf(run, poses[g]), cls, dir);
+				for (int k = 0; k < drawn.Length; k++)
+				{
+					int v = drawn[k];
+					if (v < 1 || v > mod) continue;
+					if (rank[g][v] == top) { ok = true; termsTw++; break; }
+				}
+			}
+			if (ok && termsTw == qishu)
+			{
+				long top = rank[qishu][1];
+				for (int v = 2; v <= mod; v++)
+				{
+					if (top < rank[qishu][v]) top = rank[qishu][v];
+				}
+				for (int v = 1; v <= mod; v++)
+				{
+					if (rank[qishu][v] != top) continue;
+					outZhu.F[v]++;
+					nTiqu++;
+				}
+			}
+		}
+		else
+		{
+			// 最低同位：每一期开出的球都是本期次数最低的那一档
+			int termsTw = 0;
+			bool ok = true;
+			for (int g = 0; g < qishu && ok; g++)
+			{
+				ok = false;
+				long low = rank[g][1];
+				for (int v = 2; v <= mod; v++)
+				{
+					if (low > rank[g][v]) low = rank[g][v];
+				}
+				int[] drawn = Xy56.Drawn(RowOf(run, poses[g]), cls, dir);
+				for (int k = 0; k < drawn.Length; k++)
+				{
+					int v = drawn[k];
+					if (v < 1 || v > mod) continue;
+					if (rank[g][v] == low) { ok = true; termsTw++; break; }
+				}
+			}
+			if (ok && termsTw == qishu)
+			{
+				long low = rank[qishu][1];
+				for (int v = 2; v <= mod; v++)
+				{
+					if (low > rank[qishu][v]) low = rank[qishu][v];
+				}
+				for (int v = 1; v <= mod; v++)
+				{
+					if (rank[qishu][v] != low) continue;
+					outZhu.F[v]++;
+					nTiqu++;
+				}
+			}
+		}
+
+		if (nTiqu <= 0) return null;
+
+		// 出码标记：★ = 本期特码开出，☆ = 本期平码开出（KaichuShuxingBenqi 43456）
+		long[] marks = XyFanTiqu.Kaichu(run.Rows, poses[qishu], cls, dir);
+		string[] names = XyFanText.Names(cls, XyFanStepExec.Year(run));
+		StringBuilder sb = new StringBuilder();
+		for (int v = 1; v <= mod; v++)
+		{
+			if (outZhu.F[v] <= 0) continue;
+			if (marks[v] > 1) sb.Append('★');
+			else if (marks[v] > 0) sb.Append('☆');
+			sb.Append(v < names.Length && !string.IsNullOrEmpty(names[v]) ? names[v] : v.ToString("00"));
+			sb.Append(',');
+		}
+		tiquText = sb.ToString();
+		return outZhu;
+	}
+
+	private static XyVerify.Row RowOf(XyFanRun run, int pos)
+	{
+		if (run == null || run.Rows == null || pos < 0 || pos >= run.Rows.Count) return null;
+		return run.Rows[pos];
+	}
+
+	/// <summary>定位（GetXyDingweiSpecialNo 31131）：次数去重升序后的序号，并列同名次；全一样返回 null。</summary>
+	private static long[] DingweiRank(int mod, long[] a)
+	{
+		bool same = true;
+		for (int v = 2; v <= mod; v++)
+		{
+			if (a[v] != a[1]) { same = false; break; }
+		}
+		if (same) return null;
+		List<long> sorted = new List<long>();
+		for (int v = 1; v <= mod; v++)
+		{
+			if (!sorted.Contains(a[v])) sorted.Add(a[v]);
+		}
+		sorted.Sort();
+		long[] r = new long[55];
+		for (int v = 1; v <= mod; v++) r[v] = sorted.IndexOf(a[v]) + 1;
+		return r;
+	}
+
+	/// <summary>绝对定位（GetXyJueduiDingweiSpecialNo 31182）：按 次数*100+值 全序排，名次唯一。</summary>
+	private static long[] JueduiRank(int mod, long[] a)
+	{
+		bool any = false;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (a[v] > 0) { any = true; break; }
+		}
+		if (!any) return null;
+		List<long> keys = new List<long>();
+		for (int v = 1; v <= mod; v++) keys.Add(a[v] * 100 + v);
+		keys.Sort();
+		long[] r = new long[55];
+		for (int v = 1; v <= mod; v++) r[v] = keys.IndexOf(a[v] * 100 + v) + 1;
+		return r;
+	}
+}
+
+/// <summary>方案的步骤执行（每个窗口一个函数）。</summary>
+internal static class XyFanStepExec
+{
+	// ---------------------------------------------------------------- 公用
+
+	/// <summary>步骤的可读描述：步骤 3 目录循环类.汇总。</summary>
+	public static string Desc(XyFanStep step)
+	{
+		if (step == null) return "步骤 ?";
+		return "步骤 " + (step.Index + 1) + " " + step.ClassName + "." + step.ActionName;
+	}
+
+	/// <summary>步骤的参数文本：m_iPosPathfile 指向的目录名/文件名字串。</summary>
+	public static string ParamText(XyFanRun run, XyFanStep step)
+	{
+		if (run == null || run.Scheme == null || step == null) return "";
+		int p = step.PosPathfile;
+		if (p > 0 && p < run.Scheme.Strings.Count) return run.Scheme.Strings[p] ?? "";
+		return "";
+	}
+
+	/// <summary>步骤的查询参数表（1024 字节）文本。</summary>
+	public static string CanshuText(XyFanRun run, XyFanStep step)
+	{
+		if (run == null || run.Scheme == null || step == null) return "";
+		int p = step.PosCanshu;
+		if (p > 0 && p < run.Scheme.Params.Count) return XyFanText.Bytes(run.Scheme.Params[p]);
+		return "";
+	}
+
+	/// <summary>
+	/// 步骤的窗口设置值。源码每个窗口的 ChuliFanganWindowN 都会：
+	///   xiazhuXySet = m_XySetValueDA1[m_iPosXySetValue];
+	///   xiazhuXySet.m_nfield[1] = 当前方向; xiazhuXySet.m_nfield[10] = 当前期次;
+	/// 没有设置值时就沿用本版「设置类步骤」存下来的那一份。
+	/// </summary>
+	public static XyZhu Settings(XyFanRun run, XyFanStep step)
+	{
+		XyZhu z = null;
+		if (step != null && step.PosXySetValue > 0 && run != null && run.Scheme != null
+			&& step.PosXySetValue < run.Scheme.SetValues.Count)
+		{
+			z = run.Scheme.SetValues[step.PosXySetValue].Clone();
+		}
+		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length)
+		{
+			z = run.State.WinSet[step.Window].Clone();
+		}
+		if (z == null) z = new XyZhu();
+		z.F[1] = run.State.Dir;
+		z.F[10] = run.State.Pos;
+		return z;
+	}
+
+	/// <summary>加载步骤的窗口设置值到 State.WinSet[窗口]，对应 ChuliFanganWindowN 的 workType==1 分支。</summary>
+	public static bool LoadSettings(XyFanRun run, XyFanStep step)
+	{
+		if (step.PosXySetValue <= 0 || step.PosXySetValue >= run.Scheme.SetValues.Count)
+		{
+			run.Gaps.Add(Desc(step) + "：没有找到窗口" + step.Window + "的设置数据（m_iPosXySetValue="
+				+ step.PosXySetValue + "，方案里只有 " + run.Scheme.SetValues.Count + " 组）");
+			return false;
+		}
+		XyZhu z = run.Scheme.SetValues[step.PosXySetValue].Clone();
+		z.F[1] = run.State.Dir;
+		z.F[10] = run.State.Pos;
+		run.State.WinSet[step.Window] = z;
+		return true;
+	}
+
+	/// <summary>公式类：窗口1 用 [3]、窗口4 用 [4]，其余沿用方案的计算方向类（ClassIdx）。</summary>
+	public static int ClassOf(XyFanRun run, XyFanStep step, XyZhu sv)
+	{
+		int cls = run.ClassIdx;
+		if (sv != null)
+		{
+			if (step.Window == 1)
+			{
+				int v = (int)sv.F[3];
+				if (XyFanText.ValidClass(v)) cls = v;
+			}
+			else if (step.Window == 4)
+			{
+				int v = (int)sv.F[4];
+				if (XyFanText.ValidClass(v)) cls = v;
+			}
+		}
+		if (!XyFanText.ValidClass(cls)) cls = 0;
+		return cls;
+	}
+
+	/// <summary>期数：按窗口的设置值取（窗口1 [12]、窗口2 [37]、窗口3 [9]、窗口6 [12]）。</summary>
+	public static int TermsOf(XyFanRun run, XyFanStep step, XyZhu sv)
+	{
+		int[] field = new int[10];
+		field[1] = 12;    // m_anXy1Third[12] 历史分析期数
+		field[2] = 37;    // m_anXy2Third[37] 查询/验证期数
+		field[3] = 9;     // m_anXy3Third[9]  批量窗口期数
+		field[6] = 12;    // m_anXy6Third[12] 分析期数
+		int f = (step.Window >= 0 && step.Window < field.Length) ? field[step.Window] : 0;
+		if (f > 0 && sv != null)
+		{
+			int v = (int)sv.F[f];
+			if (v > 0) return v;
+		}
+		if (step.Window == 2 && step.WorkType >= 2 && step.WorkType <= 7 && step.WorkHelp1 > 0) return step.WorkHelp1;
+		return run.Terms > 0 ? run.Terms : 10;
+	}
+
+	public static int Year(XyFanRun run)
+	{
+		int pos = run.State.Pos;
+		if (run.Rows != null && pos >= 0 && pos < run.Rows.Count) return run.Rows[pos].Year;
+		return DateTime.Now.Year;
+	}
+
+	/// <summary>窗口 N 的输入框（原版窗口2 读 21、窗口3 读 31、窗口4 读 41、窗口5 读 51、窗口6 读 61）。</summary>
+	public static int InBox(int window)
+	{
+		switch (window)
+		{
+			case 2: return 21;
+			case 3: return 31;
+			case 4: return 41;
+			case 5: return 51;
+			case 6: return 61;
+			case 7: return 71;
+			default: return 0;
+		}
+	}
+
+	/// <summary>窗口 N 的结果框。</summary>
+	public static int OutBox(int window)
+	{
+		switch (window)
+		{
+			case 1: return 21;
+			case 2: return 22;
+			case 3: return 32;
+			case 4: return 42;
+			case 5: return 52;
+			case 6: return 62;
+			default: return 0;
+		}
+	}
+
+	/// <summary>读输入框；为空时退回最近一次步骤输出（原版靠基本操作类步骤搬框）。</summary>
+	public static string InputOf(XyFanRun run, int window, string what)
+	{
+		int box = InBox(window);
+		if (box > 0)
+		{
+			string s = run.State.Get(box);
+			if (s.Length > 0) return s;
+		}
+		if (run.State.LastText.Length > 0)
+		{
+			string note = "步骤取输入文本：" + what + " 的输入框为空，改用最近一次步骤输出的文本";
+			if (!run.Notes.Contains(note)) run.Notes.Add(note);
+			return run.State.LastText;
+		}
+		return "";
+	}
+
+	private static XyFuncContext MakeCtx(XyFanRun run, XyFanStep step, XyZhu sv, string input, string paramText)
+	{
+		XyFuncContext c = new XyFuncContext();
+		c.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
+		int end = 0;
+		if (run.Rows != null && run.Rows.Count > 0)
+			end = Math.Min(Math.Max(0, run.State.Pos), run.Rows.Count - 1);
+		c.EndIndex = end;
+		c.Dir = XyW2Engine.NormDir(run.State.Dir);
+		c.Input = input == null ? "" : input;
+		c.ClassIdx = ClassOf(run, step, sv);
+		c.Terms = TermsOf(run, step, sv);
+		c.ParamA = step.WorkHelp1;
+		c.ParamB = step.WorkHelp2;
+		c.ParamAText = paramText == null ? "" : paramText;
+		c.ParamBText = c.ParamAText;
+		c.Left = XyFanText.Clamp((int)sv.F[XyZhu.FieldLeft], 0, 49);
+		c.Right = XyFanText.Clamp((int)sv.F[XyZhu.FieldRight], 0, 49);
+		c.SizeOrder = step.PosXySetValue > 0 ? (sv.F[0] != 0) : true;
+		c.Note = "方案" + Desc(step);
+		return c;
+	}
+
+	/// <summary>
+	/// 调一个已注册功能，把结果文本当成本步骤的输出，并把文本里的〖N次〗统计解析回次数数组。
+	/// 功能名没注册 → 给出具体缺口（哪个动作码、要哪个功能）。
+	/// </summary>
+	public static bool Call(XyFanRun run, XyFanStep step, string name, string input, string paramText, out string text)
+	{
+		text = "";
+		XyZhu sv = Settings(run, step);
+		XyFuncContext c = MakeCtx(run, step, sv, input, paramText);
+		string result = XyFuncRegistry.Run(name, c);
+		if (result == null)
+		{
+			run.Gaps.Add(Desc(step) + "：动作码 0x" + step.WorkType.ToString("X")
+				+ " 要调用功能「" + name + "」，但 XyFuncRegistry 里没有这个功能名");
+			return false;
+		}
+		if (result.Length == 0) result = "（" + name + " 没有输出）";
+		text = result;
+		return true;
+	}
+
+	/// <summary>调功能 → 解析次数数组 → 套本步骤的提取方式 → 存进本步骤的数据空间。</summary>
+	public static bool Func(XyFanRun run, XyFanStep step, string name, string input, string paramText)
+	{
+		string text;
+		if (!Call(run, step, name, input, paramText, out text)) return false;
+		if (IsInputError(text))
+		{
+			// 功能本身给的「文件不存在 / 没有输入」这类话，就是原版这一步 return 0 的情形
+			run.Gaps.Add(Desc(step) + "：" + FirstLine(text));
+			return false;
+		}
+		XyZhu z = XyFanText.Parse(text, -1, Year(run));
+		return Store(run, step, text, z);
+	}
+
+	/// <summary>功能返回的「输入不成立」提示（原版这些分支都是 return 0，步骤算失败）。</summary>
+	private static bool IsInputError(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return false;
+		string head = text.Length > 300 ? text.Substring(0, 300) : text;
+		return head.IndexOf("文件不存在", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("参数A 里填公式库文件路径", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("目录不存在", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("列目录失败", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("列文件失败", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("执行出错：", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("输入框里没有", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("没有可用的输入", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("没有可分析的期块", StringComparison.Ordinal) >= 0;
+	}
+
+	private static string FirstLine(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		int i = text.IndexOf('\n');
+		string s = i > 0 ? text.Substring(0, i) : text;
+		s = s.Replace("\r", "").Trim();
+		return s.Length > 120 ? s.Substring(0, 120) + "…" : s;
+	}
+
+	/// <summary>
+	/// 公式查询类步骤：MakeXy1ChaXun 19343 / MakeXy1ChaXunDawei 19552 在函数内部还会对
+	/// 查到的公式做一次「本期结果值统计」再 TiquTiaojianData（19455 / 19671）。
+	/// 本版查询功能输出的是公式清单 + 统计文本；如果里面没有〖N次〗行，就按「批量」的口径
+	/// （MakeXy3NewFilePiliang 28045：逐条算本期结果值再分类统计）补一份次数数组。
+	/// </summary>
+	public static bool QueryFunc(XyFanRun run, XyFanStep step, string name, string paramText)
+	{
+		string text;
+		if (!Call(run, step, name, "", paramText, out text)) return false;
+		int year = Year(run);
+		XyZhu z = XyFanText.Parse(text, -1, year);
+		if (z.F[XyZhu.FieldType] < 0)
+		{
+			XyZhu got;
+			if (CountByBatch(run, step, text, year, out got)) z = got;
+		}
+		return Store(run, step, text, z);
+	}
+
+	/// <summary>用「批量」的口径给公式清单补一份本期结果值次数数组。</summary>
+	private static bool CountByBatch(XyFanRun run, XyFanStep step, string formulaText, int year, out XyZhu z)
+	{
+		z = null;
+		if (string.IsNullOrEmpty(formulaText)) return false;
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(formulaText, out bad);
+		if (list.Count == 0) return false;
+		XyFuncContext c = new XyFuncContext();
+		c.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
+		c.EndIndex = Math.Min(Math.Max(0, run.State.Pos), Math.Max(0, c.Rows.Count - 1));
+		c.Dir = XyW2Engine.NormDir(run.State.Dir);
+		c.ClassIdx = ClassOf(run, step, Settings(run, step));
+		c.Terms = 1;
+		c.Input = formulaText;
+		c.SizeOrder = true;
+		string t = XyFuncRegistry.Run("批量", c);
+		if (t == null) return false;
+		XyZhu got = XyFanText.Parse(t, -1, year);
+		if (got.F[XyZhu.FieldType] < 0) return false;
+		z = got;
+		return true;
+	}
+
+	/// <summary>
+	/// 结果落到本步骤：写输出框 + 套 ResultMake（1..13 提取、14 送数据中心）+ 存数据空间。
+	/// 源码里提取由各窗口函数内部做（如 TiquTiaojianData 19455 / 28234），
+	/// 本版统一放在步骤结束时做一次，效果一致。
+	/// </summary>
+	public static bool Store(XyFanRun run, XyFanStep step, string text, XyZhu z)
+	{
+		int box = OutBox(step.Window);
+		if (box > 0)
+		{
+			run.State.Set(box, text ?? "");
+			run.State.LastBox = box;
+		}
+		if (!string.IsNullOrEmpty(text)) run.State.LastText = text;
+
+		if (z == null || z.F[XyZhu.FieldType] < 0) return true;   // 纯文本步骤（验证/查询/统计的文本）
+		if (!XyFanText.ValidClass((int)z.F[XyZhu.FieldType])) return true;
+
+		z.F[XyZhu.FieldPos] = run.State.Pos;
+		z.F[XyZhu.FieldDir] = run.State.Dir;
+
+		if (step.ResultMake == 14)
+		{
+			XyZhu c = z.Clone();
+			c.F[XyZhu.FieldPos] = run.State.Pos;
+			c.F[XyZhu.FieldDir] = run.State.Dir;
+			run.State.DataCenter.Add(c);
+			return true;
+		}
+		if (step.ResultMake >= 1 && step.ResultMake <= 13)
+		{
+			XyZhu t = XyFanTiqu.Tiqu(z, step);
+			if (t != null && t.F[XyZhu.FieldType] >= 0)
+			{
+				t.F[XyZhu.FieldPos] = run.State.Pos;
+				t.F[XyZhu.FieldDir] = run.State.Dir;
+				z = t;
+			}
+			else if (run.Notes.Count < 200)
+			{
+				run.Notes.Add(Desc(step) + "：按「" + XyFanNames.ResultMakeName(step.ResultMake) + "」提取后没有数据");
+			}
+		}
+		run.SpaceSet(step.DataSpace, z);
+		return true;
+	}
+
+	/// <summary>把文本当成公式库读成「一行一条公式」的文本（文件 / 目录 / 输入框都用它）。</summary>
+	public static string FormulaTextFromPath(string path)
+	{
+		if (string.IsNullOrEmpty(path)) return "";
+		string p = XyGongshiIo.ResolvePath(path);
+		if (p.Length == 0 || !File.Exists(p)) return "";
+		int bad;
+		List<XyRec> recs = XyGongshiIo.ReadFile(p, out bad);
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < recs.Count; i++) sb.Append(XyGongshiIo.Text(recs[i])).Append('\n');
+		return sb.ToString();
+	}
+
+	// ---------------------------------------------------------------- 总入口
+
+	public static bool RunStep(XyFanRun run, XyFanStep step)
+	{
+		switch (step.Window)
+		{
+			case 0: return RunWindow0(run, step);
+			case 1: return RunWindow1(run, step);
+			case 2: return RunWindow2(run, step);
+			case 3: return RunWindow3(run, step);
+			case 4: return RunWindow4(run, step);
+			case 5: return RunWindow5(run, step);
+			case 6: return RunWindow6(run, step);
+			case 7: return RunWindow7(run, step);
+			case 8: return RunWindow8(run, step);
+			case 9: return RunWindow9(run, step);
+		}
+		run.Gaps.Add(Desc(step) + "：m_bWindow=" + step.Window + " 不在 0..9");
+		return false;
+	}
+
+	// ------------------------------------------------------- 目录循环类（窗口0）
+
+	/// <summary>
+	/// ChuliFanganWindow0 1820：入栈 → 按 m_iWorkType 循环执行左子树 → 出栈 → 本步骤提取。
+	/// </summary>
+	public static bool RunWindow0(XyFanRun run, XyFanStep step)
+	{
+		if (step.LChild == null)
+		{
+			run.Gaps.Add(Desc(step) + "：目录循环类步骤没有子步骤（m_pLChild 为空），循环体是空的");
+			return false;
+		}
+		XyFanState saved = run.State.Save();
+		bool ok = true;
+
+		switch (step.WorkType)
+		{
+			case 0:   // 汇总
+				ok = run.ComputeStep(step.LChild, step);
+				break;
+
+			case 1:   // 数字循环（m_nWorkHelp1 → m_nWorkHelp2，可正可反）
+			{
+				int a = step.WorkHelp1;
+				int b = step.WorkHelp2;
+				if (a <= b)
+				{
+					for (int n = a; ok && n <= b; n++)
+					{
+						run.State.Shuzi = n;
+						ok = run.ComputeStep(step.LChild, step);
+					}
+				}
+				else
+				{
+					for (int n = a; ok && n >= b; n--)
+					{
+						run.State.Shuzi = n;
+						ok = run.ComputeStep(step.LChild, step);
+					}
+				}
+				break;
+			}
+
+			case 2:   // 默认目录的子目录循环
+			{
+				string dir = run.State.Mulu;
+				if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+				{
+					run.Gaps.Add(Desc(step) + "：子目录循环的默认目录[" + dir + "]不存在");
+					ok = false;
+					break;
+				}
+				string[] subs;
+				try
+				{
+					subs = Directory.GetDirectories(dir);
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：列子目录失败 " + ex.Message);
+					ok = false;
+					break;
+				}
+				for (int i = 0; ok && i < subs.Length; i++)
+				{
+					run.State.Mulu = subs[i];
+					ok = run.ComputeStep(step.LChild, step);
+				}
+				break;
+			}
+
+			case 3:   // 默认目录的名称循环（m_nWorkHelp1 &gt; 0 → *.xyk，否则 *.txt）
+			{
+				string dir = run.State.Mulu;
+				if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+				{
+					run.Gaps.Add(Desc(step) + "：名称循环的默认目录[" + dir + "]不存在");
+					ok = false;
+					break;
+				}
+				string pat = step.WorkHelp1 > 0 ? "*.xyk" : "*.txt";
+				string[] files;
+				try
+				{
+					files = Directory.GetFiles(dir, pat);
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：列文件失败 " + ex.Message);
+					ok = false;
+					break;
+				}
+				Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+				for (int i = 0; ok && i < files.Length; i++)
+				{
+					run.State.Mingchen = Path.GetFileNameWithoutExtension(files[i]);
+					ok = run.ComputeStep(step.LChild, step);
+				}
+				if (ok && files.Length == 0)
+				{
+					run.Notes.Add(Desc(step) + "：目录[" + dir + "]里没有 " + pat + " 文件，名称循环没有执行");
+				}
+				break;
+			}
+
+			case 4:   // 默认目录的方案循环（*.fan）
+			{
+				string dir = run.State.Mulu;
+				if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+				{
+					run.Gaps.Add(Desc(step) + "：方案循环的默认目录[" + dir + "]不存在");
+					ok = false;
+					break;
+				}
+				string[] files;
+				try
+				{
+					files = Directory.GetFiles(dir, "*.fan");
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：列方案文件失败 " + ex.Message);
+					ok = false;
+					break;
+				}
+				Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+				for (int i = 0; ok && i < files.Length; i++)
+				{
+					run.State.Mingchen = Path.GetFileNameWithoutExtension(files[i]);
+					ok = run.ComputeStep(step.LChild, step);
+				}
+				if (files.Length == 0)
+				{
+					run.Notes.Add(Desc(step) + "：目录[" + dir + "]里没有 *.fan 方案文件，方案循环没有执行");
+				}
+				break;
+			}
+
+			case 5:   // 同位循环（XunhuanTongwei 3146）
+				ok = TongweiLoop(run, step);
+				break;
+
+			case 6:   // 多期计算直送数据中心（DuoqiJishuanSongDataCenter 3264）
+				ok = DuoqiLoop(run, step);
+				break;
+
+			default:
+				run.Gaps.Add(Desc(step) + "：目录循环类的动作码 " + step.WorkType + " 不在 0..6（源码 switch 只有 0..6）");
+				ok = false;
+				break;
+		}
+
+		run.State.Restore(saved);
+
+		// 本步骤的提取（源码在出栈之后对 m_iDataSpace 做 TiquTiaojianData / SendDataCeterYiqi）
+		if (ok)
+		{
+			XyZhu z = run.SpaceGet(step.DataSpace);
+			if (z != null && z.F[XyZhu.FieldType] >= 0)
+			{
+				if (step.ResultMake >= 1 && step.ResultMake <= 13)
+				{
+					z.F[XyZhu.FieldPos] = run.State.Pos;
+					z.F[XyZhu.FieldDir] = run.State.Dir;
+					XyZhu t = XyFanTiqu.Tiqu(z, step);
+					if (t != null && t.F[XyZhu.FieldType] >= 0)
+					{
+						t.F[XyZhu.FieldPos] = run.State.Pos;
+						t.F[XyZhu.FieldDir] = run.State.Dir;
+						run.SpaceSet(step.DataSpace, t);
+					}
+				}
+				else if (step.ResultMake == 14)
+				{
+					run.State.DataCenter.Add(z.Clone());
+				}
+			}
+		}
+		return ok;
+	}
+
+	/// <summary>
+	/// XunhuanTongwei 3146：最近 N 期逐期跑子步骤，再把 N+1 期结果按 TiquFanganTongwei 44720 取同位。
+	/// m_nWorkHelp1 = 判断期数，m_nWorkHelp2-1 = 同位模式（0..5）。
+	/// </summary>
+	private static bool TongweiLoop(XyFanRun run, XyFanStep step)
+	{
+		int qishu = step.WorkHelp1;
+		int mode = step.WorkHelp2 - 1;
+		if (qishu <= 0 || qishu >= 100)
+		{
+			run.Gaps.Add(Desc(step) + "：同位循环的判断期数 " + qishu + " 不在 1..99（m_nWorkHelp1）");
+			return false;
+		}
+		if (mode < 0 || mode > 5)
+		{
+			run.Gaps.Add(Desc(step) + "：同位循环的模式 " + step.WorkHelp2 + " 不在 1..6（m_nWorkHelp2）");
+			return false;
+		}
+		int endPos = run.State.Pos;
+		if (qishu >= endPos)
+		{
+			run.Gaps.Add(Desc(step) + "：判断期数 " + qishu + " 不小于当前期次 " + endPos + "，没有足够的历史期");
+			return false;
+		}
+		int basePos = endPos - qishu;
+		int dir = run.State.Dir;
+
+		List<XyZhu> got = new List<XyZhu>();
+		List<int> poses = new List<int>();
+		for (int pos = basePos; pos <= endPos; pos++)
+		{
+			XyFanState saved = run.State.Save();
+			run.State.Pos = pos;
+			run.SpaceSet(step.DataSpace, XyFanText.Empty());
+			bool ok = run.ComputeStep(step.LChild, step);
+			run.State.Restore(saved);
+			XyZhu z = run.SpaceGet(step.DataSpace);
+			if (!ok || z == null || z.F[XyZhu.FieldType] < 0) break;
+			got.Add(z.Clone());
+			poses.Add(pos);
+		}
+
+		// 恢复期次
+		run.State.Pos = endPos;
+		run.SpaceSet(step.DataSpace, XyFanText.Empty());
+
+		if (got.Count <= qishu)
+		{
+			run.Gaps.Add(Desc(step) + "：同位循环只取到 " + got.Count + " 期结果（需要 " + (qishu + 1) + " 期）");
+			return false;
+		}
+		int cls = (int)got[0].F[XyZhu.FieldType];
+		for (int i = 1; i < got.Count; i++)
+		{
+			if ((int)got[i].F[XyZhu.FieldType] != cls)
+			{
+				run.Gaps.Add(Desc(step) + "：同位循环各期的公式类不一致（第 " + (i + 1) + " 期不同）");
+				return false;
+			}
+		}
+
+		XyZhu outZhu = null;
+		string tiqu = "";
+		outZhu = XyFanResult.Tongwei(run, cls, dir, qishu, mode, got, poses, out tiqu);
+		run.State.Pos = endPos;
+		if (outZhu == null || outZhu.F[XyZhu.FieldType] < 0)
+		{
+			run.Gaps.Add(Desc(step) + "：按「" + TongweiModeName(mode) + "」没有取到同位（最近 " + (qishu + 1) + " 期不满足）");
+			return false;
+		}
+		run.SpaceSet(step.DataSpace, outZhu);
+		if (run.State.AllowWriteTemp11 && tiqu.Length > 0) run.State.TempAppend(11, tiqu);
+		return true;
+	}
+
+	public static string TongweiModeName(int mode)
+	{
+		switch (mode)
+		{
+			case 0: return "同位";
+			case 1: return "最高同位";
+			case 2: return "最低同位";
+			case 3: return "绝对同位";
+			case 4: return "最高绝对同位";
+			case 5: return "最低绝对同位";
+			default: return "模式" + mode;
+		}
+	}
+
+	/// <summary>
+	/// DuoqiJishuanSongDataCenter 3264：最近 N 期逐期跑子步骤，凑齐 N 期后整批送数据中心。
+	/// m_nWorkHelp1 = 期数（2..99）。
+	/// </summary>
+	private static bool DuoqiLoop(XyFanRun run, XyFanStep step)
+	{
+		int qishu = step.WorkHelp1;
+		int endPos = run.State.Pos;
+		if (qishu <= 1 || qishu >= 100)
+		{
+			run.Gaps.Add(Desc(step) + "：多期计算的期数 " + qishu + " 不在 2..99（m_nWorkHelp1）");
+			return false;
+		}
+		int basePos = endPos - qishu + 1;
+		if (basePos < 1) basePos = 1;
+		if (qishu >= endPos)
+		{
+			run.Gaps.Add(Desc(step) + "：多期计算的期数 " + qishu + " 不小于当前期次 " + endPos);
+			return false;
+		}
+
+		run.State.DataCenter.Clear();
+		string mulu = run.State.Mulu;
+		string mingchen = run.State.Mingchen;
+		int dir = run.State.Dir;
+		List<XyZhu> got = new List<XyZhu>();
+		for (int pos = basePos; pos <= endPos; pos++)
+		{
+			run.State.Pos = pos;
+			run.State.Dir = dir;
+			run.State.Mulu = mulu;
+			run.State.Mingchen = mingchen;
+			run.SpaceSet(step.DataSpace, XyFanText.Empty());
+			bool ok = run.ComputeStep(step.LChild, step);
+			XyZhu z = run.SpaceGet(step.DataSpace);
+			if (!ok || z == null || z.F[XyZhu.FieldType] < 0) break;
+			got.Add(z.Clone());
+		}
+		run.State.Pos = endPos;
+		run.State.Dir = dir;
+		run.State.Mulu = mulu;
+		run.State.Mingchen = mingchen;
+		run.SpaceSet(step.DataSpace, XyFanText.Empty());
+
+		if (got.Count != qishu)
+		{
+			run.Gaps.Add(Desc(step) + "：多期计算只成功 " + got.Count + " 期（需要 " + qishu + " 期），没有送数据中心");
+			return false;
+		}
+		for (int i = 0; i < got.Count; i++) run.State.DataCenter.Add(got[i]);
+		return true;
+	}
+
+	// ------------------------------------------------------- 公式查询类（窗口1）
+
+	/// <summary>HandleFangangTiaojianIn1 40554。</summary>
+	public static bool RunWindow1(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 0:   // 选择公式查询参数
+			{
+				string t = CanshuText(run, step);
+				if (t.Length == 0)
+				{
+					run.Gaps.Add(Desc(step) + "：没有查询参数（m_iPosCanshu=" + step.PosCanshu + "）");
+					return false;
+				}
+				run.State.QueryCanshu = t;
+				run.Notes.Add(Desc(step) + "：本版查询用「设置值 + 参数A/B」，不使用 .fan 里的 1024 字节查询参数表");
+				return true;
+			}
+			case 1:   // 设置窗口1的控件值
+				return LoadSettings(run, step);
+
+			case 2: return QueryFunc(run, step, "查询", Tokens1(run, step, param));
+			case 3: return QueryFunc(run, step, "极限", Tokens1(run, step, param));
+			case 4: return QueryFunc(run, step, "球模查询", Tokens1(run, step, param));
+			case 5: return QueryFunc(run, step, "球模极限", Tokens1(run, step, param));
+			case 6: return QueryFunc(run, step, "区域查询", Tokens1(run, step, param));
+			case 7: return QueryFunc(run, step, "区域极限", Tokens1(run, step, param));
+			case 8: return Func(run, step, "清临时库", "", "");
+			case 9: return Func(run, step, "百里计算", run.State.Get(21), param);
+			case 10: return Func(run, step, "挑一计算", run.State.Get(21), param);
+			case 11: return Func(run, step, "杂项分析", run.State.Get(21), param);
+
+			case 12:
+			case 13:
+				run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + "（幸运同位）需要窗口1 的 MakeXy1XinyunQy，"
+					+ "XyFuncRegistry 里没有对应功能名");
+				return false;
+
+			case 14:
+			case 15:
+			case 16:
+				return Func(run, step, LevelName(step.WorkType - 14), run.State.Get(21), param);
+			case 17:
+			case 18:
+			case 19:
+				return Func(run, step, "文件级别挑选", FormulaTextFromPath(param), param);
+
+			case 46:
+			case 47:
+			case 48:
+				return Func(run, step, "文件级别挑选", FormulaTextFromPath(run.State.DefaultFile(step.WorkType - 46 > 0)),
+					run.State.DefaultFile(step.WorkType - 46 > 0));
+
+			default:
+				if (step.WorkType >= 20 && step.WorkType <= 45) return Setting1(run, step, param);
+				run.Gaps.Add(Desc(step) + "：公式查询类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn1）");
+				return false;
+		}
+	}
+
+	private static string LevelName(int kind)
+	{
+		switch (kind)
+		{
+			case 1: return "球模级别挑选";
+			case 2: return "区域级别挑选";
+			default: return "级别挑选";
+		}
+	}
+
+	/// <summary>
+	/// 窗口1 的设置值 → 查询类功能的「键=值」参数文本（W1P.ParseTokens 认的键）。
+	/// 字段对应 HandleFangangTiaojianIn1 的各 case：
+	///   [2] 公式级别 [3] 公式属性 [4]/[5] 排除相同 [6] 项数-1 [7] 取数值项 [8] 显示选择
+	///   [9] 带%号 [11]/[12] 历史分析 [14] 专用格式 [15] 常数 [16] 保存公式 [17] 显码次
+	///   [18] 无连中 [19] 强制使用参数 [20] 需要条数 [41..52] 各级对错期数 [53]/[33] 左右界
+	/// </summary>
+	private static string Tokens1(XyFanRun run, XyFanStep step, string extra)
+	{
+		XyZhu sv = Settings(run, step);
+		StringBuilder sb = new StringBuilder();
+		int level = XyFanText.Clamp((int)sv.F[2], 0, 22);
+		sb.Append("级别=").Append(level).Append(';');
+		StringBuilder thr = new StringBuilder();
+		for (int i = 0; i < 12; i++)
+		{
+			if (i > 0) thr.Append(',');
+			thr.Append(sv.F[41 + i]);
+		}
+		sb.Append("阈值=").Append(thr).Append(';');
+		int items = (int)sv.F[6] + 1;
+		sb.Append("项数=").Append(XyFanText.Clamp(items, 1, 36)).Append(';');
+		sb.Append("常数=").Append(sv.F[15]).Append(';');
+		if (sv.F[4] != 0) sb.Append("排除=").Append(Math.Max(1, (int)sv.F[5])).Append(';');
+		if (sv.F[7] != 0) sb.Append("取数值项;");
+		sb.Append("显示=").Append(XyFanText.Clamp((int)sv.F[8], 0, 5)).Append(';');
+		if (sv.F[9] != 0) sb.Append("显百分比;");
+		if (sv.F[17] != 0) sb.Append("显码次;");
+		if (sv.F[18] != 0) sb.Append("无连中;");
+		if (sv.F[11] != 0) sb.Append("历史=").Append(Math.Max(2, (int)sv.F[12])).Append(';');
+		if (sv.F[16] != 0) sb.Append("保存公式;");
+		if (sv.F[14] != 0) sb.Append("专用格式;");
+		if (sv.F[20] > 0) sb.Append("只要=").Append(sv.F[20]).Append(';');
+		if (!string.IsNullOrEmpty(extra))
+		{
+			sb.Append('\n').Append(extra);
+		}
+		if (run.State.QueryCanshu.Length > 0 && !run.Notes.Contains("查询参数表按设置值近似"))
+			run.Notes.Add("查询参数表按设置值近似");
+		return sb.ToString();
+	}
+
+	/// <summary>HandleFangangTiaojianIn1 的 case 20..45：都是改 m_anXy1Third 的某一项。</summary>
+	private static bool Setting1(XyFanRun run, XyFanStep step, string param)
+	{
+		XyZhu sv = Settings(run, step);
+		int v = step.WorkHelp1;
+		switch (step.WorkType)
+		{
+			case 20: if (v >= 0 && v <= 1) sv.F[0] = v; break;                       // 设置球序
+			case 21: if (v >= 0 && v <= 22) sv.F[2] = v; break;                      // 设置公式级别类型
+			case 22: if (v == 0 || v == 1) sv.F[18] = v; break;                      // 设置无连中开关
+			case 23: if (XyFanText.ValidClass(v)) sv.F[3] = v; break;                // 设置公式属性
+			case 24: sv.F[3] = XyFanText.Clamp((int)sv.F[3] + v, 0, XyClassTables.Count - 1); break; // 加减公式属性
+			case 25: if (v == 0 || v == 1) sv.F[17] = v; break;                      // 设置显码数
+			case 26: if (v == 0 || v == 1) sv.F[19] = v; break;                      // 设置强制使用参数
+			case 27: if (v == 0 || v == 1) sv.F[4] = v; break;                       // 设置排除相同
+			case 28: if (v >= 1 && v <= 100) sv.F[5] = v; break;                     // 设置排除相同期数
+			case 29: if (v >= 1 && v <= 36) sv.F[6] = v - 1; break;                  // 设置公式项数
+			case 30: if (v >= 0 && v <= 1) sv.F[7] = v; break;                       // 设置取数字项
+			case 31: if (v >= 0 && v <= 5) sv.F[8] = v; break;                       // 公式显示选择
+			case 32: if (v >= 0 && v <= 1) sv.F[9] = v; break;                       // 结果带%号
+			case 33: if (v >= 0 && v <= 3) sv.F[13] = v; break;                      // 公式输出选择
+			case 34: if (v >= 0 && v <= 1) sv.F[16] = v; break;                      // 公式保存开关
+			case 35: if (v >= 0 && v <= 1) sv.F[14] = v; break;                      // 保存专用格式
+			case 36: if (v >= 0 && v <= 1) sv.F[11] = v; break;                      // 分析历史记录
+			case 37: if (v >= 2 && v <= 1000) sv.F[12] = v; break;                   // 设置历史分析期数
+			case 38: if (v >= 0 && v <= 1) sv.F[21] = v; break;                      // 首级对错模式
+			case 39:                                                                 // 设置第N级对错期数
+				if (v >= 1 && v <= 12 && step.WorkHelp2 >= 1 && step.WorkHelp2 <= 1000)
+					sv.F[41 + v - 1] = step.WorkHelp2;
+				break;
+			case 40:                                                                 // 加减第N级对错期数
+				if (v >= 1 && v <= 12 && step.WorkHelp2 >= -100 && step.WorkHelp2 <= 100)
+					sv.F[41 + v - 1] = XyFanText.Clamp((int)sv.F[41 + v - 1] + step.WorkHelp2, 0, 1000);
+				break;
+			case 41: if (v >= 0 && v <= 24) sv.F[XyZhu.FieldLeft] = v; break;        // 设置定位左界
+			case 42: if (v >= 0 && v <= 24) sv.F[XyZhu.FieldRight] = v; break;       // 设置定位右界
+			case 43:                                                                // 设置文本公式属性
+			{
+				int cls = XyClassValue.IndexOf((param ?? "").Trim());
+				if (cls < 0) cls = XyFanText.ValueOf((param ?? "").Trim(), 0, Year(run));
+				if (XyFanText.ValidClass(cls)) sv.F[3] = cls;
+				else return false;
+				break;
+			}
+			case 44: if (v - 1 >= 0 && v - 1 < 36) sv.F[6] = v - 1; break;          // 设置公式项数
+			case 45:                                                                // 加减公式项数
+			{
+				int items = (int)sv.F[6] + v;
+				if (items >= 0 && items < 36) sv.F[6] = items;
+				else run.Notes.Add(Desc(step) + "：加减后为 " + (items + 1) + " 项，没执行");
+				break;
+			}
+			default:
+				run.Gaps.Add(Desc(step) + "：公式查询类的动作码 " + step.WorkType + " 没有对应实现");
+				return false;
+		}
+		sv.F[1] = run.State.Dir;
+		sv.F[10] = run.State.Pos;
+		run.State.WinSet[1] = sv;
+		return true;
+	}
+
+	// ------------------------------------------------------- 公式验证类（窗口2）
+
+	/// <summary>HandleFangangTiaojianIn2 40829。</summary>
+	public static bool RunWindow2(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:
+				return LoadSettings(run, step);
+			case 8:   // 设置新查询期数
+			{
+				XyZhu sv = Settings(run, step);
+				int v = XyFanText.Clamp(step.WorkHelp1, 0, 1000);
+				sv.F[37] = v;
+				sv.F[1] = run.State.Dir;
+				sv.F[10] = run.State.Pos;
+				run.State.WinSet[2] = sv;
+				return true;
+			}
+
+			// case 2/3/6：单条「验证 / 球模验证 / 定位验证」——源码 MakeXy2Yangzheng 只写文本，
+			// 不产生次数数组（签名里没有 XIAZHU& 参数），所以这里也只出文本。
+			case 2: return SingleVerify(run, step, XyVerify.Mode.Xiaoyao);
+			case 3: return SingleVerify(run, step, XyVerify.Mode.Qiumo);
+			case 6: return SingleVerify(run, step, XyVerify.Mode.Dingwei);
+
+			case 4: return Func(run, step, "批量验证", InputOf(run, 2, "公式验证"), param);
+			case 5: return Func(run, step, "球模批量验证", InputOf(run, 2, "公式验证"), param);
+			case 7: return Func(run, step, "定位批量验证", InputOf(run, 2, "公式验证"), param);
+
+			case 9:   // 排除相同公式（文本框）
+			case 10:  // 文件排除相同公式
+			case 11:  // 默认文件排除相同公式
+			{
+				string path = step.WorkType == 9 ? "" : (step.WorkType == 11 ? run.State.DefaultFile(false) : param);
+				return Dedupe(run, step, step.WorkType == 9 ? InputOf(run, 2, "排除相同公式") : path);
+			}
+
+			case 12:
+			case 13:
+			case 14:
+				run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + "（随机化公式 ShuijihuaKuNew）在 XyFuncRegistry 里没有功能名");
+				return false;
+
+			case 15:
+			case 16:
+			case 17:
+				return Func(run, step, "公式挑选", InputOf(run, 2, "公式挑选"), param);
+			case 18:
+			case 19:
+			case 20:
+				return Func(run, step, "公式挑选",
+					FormulaTextFromPath(run.State.DefaultFile(step.WorkType - 18 > 0)), param);
+
+			default:
+				run.Gaps.Add(Desc(step) + "：公式验证类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn2）");
+				return false;
+		}
+	}
+
+	private static bool SingleVerify(XyFanRun run, XyFanStep step, XyVerify.Mode mode)
+	{
+		string src = InputOf(run, 2, "公式验证");
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(src, out bad);
+		if (list.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：公式来源框里没有可解析的公式（0 条有效，" + bad + " 行无效）");
+			return false;
+		}
+		XyZhu sv = Settings(run, step);
+		int terms = TermsOf(run, step, sv);
+		int dir = run.State.Dir;
+		int pos = run.State.Pos;
+		if (run.Rows == null || pos < 1 || pos >= run.Rows.Count)
+		{
+			run.Gaps.Add(Desc(step) + "：期次位置 " + pos + " 没有开奖数据");
+			return false;
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.Append("公式验证（").Append(mode.ToString()).Append("）：").Append(list.Count).Append(" 条公式\n");
+		int valid = 0;
+		for (int i = 0; i < list.Count && i < 200; i++)
+		{
+			XyW2Stats st = XyW2Engine.Run(list[i], run.Rows, Math.Min(pos, run.Rows.Count - 1), terms, dir,
+				mode, (int)sv.F[XyZhu.FieldLeft], (int)sv.F[XyZhu.FieldRight], true);
+			if (!st.Valid) continue;
+			valid++;
+			sb.Append(st.Text);
+		}
+		if (valid == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：公式期次不足或公式类无效，一条也验证不出来");
+			return false;
+		}
+		return Store(run, step, sb.ToString(), XyFanText.Empty());
+	}
+
+	/// <summary>PaichuXiangtongGongshi（源码窗口2 case 9..11）：公式库去重。</summary>
+	private static bool Dedupe(XyFanRun run, XyFanStep step, string pathOrText)
+	{
+		if (string.IsNullOrEmpty(pathOrText))
+		{
+			run.Gaps.Add(Desc(step) + "：没有给出公式来源（参数文本为空、文本框也为空）");
+			return false;
+		}
+		string p = XyGongshiIo.ResolvePath(pathOrText.Trim());
+		if (p.Length > 0 && File.Exists(p))
+		{
+			int bad;
+			List<XyRec> recs = XyGongshiIo.ReadFile(p, out bad);
+			List<XyRec> keep = new List<XyRec>();
+			Dictionary<string, int> seen = new Dictionary<string, int>(StringComparer.Ordinal);
+			for (int i = 0; i < recs.Count; i++)
+			{
+				string key = XyGongshiIo.Text(recs[i]);
+				if (seen.ContainsKey(key)) continue;
+				seen[key] = 1;
+				keep.Add(recs[i]);
+			}
+			try
+			{
+				if (XyGongshiIo.IsZyk(p)) XyGongshiIo.WriteZyk(p, keep);
+				else XyGongshiIo.WriteTxt(p, keep, false);
+			}
+			catch (Exception ex)
+			{
+				run.Gaps.Add(Desc(step) + "：写回公式库失败 " + ex.Message);
+				return false;
+			}
+			string text = "排除相同公式:" + recs.Count + " 行 → " + keep.Count + " 条不重复公式\n";
+			return Store(run, step, text, XyFanText.Empty());
+		}
+		// 文本框内容
+		string[] lines = pathOrText.Replace("\r", "").Split('\n');
+		List<string> keepLines = new List<string>();
+		Dictionary<string, int> hit = new Dictionary<string, int>(StringComparer.Ordinal);
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string line = lines[i].Trim();
+			if (line.Length == 0) continue;
+			if (hit.ContainsKey(line)) continue;
+			hit[line] = 1;
+			keepLines.Add(line);
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.Append("排除相同公式:").Append(lines.Length).Append(" 行 → ").Append(keepLines.Count).Append(" 条不重复公式\n");
+		for (int i = 0; i < keepLines.Count; i++) sb.Append(keepLines[i]).Append('\n');
+		return Store(run, step, sb.ToString(), XyFanText.Empty());
+	}
+
+	// ------------------------------------------------------- 批量计算类（窗口3）
+
+	/// <summary>HandleFangangTiaojianIn3 41043。</summary>
+	public static bool RunWindow3(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:
+				return LoadSettings(run, step);
+			case 2:   // 设置批量窗口期数
+			{
+				if (step.WorkHelp1 <= 0) return false;
+				XyZhu sv = Settings(run, step);
+				sv.F[9] = step.WorkHelp1;
+				sv.F[1] = run.State.Dir;
+				sv.F[10] = run.State.Pos;
+				run.State.WinSet[3] = sv;
+				return true;
+			}
+			case 3:   // 增减批量窗口期数
+			{
+				XyZhu sv = Settings(run, step);
+				sv.F[9] = XyFanText.Clamp((int)sv.F[9] + step.WorkHelp1, 1, 999);
+				sv.F[1] = run.State.Dir;
+				sv.F[10] = run.State.Pos;
+				run.State.WinSet[3] = sv;
+				return true;
+			}
+
+			case 4: return Func(run, step, "批量", InputOf(run, 3, "批量计算"), param);
+			case 5: return Func(run, step, "球模批量", InputOf(run, 3, "批量计算"), param);
+			case 6: return Func(run, step, "区域批量", InputOf(run, 3, "批量计算"), param);
+
+			case 7: return Func(run, step, "文件批量", "", param);
+			case 8: return Func(run, step, "文件球模批量", "", param);
+			case 9: return Func(run, step, "文件区域批量", "", param);
+
+			case 10: return Func(run, step, "文件批量", "", run.State.DefaultFile(false));
+			case 11: return Func(run, step, "文件球模批量", "", run.State.DefaultFile(false));
+			case 12: return Func(run, step, "文件区域批量", "", run.State.DefaultFile(false));
+
+			case 13: return Func(run, step, "目录批量", "", param);
+			case 14: return Func(run, step, "目录球模批量", "", param);
+			case 15: return Func(run, step, "目录区域批量", "", param);
+
+			case 16: return Func(run, step, "目录批量", "", run.State.Mulu);
+			case 17: return Func(run, step, "目录球模批量", "", run.State.Mulu);
+			case 18: return Func(run, step, "目录区域批量", "", run.State.Mulu);
+
+			case 19: return Func(run, step, "分公式", InputOf(run, 3, "分公式"), param);
+			case 20: return Func(run, step, "球模分公式", InputOf(run, 3, "分公式"), param);
+			case 21: return Func(run, step, "区域分公式", InputOf(run, 3, "分公式"), param);
+
+			case 22: return Func(run, step, "文件分公式", "", param);
+			case 23: return Func(run, step, "球模文件分公式", "", param);
+			case 24: return Func(run, step, "区域文件分公式", "", param);
+
+			case 25: return Func(run, step, "文件分公式", "", run.State.DefaultFile(false));
+			case 26: return Func(run, step, "球模文件分公式", "", run.State.DefaultFile(false));
+			case 27: return Func(run, step, "区域文件分公式", "", run.State.DefaultFile(false));
+
+			case 28: return Func(run, step, "文件分公式", "", run.State.DefaultFile(true));
+			case 29: return Func(run, step, "球模文件分公式", "", run.State.DefaultFile(true));
+			case 30: return Func(run, step, "区域文件分公式", "", run.State.DefaultFile(true));
+
+			default:
+				run.Gaps.Add(Desc(step) + "：批量计算类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn3）");
+				return false;
+		}
+	}
+
+	// ------------------------------------------------------- 号码统计类（窗口4）
+
+	/// <summary>HandleFangangTiaojianIn4 41148。</summary>
+	public static bool RunWindow4(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:
+				return LoadSettings(run, step);
+			case 2:   // 号码统计 = MakeXy4NewHaomaTongji 43588（本版注册名「不规则号码统计」）
+				return Func(run, step, "不规则号码统计", InputOf(run, 4, "号码统计"), param);
+			case 3:   // 删除少于A的行（m_nNiuniuCanshuA = m_nWorkHelp1）
+				return Func(run, step, "删除少于A的行", InputOf(run, 4, "号码统计"), param);
+			case 4:   // 过滤号码
+				return Func(run, step, "过滤号码", InputOf(run, 4, "号码统计"), param);
+			case 5:   // 单属性号码统计（MakeXy4DanshuxingHaomaTongji）
+				run.Gaps.Add(Desc(step) + "：动作码 5（单属性号码统计 MakeXy4DanshuxingHaomaTongji 44185）"
+					+ "在 XyFuncRegistry 里没有对应功能名（窗口4 只注册了属性表/全属性/不规则号码统计等）");
+				return false;
+			case 6:   // 设置文本公式属性
+			{
+				int cls = XyClassValue.IndexOf((param ?? "").Trim());
+				if (!XyFanText.ValidClass(cls))
+				{
+					run.Gaps.Add(Desc(step) + "：设置文本公式属性的参数文本「" + param + "」不是公式类名");
+					return false;
+				}
+				XyZhu sv = Settings(run, step);
+				sv.F[4] = cls;
+				sv.F[1] = run.State.Dir;
+				sv.F[10] = run.State.Pos;
+				run.State.WinSet[4] = sv;
+				return true;
+			}
+			case 7:   // 加减公式属性
+			{
+				XyZhu sv = Settings(run, step);
+				sv.F[4] = XyFanText.Clamp((int)sv.F[4] + step.WorkHelp1, 0, XyClassTables.Count - 1);
+				sv.F[1] = run.State.Dir;
+				sv.F[10] = run.State.Pos;
+				run.State.WinSet[4] = sv;
+				return true;
+			}
+			case 8: return Func(run, step, "连中极限", InputOf(run, 4, "号码统计"), param);
+			case 9: return Func(run, step, "连错极限", InputOf(run, 4, "号码统计"), param);
+			case 10: return Func(run, step, "删除括号", InputOf(run, 4, "号码统计"), param);
+			case 11: return Func(run, step, "过滤属性", InputOf(run, 4, "号码统计"), param);
+			case 12: return Func(run, step, "近期统计", InputOf(run, 4, "号码统计"), param);
+
+			default:
+				run.Gaps.Add(Desc(step) + "：号码统计类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn4）");
+				return false;
+		}
+	}
+
+	// ------------------------------------------------------- 结果综合类（窗口5）
+
+	/// <summary>HandleFangangTiaojianIn5 41299。</summary>
+	public static bool RunWindow5(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:
+				return LoadSettings(run, step);
+			case 2:   // 文本结果综合 MakeXy5DataZonghe
+				run.Gaps.Add(Desc(step) + "：动作码 2（文本结果综合 MakeXy5DataZonghe 43102）"
+					+ "在 XyFuncRegistry 里没有对应功能名");
+				return false;
+			case 3:   // 文本结果提取 MakeXy5TextResultTiqu 42860
+				run.Gaps.Add(Desc(step) + "：动作码 3（文本结果提取 MakeXy5TextResultTiqu）"
+					+ "在 XyFuncRegistry 里没有对应功能名");
+				return false;
+			case 4:   // 直接分组统计 MakeXy5ZhijieFenzu（每组 m_nWorkHelp1 行）
+				run.Gaps.Add(Desc(step) + "：动作码 4（直接分组统计 MakeXy5ZhijieFenzu 46271）在界面层"
+					+ "WorkbenchPage.DoSynth 里实现，XyFuncRegistry 没有同名功能，方案步骤调不到");
+				return false;
+			case 5:   // 旋转分组统计 MakeXy5XuanjuanFenzu（框 m_nWorkHelp1，每组 m_nWorkHelp2 行）
+				return Func(run, step, "旋转分组统计",
+					run.State.Get(step.WorkHelp1 > 0 ? step.WorkHelp1 : 51), param);
+			default:
+				run.Gaps.Add(Desc(step) + "：结果综合类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn5）");
+				return false;
+		}
+	}
+
+	// ------------------------------------------------------- 分组功能类（窗口6）
+
+	/// <summary>HandleFangangTiaojianIn6 41341。</summary>
+	public static bool RunWindow6(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:
+				return LoadSettings(run, step);
+			case 2:   // 设置分析期数
+			case 3:   // 分析期数增减
+			{
+				XyZhu sv = Settings(run, step);
+				int v = step.WorkType == 2 ? step.WorkHelp1 : (int)sv.F[12] + step.WorkHelp1;
+				sv.F[12] = XyFanText.Clamp(v, 1, 100);
+				sv.F[1] = run.State.Dir;
+				sv.F[10] = run.State.Pos;
+				run.State.WinSet[6] = sv;
+				return true;
+			}
+			case 4: return Func(run, step, "分组提取", InputOf(run, 6, "分组功能"), param);
+			case 5: return Func(run, step, "球模分组提取", InputOf(run, 6, "分组功能"), param);
+			case 6: return Func(run, step, "区域分组提取", InputOf(run, 6, "分组功能"), param);
+
+			case 7: return Func(run, step, "文件分组提取", FormulaTextFromPath(run.State.DefaultFile(false)),
+				param + "\n文件=" + run.State.DefaultFile(false));
+			case 8: return Func(run, step, "文件分组提取", FormulaTextFromPath(run.State.DefaultFile(true)),
+				param + "\n文件=" + run.State.DefaultFile(true));
+			case 9: return Func(run, step, "文件分组提取", FormulaTextFromPath(run.State.DefaultFile(step.WorkHelp1 > 0)),
+				param + "\n文件=" + run.State.DefaultFile(step.WorkHelp1 > 0));
+
+			case 10: return Func(run, step, "文件分组", "", param);
+
+			case 11:
+			case 12:
+			case 13:
+				return Func(run, step, "目录分组提取", "",
+					param + "\n目录=" + run.State.Mulu + "\n球模=" + (step.WorkType - 11));
+
+			case 14: return Func(run, step, "文本同位提取",
+				run.State.Get(step.WorkHelp1 > 0 ? step.WorkHelp1 : 61), param);
+
+			default:
+				run.Gaps.Add(Desc(step) + "：分组功能类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn6）");
+				return false;
+		}
+	}
+
+	// ------------------------------------------------------- 随机公式类（窗口8）
+
+	/// <summary>HandleFangangTiaojianIn8 41232。</summary>
+	public static bool RunWindow8(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:
+				return LoadSettings(run, step);
+			case 2:   // 开始生成公式库（写到 XY\临时公式）
+				return Func(run, step, "开始生成公式库",
+					"目录=" + Path.Combine(XyGongshiIo.Root, "临时公式"), param);
+			case 3: return Func(run, step, "文件转换专用库", "", param);
+			case 4: return Func(run, step, "文件转换通用库", "", param);
+			case 5: return Func(run, step, "目录转换专用库", "", param);
+			case 6: return Func(run, step, "目录转换通用库", "", param);
+			case 7: return Func(run, step, "文件转换专用库", "", run.State.DefaultFile(false));
+			case 8: return Func(run, step, "文件转换通用库", "", run.State.DefaultFile(true));
+			case 9: return Func(run, step, "目录转换专用库", "", run.State.Mulu);
+			case 10: return Func(run, step, "目录转换通用库", "", run.State.Mulu);
+			case 11: return Func(run, step, "生成公式库到指定目录", "", param);
+			case 12: return Func(run, step, "生成公式库到指定目录", "", run.State.Mulu);
+			default:
+				run.Gaps.Add(Desc(step) + "：随机公式类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn8）");
+				return false;
+		}
+	}
+
+	// ------------------------------------------------------- 基本操作类（窗口7）
+
+	/// <summary>
+	/// ChuliFanganWindow7 2548：21..26 改循环变量；其余交给 HandleFangangTiaojianIn0 41402。
+	/// </summary>
+	public static bool RunWindow7(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 21:   // 修改当前循环的计算方向(1..9)
+				run.State.Dir = XyW2Engine.NormDir(step.WorkHelp1 - 1);
+				return true;
+			case 22:   // 增减当前循环的期次位置(-1000..1000)
+			{
+				int pos = run.State.Pos + step.WorkHelp1;
+				if (run.Rows != null) pos = XyFanText.Clamp(pos, 1, Math.Max(1, run.Rows.Count - 1));
+				run.State.Pos = pos;
+				return true;
+			}
+			case 23:   // 当前循环数字 → 默认名称
+				run.State.Mingchen = run.State.Shuzi.ToString();
+				return true;
+			case 24:   // 默认名称 → 默认目录（子目录，不存在就建）
+			{
+				string dir = (run.State.Mulu ?? "").TrimEnd('\\', '/');
+				string sub = dir + "\\" + run.State.Mingchen;
+				try
+				{
+					if (!Directory.Exists(sub)) Directory.CreateDirectory(sub);
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：建目录[" + sub + "]失败 " + ex.Message);
+					return false;
+				}
+				run.State.Mulu = sub;
+				return true;
+			}
+			case 25:   // 设置当前循环默认目录
+			{
+				if (string.IsNullOrEmpty(param))
+				{
+					run.Gaps.Add(Desc(step) + "：设置默认目录要参数文本（m_iPosPathfile 指向的目录名），步骤里没有");
+					return false;
+				}
+				try
+				{
+					if (!Directory.Exists(param)) Directory.CreateDirectory(param);
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：建目录[" + param + "]失败 " + ex.Message);
+					return false;
+				}
+				run.State.Mulu = param;
+				return true;
+			}
+			case 26:   // 设置当前循环默认名称
+				if (string.IsNullOrEmpty(param)) return false;
+				run.State.Mingchen = param;
+				return true;
+		}
+		return Basic0(run, step, param);
+	}
+
+	/// <summary>HandleFangangTiaojianIn0 41402：文本框 / 文本文件 / 公式库的搬运。</summary>
+	private static bool Basic0(XyFanRun run, XyFanStep step, string param)
+	{
+		int box = step.WorkHelp1;
+		int box2 = step.WorkHelp2;
+		string path = param;
+		switch (step.WorkType)
+		{
+			case 0:   // 文本框内容 → 暂存
+			{
+				string text = run.State.Get(box);
+				if (text.Length == 0 && box <= 0) return false;
+				run.State.TempData = text;
+				return true;
+			}
+			case 1:   // 暂存内容 → 文本框
+				if (box <= 0) return false;
+				run.State.Set(box, run.State.TempData);
+				return true;
+			case 2:   // 文本框内容全选（无界面 → 记下选中范围）
+				if (box <= 0) return false;
+				run.State.Clipboard = run.State.Get(box);
+				return true;
+			case 3:   // 选定内容剪切
+				if (box <= 0) return false;
+				run.State.Clipboard = run.State.Get(box);
+				run.State.Set(box, "");
+				return true;
+			case 4:   // 选定内容复制
+				if (box <= 0) return false;
+				run.State.Clipboard = run.State.Get(box);
+				return true;
+			case 5:   // 文本框内粘贴（追加到末尾）
+				if (box <= 0) return false;
+				run.State.Append(box, run.State.Clipboard);
+				return true;
+			case 6:   // 文本框内容全部清除
+				if (box <= 0) return false;
+				run.State.Set(box, "");
+				return true;
+			case 7:   // 文本框提取公式 → 批量（搬到窗口3 输入框）
+				run.State.Set(31, run.State.Get(box) + "\n" + FormulaText(run.State.Get(box)));
+				return true;
+			case 8:   // 文本框提取公式 → 分组（搬到窗口6 输入框）
+				run.State.Set(61, run.State.Get(box) + "\n" + FormulaText(run.State.Get(box)));
+				return true;
+			case 9:   // 文本框统计结果 → 综合
+				run.State.Set(51, run.State.Get(box));
+				return true;
+			case 10:  // 文本框百分比结果 → 综合
+				run.State.Set(51, run.State.Get(box));
+				return true;
+			case 11:  // 文本框统计结果最低位 → 统计
+				return TextToTongji(run, step, box, 3);
+			case 12:  // 文本框统计结果最高位 → 统计
+				return TextToTongji(run, step, box, 4);
+			case 13:  // 文本框内容添到另一文本框
+				run.State.Append(box2, run.State.Get(box));
+				return true;
+			case 14:  // 文本框内容替换另一文本框
+				run.State.Set(box2, run.State.Get(box));
+				return true;
+			case 15:  // 文本框内容保存到指定文本文件
+			case 28:  // 文本框内容添加到指定文本文件
+			{
+				if (string.IsNullOrEmpty(path))
+				{
+					run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + " 要参数文本里的目标文件路径，步骤里没有");
+					return false;
+				}
+				string p = XyGongshiIo.ResolvePath(path);
+				try
+				{
+					string sub = Path.GetDirectoryName(p);
+					if (!string.IsNullOrEmpty(sub) && !Directory.Exists(sub)) Directory.CreateDirectory(sub);
+					File.WriteAllText(p, run.State.Get(box));
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：写文件[" + p + "]失败 " + ex.Message);
+					return false;
+				}
+				return true;
+			}
+			case 16:  // 指定文本文件内容替换文本框
+			case 29:  // 指定文本文件内容添加文本框
+			{
+				if (string.IsNullOrEmpty(path))
+				{
+					run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + " 要参数文本里的源文件路径，步骤里没有");
+					return false;
+				}
+				string p = XyGongshiIo.ResolvePath(path);
+				string text = "";
+				try
+				{
+					if (File.Exists(p)) text = File.ReadAllText(p);
+				}
+				catch (Exception ex)
+				{
+					run.Gaps.Add(Desc(step) + "：读文件[" + p + "]失败 " + ex.Message);
+					return false;
+				}
+				if (step.WorkType == 16) run.State.Set(box, text);
+				else run.State.Append(box, text);
+				return true;
+			}
+			case 17:  // 文本框公式保存到默认通用公式库
+				return SaveToDefaultLibrary(run, step, box, false, false);
+			case 18:  // 文本框公式保存到默认专用公式库
+				return SaveToDefaultLibrary(run, step, box, true, false);
+			case 19:  // 默认通用公式库替换文本框
+				return LoadFromDefaultLibrary(run, step, box, false);
+			case 20:  // 默认专用公式库替换文本框
+				return LoadFromDefaultLibrary(run, step, box, true);
+			case 27:  // 清空所有文本框
+				run.State.Box.Clear();
+				return true;
+			case 30:  // 保存公式到指定通用文件
+			case 31:  // 添加公式到指定通用文件
+			case 32:  // 保存公式到指定专用文件
+			case 33:  // 添加公式到指定专用文件
+				return SaveToPath(run, step, box, path, step.WorkType == 31 || step.WorkType == 33,
+					step.WorkType >= 32);
+			case 34:  // 从指定专用文件替换公式
+			case 35:  // 从指定专用文件添加公式
+			{
+				if (string.IsNullOrEmpty(path))
+				{
+					run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + " 要参数文本里的专用库路径，步骤里没有");
+					return false;
+				}
+				string text = FormulaTextFromPath(path);
+				if (step.WorkType == 34) run.State.Set(box, text);
+				else run.State.Append(box, text);
+				return true;
+			}
+			case 36:  // 转换公式属性（MakeXyGongshiShuxingModify）
+			{
+				int cls = XyClassValue.IndexOf((path ?? "").Trim());
+				if (!XyFanText.ValidClass(cls))
+				{
+					run.Gaps.Add(Desc(step) + "：转换公式属性的参数文本「" + path + "」不是公式类名");
+					return false;
+				}
+				run.State.Set(box, ConvertFormulaClass(run.State.Get(box), cls));
+				return true;
+			}
+			case 37:  // 转换公式球序（MakeXyGongshiQiuxuModify）
+				run.State.Set(box, ConvertFormulaSort(run.State.Get(box), box2 != 0));
+				return true;
+			default:
+				run.Gaps.Add(Desc(step) + "：基本操作类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn0）");
+				return false;
+		}
+	}
+
+	/// <summary>文本框里的公式行（去掉解释性文字）。</summary>
+	private static string FormulaText(string text)
+	{
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(text ?? "", out bad);
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < list.Count; i++)
+		{
+			FormulaParser.Formula f = list[i];
+			sb.Append('[').Append(f.SizeOrder ? "D" : "L")
+			  .Append(string.IsNullOrEmpty(f.Tag) ? "单特类" : f.Tag).Append(']');
+			int[] items = f.Terms == null ? new int[0] : f.Terms;
+			for (int k = 0; k < items.Length; k++)
+			{
+				int it = items[k];
+				int idx = it < 0 ? -it : it;
+				if (idx < 0 || idx >= MxyEngine.Names.Length) continue;
+				if (it >= 0) sb.Append(k == 0 ? "" : "+");
+				else sb.Append('-');
+				sb.Append(MxyEngine.Names[idx]);
+			}
+			sb.Append(f.Const >= 0 ? "+" + f.Const.ToString("00") : "-" + (-f.Const).ToString("00"));
+			sb.Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>文本框统计结果取最高/最低位 → 统计框（MakeXyLowToTongji / MakeXyHighToTongji）。</summary>
+	private static bool TextToTongji(XyFanRun run, XyFanStep step, int box, int mode)
+	{
+		string text = run.State.Get(box);
+		XyZhu z = XyFanText.Parse(text, -1, Year(run));
+		if (z.F[XyZhu.FieldType] < 0)
+		{
+			run.Gaps.Add(Desc(step) + "：文本框 " + box + " 里没有〖N次〗统计行，取不了最高/最低位");
+			return false;
+		}
+		XyFanStep t = new XyFanStep();
+		t.ResultMake = mode;
+		XyZhu o = XyFanTiqu.Tiqu(z, t);
+		if (o == null || o.F[XyZhu.FieldType] < 0)
+		{
+			run.Gaps.Add(Desc(step) + "：取" + (mode == 4 ? "最高" : "最低") + "位没有数据");
+			return false;
+		}
+		int cls = (int)o.F[XyZhu.FieldType];
+		StringBuilder sb = new StringBuilder();
+		sb.Append(XyClassValue.NameOf(cls)).Append(':').Append(XyFanText.ValueList(o, cls, Year(run), 0)).Append('\n');
+		run.State.Set(41, sb.ToString());
+		return true;
+	}
+
+	private static bool SaveToDefaultLibrary(XyFanRun run, XyFanStep step, int box, bool zhuanyong, bool append)
+	{
+		string path = run.State.DefaultFile(zhuanyong);
+		if (path.Length == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：默认库路径为空（当前目录/名称为空），源码 GetMorenFileFullPath 45974 也取不到");
+			return false;
+		}
+		return SaveToPath(run, step, box, path, append, zhuanyong);
+	}
+
+	private static bool LoadFromDefaultLibrary(XyFanRun run, XyFanStep step, int box, bool zhuanyong)
+	{
+		string path = run.State.DefaultFile(zhuanyong);
+		if (path.Length == 0 || !File.Exists(path))
+		{
+			run.Gaps.Add(Desc(step) + "：默认库[" + path + "]不存在（源码 GetMorenFileFullPath 45974 由当前目录+名称组成）");
+			return false;
+		}
+		run.State.Set(box, FormulaTextFromPath(path));
+		return true;
+	}
+
+	private static bool SaveToPath(XyFanRun run, XyFanStep step, int box, string path, bool append, bool zyk)
+	{
+		if (string.IsNullOrEmpty(path))
+		{
+			run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + " 要参数文本里的目标公式库路径，步骤里没有");
+			return false;
+		}
+		string p = XyGongshiIo.ResolvePath(path);
+		if (zyk && !XyGongshiIo.IsZyk(p)) p = p + ".xyk";
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(run.State.Get(box), out bad);
+		if (list.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：文本框 " + box + " 里没有可保存的公式");
+			return false;
+		}
+		List<XyRec> recs = new List<XyRec>();
+		for (int i = 0; i < list.Count; i++)
+		{
+			FormulaParser.Formula f = list[i];
+			XyRec r = new XyRec();
+			r.ClassIdx = string.IsNullOrEmpty(f.Tag) ? 0 : Math.Max(0, XyClassValue.IndexOf(f.Tag));
+			r.Sort = f.SizeOrder ? 1 : 0;
+			int[] items = f.Terms == null ? new int[0] : f.Terms;
+			r.Count = Math.Min(items.Length, 36);
+			for (int k = 0; k < r.Count; k++) r.Items[k] = items[k];
+			r.Number = f.Const;
+			recs.Add(r);
+		}
+		try
+		{
+			string sub = Path.GetDirectoryName(p);
+			if (!string.IsNullOrEmpty(sub) && !Directory.Exists(sub)) Directory.CreateDirectory(sub);
+			if (XyGongshiIo.IsZyk(p)) XyGongshiIo.WriteZyk(p, recs);
+			else XyGongshiIo.WriteTxt(p, recs, append);
+		}
+		catch (Exception ex)
+		{
+			run.Gaps.Add(Desc(step) + "：写公式库[" + p + "]失败 " + ex.Message);
+			return false;
+		}
+		return true;
+	}
+
+	/// <summary>MakeXyGongshiShuxingModify：把公式头 [L/D类] 换成指定类。</summary>
+	private static string ConvertFormulaClass(string text, int cls)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		StringBuilder sb = new StringBuilder();
+		string[] lines = text.Replace("\r", "").Split('\n');
+		string name = XyClassValue.NameOf(cls);
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string line = lines[i];
+			int a = line.IndexOf('[');
+			int b = a >= 0 ? line.IndexOf(']', a) : -1;
+			if (a == 0 && b > a)
+			{
+				string head = line.Substring(1, b - 1);
+				char sort = head.Length > 0 && (head[0] == 'D' || head[0] == 'L') ? head[0] : 'L';
+				sb.Append('[').Append(sort).Append(name).Append(']').Append(line.Substring(b + 1));
+			}
+			else
+			{
+				sb.Append(line);
+			}
+			sb.Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>MakeXyGongshiQiuxuModify：把 [L…] / [D…] 统一改成落球序 / 大小序。</summary>
+	private static string ConvertFormulaSort(string text, bool sizeOrder)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		StringBuilder sb = new StringBuilder();
+		string[] lines = text.Replace("\r", "").Split('\n');
+		char want = sizeOrder ? 'D' : 'L';
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string line = lines[i];
+			int a = line.IndexOf('[');
+			if (a == 0 && line.Length > 2 && (line[1] == 'D' || line[1] == 'L'))
+			{
+				sb.Append('[').Append(want).Append(line.Substring(2));
+			}
+			else
+			{
+				sb.Append(line);
+			}
+			sb.Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	// ------------------------------------------------------- 方案后期处理类（窗口9）
+
+	/// <summary>HandleFangangTiaojianIn9 40473。</summary>
+	public static bool RunWindow9(XyFanRun run, XyFanStep step)
+	{
+		string param = ParamText(run, step);
+		switch (step.WorkType)
+		{
+			case 1:   // 设置写测试暂存器
+				run.State.AllowWriteTemp11 = step.WorkHelp1 != 0;
+				return true;
+
+			case 2:   // 默认方案结果的组合提取（MakeFanganJieguoZuheTiqu 48486）
+				return ZuheTiqu(run, step, param);
+
+			case 3:   // 默认方案结果的提取（MakeFanganJieguoTiqu 48393）
+				return PeriodTiqu(run, step);
+
+			case 4:   // 默认方案结果的同位（MakeFanganJieguoTongwei 48571）
+				return PeriodTongwei(run, step);
+
+			case 5:   // 清空所有暂存器
+				for (int i = 0; i < XyFanState.TempCount; i++) run.State.Temp[i] = "";
+				return true;
+
+			case 6:   // 清空指定暂存器 1..11
+			{
+				int no = step.WorkHelp1;
+				if (no < 1 || no > XyFanState.TempCount)
+				{
+					run.Gaps.Add(Desc(step) + "：暂存器编号 " + no + " 不在 1..11（m_nWorkHelp1）");
+					return false;
+				}
+				run.State.Temp[no - 1] = "";
+				return true;
+			}
+
+			case 7:   // 暂存器替换文本框（MakeXyTempsaveToRichedit(m_nWorkHelp2 文本框, m_nWorkHelp1 暂存器, 0)）
+			case 8:   // 暂存器添加文本框（同上，nAdd=1）
+			{
+				int box = step.WorkHelp2;
+				int no = step.WorkHelp1;
+				if (no < 1 || no > XyFanState.TempCount)
+				{
+					run.Gaps.Add(Desc(step) + "：暂存器编号 " + no + " 不在 1..11（m_nWorkHelp1）");
+					return false;
+				}
+				if (box <= 0)
+				{
+					run.Gaps.Add(Desc(step) + "：文本框编号 " + box + " 无效（m_nWorkHelp2，源码 MakeXyTempsaveToRichedit 的第一个参数）");
+					return false;
+				}
+				if (step.WorkType == 7) run.State.Set(box, run.State.TempText(no));
+				else run.State.Append(box, run.State.TempText(no));
+				return true;
+			}
+
+			case 9:   // 数据中心组合处理
+				return DataCenterZuhe(run, step, param, false);
+
+			case 10:  // 数据中心带次数组合处理
+				return DataCenterZuhe(run, step, param, true);
+
+			case 11:  // 默认方案结果送数据中心（MakeFanganJieguoToDataCenter 48639）
+				return PeriodToDataCenter(run, step);
+
+			case 12:  // 数据中心显示到文本框
+			{
+				int box = step.WorkHelp1;
+				if (box <= 0)
+				{
+					run.Gaps.Add(Desc(step) + "：文本框编号 " + box + " 无效（m_nWorkHelp1 应为 12..82）");
+					return false;
+				}
+				StringBuilder sb = new StringBuilder();
+				sb.Append("数据中心数据:\n");
+				for (int i = 0; i < run.State.DataCenter.Count; i++)
+				{
+					sb.Append(XyFanText.Brief(run.State.DataCenter[i], Year(run))).Append('\n');
+				}
+				run.State.Set(box, sb.ToString());
+				return true;
+			}
+
+			case 13:  // 数据中心各期数据预先处理
+			{
+				if (step.ResultMake < 1 || step.ResultMake > 13)
+					return true;   // 源码：m_bResultMake 不在 1..13 时什么都不做，返回 1
+				for (int i = 0; i < run.State.DataCenter.Count; i++)
+				{
+					XyZhu z = run.State.DataCenter[i];
+					if (z == null || z.F[XyZhu.FieldType] < 0) continue;
+					XyZhu t = XyFanTiqu.Tiqu(z.Clone(), step);
+					if (t != null && t.F[XyZhu.FieldType] >= 0) run.State.DataCenter[i] = t;
+				}
+				return true;
+			}
+
+			default:
+				run.Gaps.Add(Desc(step) + "：方案后期处理类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn9）");
+				return false;
+		}
+	}
+
+	/// <summary>MakeFanganJieguoTiqu 48393：取本期方案结果，套本步骤的提取方式。</summary>
+	private static bool PeriodTiqu(XyFanRun run, XyFanStep step)
+	{
+		string fan = XyFanResult.CurrentFanPath(run);
+		if (!XyFanResult.HasResult(fan))
+		{
+			run.Gaps.Add(Desc(step) + "：还没有方案结果文件（" + XyFanResult.FileOf(fan)
+				+ "），方案计算跑过之后才有；源码 MakeFanganJieguoTiqu 48393 也是读这个文件");
+			return false;
+		}
+		int pos = run.State.Pos;
+		List<XyZhu> periods;
+		List<int> poses;
+		int cls;
+		if (!XyFanResult.LoadPeriods(fan, pos, 0, Year(run), out periods, out poses, out cls))
+		{
+			run.Gaps.Add(Desc(step) + "：方案结果文件里没有第 " + pos.ToString("0000") + " 期的记录");
+			return false;
+		}
+		XyZhu z = periods[0];
+		z.F[XyZhu.FieldPos] = pos;
+		z.F[XyZhu.FieldDir] = run.State.Dir;
+		XyZhu outZhu = XyFanText.Empty();
+		if (step.ResultMake >= 1 && step.ResultMake <= 13)
+		{
+			outZhu = XyFanTiqu.Tiqu(z, step) ?? XyFanText.Empty();
+		}
+		else if (step.ResultMake == 14)
+		{
+			run.State.DataCenter.Add(z.Clone());
+			outZhu = XyFanText.Empty();
+		}
+		if (outZhu.F[XyZhu.FieldType] < 0)
+		{
+			run.Gaps.Add(Desc(step) + "：第 " + pos.ToString("0000") + " 期方案结果按「"
+				+ XyFanNames.ResultMakeName(step.ResultMake) + "」提取为空");
+			return false;
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.Append("方案结果提取 第").Append(pos.ToString("0000")).Append("期 ")
+		  .Append(XyW2Engine.DirName(run.State.Dir)).Append('\n');
+		sb.Append(XyFanTiqu.ShowTongji(outZhu, run.Rows, pos, true, false));
+		return Store(run, step, sb.ToString(), outZhu);
+	}
+
+	/// <summary>
+	/// MakeFanganJieguoZuheTiqu 48486：读最近 N 期方案结果，按组合条件（GetXyDataCenterZuheResult 57892）
+	/// 筛出本期要提取的取值。条件文本来自 m_iPosPathfile。
+	/// </summary>
+	private static bool ZuheTiqu(XyFanRun run, XyFanStep step, string param)
+	{
+		int totalTerms = step.WorkHelp1;
+		if (totalTerms <= 0 || totalTerms >= 100)
+		{
+			run.Gaps.Add(Desc(step) + "：组合提取的期数 " + totalTerms + " 不在 1..99（m_nWorkHelp1）");
+			return false;
+		}
+		if (step.ResultMake != 1)
+		{
+			run.Gaps.Add(Desc(step) + "：组合提取要求提取方式=取结果综合(1)，本步骤是「"
+				+ XyFanNames.ResultMakeName(step.ResultMake) + "」（源码 MakeFanganJieguoZuheTiqu 同样要求 nResultMake==1）");
+			return false;
+		}
+		if (string.IsNullOrEmpty(param.Trim()))
+		{
+			run.Gaps.Add(Desc(step) + "：组合条件文本为空（m_iPosPathfile=" + step.PosPathfile + "）");
+			return false;
+		}
+		List<List<Xy6Tiaojian>> tj = Xy6Zuhe.Parse(param);
+		if (tj.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：组合条件「" + param + "」解析不出任何条件（GetTiquZuheTiaojian 55248 认的是"
+				+ "「定位=3」「绝对同位<>2」这种写法，多个条件同行用「且」、分行用「或」）");
+			return false;
+		}
+		string fan = XyFanResult.CurrentFanPath(run);
+		int pos = run.State.Pos;
+		List<XyZhu> periods;
+		List<int> poses;
+		int cls;
+		if (!XyFanResult.LoadPeriods(fan, pos, totalTerms - 1, Year(run), out periods, out poses, out cls))
+		{
+			run.Gaps.Add(Desc(step) + "：最近 " + totalTerms + " 期（第 " + (pos - totalTerms + 1) + "~" + pos
+				+ " 期）的方案结果不全或公式类不一致（" + XyFanResult.FileOf(fan) + "）");
+			return false;
+		}
+		List<Xy6Rec> recs = ToRecs(run, periods, poses, cls);
+		Xy6FenzuEngine eng = new Xy6FenzuEngine();
+		eng.Tiaojian = tj;
+		int[] mask = new int[50];
+		int n = eng.ApplyConditions(recs, mask);
+		XyZhu tiqu = XyFanText.Empty();
+		if (n > 0)
+		{
+			tiqu.F[XyZhu.FieldType] = cls;
+			tiqu.F[XyZhu.FieldPos] = pos;
+			tiqu.F[XyZhu.FieldDir] = run.State.Dir;
+			for (int v = 1; v <= 49; v++) if (mask[v] > 0) tiqu.F[v] = 1;
+		}
+		if (n <= 0)
+		{
+			run.Gaps.Add(Desc(step) + "：组合条件「" + Xy6Zuhe.Text(tj) + "」在第 " + pos.ToString("0000")
+				+ " 期没有筛出取值");
+			return false;
+		}
+		int saveTo = step.ResultSaveTo;
+		StringBuilder sb = new StringBuilder();
+		sb.Append("方案[").Append(XyFanResult.ShortName(fan)).Append("]的提取(组合条件 ")
+		  .Append(Xy6Zuhe.Text(tj)).Append(",共 ").Append(totalTerms).Append(" 期):\n");
+		sb.Append(XyFanTiqu.ShowTongji(tiqu, run.Rows, pos, true, false));
+		if (saveTo == 0)
+		{
+			return Store(run, step, sb.ToString(), tiqu);
+		}
+		if (saveTo >= 1 && saveTo <= XyFanState.TempCount)
+		{
+			run.State.TempAppend(saveTo, sb.ToString() + "\n");
+			return Store(run, step, sb.ToString(), XyFanText.Empty());
+		}
+		run.Gaps.Add(Desc(step) + "：结果保存位置 " + saveTo + " 不在 0..11（m_nResultSaveTo）");
+		return false;
+	}
+
+	/// <summary>MakeFanganJieguoTongwei 48571 + TiquFanganTongwei 44720。</summary>
+	private static bool PeriodTongwei(XyFanRun run, XyFanStep step)
+	{
+		int qishu = step.WorkHelp1;
+		int mode = step.WorkHelp2 - 1;
+		if (qishu <= 0 || qishu >= 100)
+		{
+			run.Gaps.Add(Desc(step) + "：同位的判断期数 " + qishu + " 不在 1..99（m_nWorkHelp1）");
+			return false;
+		}
+		if (mode < 0 || mode > 5)
+		{
+			run.Gaps.Add(Desc(step) + "：同位模式 " + step.WorkHelp2 + " 不在 1..6（m_nWorkHelp2）");
+			return false;
+		}
+		string fan = XyFanResult.CurrentFanPath(run);
+		int pos = run.State.Pos;
+		List<XyZhu> periods;
+		List<int> poses;
+		int cls;
+		if (!XyFanResult.LoadPeriods(fan, pos, qishu, Year(run), out periods, out poses, out cls))
+		{
+			run.Gaps.Add(Desc(step) + "：最近 " + (qishu + 1) + " 期的方案结果不全或公式类不一致（"
+				+ XyFanResult.FileOf(fan) + "）");
+			return false;
+		}
+		string tiqu;
+		XyZhu z = XyFanResult.Tongwei(run, cls, run.State.Dir, qishu, mode, periods, poses, out tiqu);
+		if (z == null || z.F[XyZhu.FieldType] < 0)
+		{
+			run.Gaps.Add(Desc(step) + "：按「" + TongweiModeName(mode) + "」没有取到同位（最近 " + (qishu + 1) + " 期不满足）");
+			return false;
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.Append("方案[").Append(XyFanResult.ShortName(fan)).Append("]的同位(").Append(TongweiModeName(mode))
+		  .Append(",判断 ").Append(qishu).Append(" 期):\n").Append(tiqu).Append('\n');
+		return Store(run, step, sb.ToString(), z);
+	}
+
+	/// <summary>MakeFanganJieguoToDataCenter 48639：最近 N 期方案结果整批送数据中心。</summary>
+	private static bool PeriodToDataCenter(XyFanRun run, XyFanStep step)
+	{
+		int totalTerms = step.WorkHelp1;
+		if (totalTerms <= 0 || totalTerms >= 100)
+		{
+			run.Gaps.Add(Desc(step) + "：送数据中心的期数 " + totalTerms + " 不在 1..99（m_nWorkHelp1）");
+			return false;
+		}
+		string fan = XyFanResult.CurrentFanPath(run);
+		int pos = run.State.Pos;
+		List<XyZhu> periods;
+		List<int> poses;
+		int cls;
+		if (!XyFanResult.LoadPeriods(fan, pos, totalTerms - 1, Year(run), out periods, out poses, out cls))
+		{
+			run.Gaps.Add(Desc(step) + "：最近 " + totalTerms + " 期的方案结果不全或公式类不一致（"
+				+ XyFanResult.FileOf(fan) + "）");
+			return false;
+		}
+		run.State.DataCenter.Clear();
+		for (int i = 0; i < periods.Count; i++)
+		{
+			XyZhu z = periods[i].Clone();
+			z.F[XyZhu.FieldPos] = poses[i];
+			z.F[XyZhu.FieldDir] = run.State.Dir;
+			run.State.DataCenter.Add(z);
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// MakeXyDataCenterZuhe 55558 / MakeXyDataCenterZuheDaicishu 55597：
+	/// 都是把**整个数据中心**当前 N 期一起交给 GetXyDataCenterZuheResult（这样「同位」这类
+	/// 跨期条件才算得出来），再按 m_bResultMake 提取。
+	/// 带次数版要求提取方式=1 且 m_nResultSaveTo 在 1..11，只把带 ★☆ 的文本写进暂存器。
+	/// </summary>
+	private static bool DataCenterZuhe(XyFanRun run, XyFanStep step, string param, bool daicishu)
+	{
+		if (run.State.DataCenter.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：数据中心是空的（要先有「送数据中心」的步骤）");
+			return false;
+		}
+		List<List<Xy6Tiaojian>> tj = Xy6Zuhe.Parse(param ?? "");
+		if (tj.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：组合条件文本为空或解析不出条件（m_iPosPathfile=" + step.PosPathfile + "）");
+			return false;
+		}
+		if (daicishu)
+		{
+			int saveTo = step.ResultSaveTo - 1;
+			if (step.ResultMake != 1 || saveTo < 0 || saveTo >= XyFanState.TempCount)
+			{
+				run.Gaps.Add(Desc(step) + "：带次数的数据中心组合处理要求提取方式=取结果综合(1)、存暂存器 1..11，"
+					+ "本步骤是「" + XyFanNames.ResultMakeName(step.ResultMake) + "」/存" + step.ResultSaveTo);
+				return false;
+			}
+		}
+
+		List<Xy6Rec> recs = new List<Xy6Rec>();
+		List<int> poses = new List<int>();
+		int cls = 0;
+		bool haveCls = false;
+		for (int i = 0; i < run.State.DataCenter.Count; i++)
+		{
+			XyZhu z = run.State.DataCenter[i];
+			if (z == null || z.F[XyZhu.FieldType] < 0) continue;
+			int pos = (int)z.F[XyZhu.FieldPos];
+			Xy6Rec rec = ToRec(z, run.Rows, pos, (int)z.F[XyZhu.FieldDir]);
+			if (rec == null) continue;
+			if (!haveCls) { cls = rec.Cls; haveCls = true; }
+			recs.Add(rec);
+			poses.Add(pos);
+		}
+		if (recs.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：数据中心里的记录都没有有效数据");
+			return false;
+		}
+
+		Xy6FenzuEngine eng = new Xy6FenzuEngine();
+		eng.Tiaojian = tj;
+		int[] mask = new int[50];
+		int n = eng.ApplyConditions(recs, mask);
+		int lastPos = poses[poses.Count - 1];
+		XyZhu tiqu = XyFanText.Empty();
+		StringBuilder sb = new StringBuilder();
+		if (n > 0)
+		{
+			tiqu.F[XyZhu.FieldType] = cls;
+			tiqu.F[XyZhu.FieldPos] = lastPos;
+			tiqu.F[XyZhu.FieldDir] = run.State.Dir;
+			for (int v = 1; v <= 49; v++) if (mask[v] > 0) tiqu.F[v] = 1;
+			sb.Append("数据中心组合处理(").Append(Xy6Zuhe.Text(tj)).Append(")：筛出 ").Append(n).Append(" 项\n");
+			sb.Append(XyFanTiqu.ShowTongji(tiqu, run.Rows, lastPos, true, false));
+		}
+		else
+		{
+			// 源码这里 nRet 仍是 1（步骤不算失败），只是没有筛出东西
+			run.Notes.Add(Desc(step) + "：组合条件「" + Xy6Zuhe.Text(tj) + "」在数据中心 " + recs.Count + " 期里没有筛出取值");
+			return true;
+		}
+
+		if (daicishu)
+		{
+			run.State.TempAppend(step.ResultSaveTo, sb.ToString() + "\n");
+			return Store(run, step, sb.ToString(), XyFanText.Empty());
+		}
+		return Store(run, step, sb.ToString(), tiqu);
+	}
+
+	/// <summary>次数数组 → Xy6Rec（窗口6 的提取条件引擎要这个类型）。</summary>
+	private static Xy6Rec ToRec(XyZhu z, List<XyVerify.Row> rows, int pos, int dir)
+	{
+		if (z == null || z.F[XyZhu.FieldType] < 0) return null;
+		int cls = (int)z.F[XyZhu.FieldType];
+		if (!XyFanText.ValidClass(cls)) return null;
+		Xy6Rec r = new Xy6Rec();
+		r.Cls = cls;
+		r.Mod = XyFanText.ModOf(cls);
+		r.Period = pos;
+		for (int v = 1; v <= 49 && v < z.F.Length; v++)
+		{
+			int c = (int)z.F[v];
+			r.Count[v] = c < 0 ? 0 : c;
+		}
+		if (rows != null && pos >= 0 && pos < rows.Count) r.Drawn = Xy56.Drawn(rows[pos], cls, dir);
+		return r;
+	}
+
+	private static List<Xy6Rec> ToRecs(XyFanRun run, List<XyZhu> periods, List<int> poses, int cls)
+	{
+		List<Xy6Rec> list = new List<Xy6Rec>();
+		for (int i = 0; i < periods.Count; i++)
+		{
+			Xy6Rec r = ToRec(periods[i], run.Rows, poses[i], run.State.Dir);
+			if (r == null)
+			{
+				r = new Xy6Rec();
+				r.Cls = cls;
+				r.Mod = XyFanText.ModOf(cls);
+				r.Period = poses[i];
+				r.Drawn = new int[0];
+			}
+			list.Add(r);
+		}
+		return list;
+	}
+}
+
