@@ -105,8 +105,8 @@ public class SynthPage : ContentPage
 		r3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		r3.Add(Btn("文本结果综合", false, delegate { _ = RunNamedAsync("直接分组统计"); }), 0, 0);
-		r3.Add(Btn("文本结果提取", false, delegate { _ = RunNamedAsync("直接分组统计"); }), 1, 0);
+		r3.Add(Btn("文本结果综合", false, delegate { _ = RunNamedAsync("文本结果综合"); }), 0, 0);
+		r3.Add(Btn("文本结果提取", false, delegate { _ = RunNamedAsync("文本结果提取"); }), 1, 0);
 		r3.Add(F("参数A", _paramA), 2, 0);
 		r3.Add(F("参数B", _paramB), 3, 0);
 		root.Children.Add(r3);
