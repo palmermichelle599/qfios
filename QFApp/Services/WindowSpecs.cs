@@ -158,15 +158,23 @@ public static class WindowSpecs
 	}
 
 	/// <summary>当前已实现的功能（其余在原版存在但本版未实现，界面会明确标注）。</summary>
+	/// <summary>
+	/// 真正按原版移植完、能给出正确结果的功能（其余会被拦下并提示未实现，不会拿兜底逻辑糊弄）。
+	/// 新增一个功能记得同时在这里登记，否则界面会一直显示「未实现」。
+	/// </summary>
 	public static readonly HashSet<string> Implemented = new HashSet<string>
 	{
-		"查询", "球模查询", "区域查询",
-		"验证", "球模验证", "批量验证",
-		"批量", "球模批量",
-		"属性表", "全属性",
-		"删除括号", "过滤号码", "过滤属性", "号码换属性", "属性换号码", "生肖换肖位",
-		"直接分组统计", "旋转分组统计",
-		"分组提取(1)", "文本同位提取(1)",
-		"开始生成公式库",
+		"验证",                 // GetXyGongshiYangzhengData 26008（2026 实盘 11 期逐行核对）
+		"球模验证",             // GetXyGongshiYangzhengDataM49 26186
+		"定位验证",             // GetXyGongshiYangzhengDataDaizhuang 25826
+		"直接分组统计",          // MakeXy5ZhijieFenzu 46271
+		"删除括号",             // MakeXy4DeleteKuohao 26754
+		"过滤号码",             // MakeXy4Guolu 26813
+		"过滤属性",             // MakeXy4GuoluShuxing 26912
+		"号码换属性",           // MakeXy4HaomaToShuxing 27456
+		"属性换号码",           // MakeXy4ShuxingToHaoma 34456
+		"生肖换肖位",           // MakeXy4ShengxiaoToXiaowei 34360
+		"属性表",               // MakeXy4Shuxinglist 34674
+		"全属性",               // 同上
 	};
 }

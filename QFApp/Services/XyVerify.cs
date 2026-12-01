@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Text;
 
@@ -35,6 +35,17 @@ public static class XyVerify
 		public bool CurIsHit;    // 当前是连中还是连不中
 	}
 
+	/// <summary>计算方式（对应原版三种验证函数）。</summary>
+	public enum Mode
+	{
+		/// <summary>逍遥方式：Σ % 模数（0 补模数）</summary>
+		Xiaoyao,
+		/// <summary>球模方式：先 Σ % 49 得号码，再取该号码在本类下的属性值</summary>
+		Qiumo,
+		/// <summary>定位（区域）方式：结果向左右扩展 左界+右界 个取值</summary>
+		Dingwei,
+	}
+
 	/// <summary>
 	/// 验证一条公式。
 	/// </summary>
@@ -43,8 +54,11 @@ public static class XyVerify
 	/// <param name="endIndex">验证到第几期（含）；统计只算 endIndex 之前的那些行</param>
 	/// <param name="totalTerms">验证期数 N</param>
 	/// <param name="dirs">参与比对的方向：0..5 = 平码一~六，6 = 特码</param>
+	/// <param name="mode">计算方式</param>
+	/// <param name="left">区域左界（仅 Dingwei）</param>
+	/// <param name="right">区域右界（仅 Dingwei）</param>
 	public static Result Run(FormulaParser.Formula formula, List<Row> rows, int endIndex,
-		int totalTerms, HashSet<int> dirs)
+		int totalTerms, HashSet<int> dirs, Mode mode = Mode.Xiaoyao, int left = 0, int right = 0)
 	{
 		Result res = new Result();
 		if (rows == null || formula == null || formula.Terms == null) return res;
@@ -85,8 +99,21 @@ public static class XyVerify
 			}
 			col.Append(string.Format(" {0:+0;-0;+0}]", formula.Const));
 
-			int val = sum % mod;
-			while (val <= 0) val += mod;
+			// 三种收尾（原版 GetXy1GongshiNTerm / M49 / HeduiResultQy）
+			int val;
+			if (mode == Mode.Qiumo)
+			{
+				// 先对 49 取余得号码，再查该号码在本类下的属性值
+				int no = sum % 49;
+				if (no <= 0) no += 49;
+				val = XyClassValue.Of(cls, no, r.Year);
+				if (val <= 0) val = no;
+			}
+			else
+			{
+				val = sum % mod;
+				while (val <= 0) val += mod;
+			}
 
 			// 该期开奖文本：2026年第323期:33-08-02-09-15-41-T47
 			body.Append(string.Format("{0}年第{1}期:", r.Year, r.Period));
@@ -100,28 +127,39 @@ public static class XyVerify
 			body.Append(ValueText(cls, val, r.Year)).Append(", ");
 
 			// 命中判定：下期该方向号码在公式类下的属性值是否等于结果
-			int right = -1;
+			int state = -1;
 			if (i + 1 < rows.Count && i < endIndex)
 			{
 				Row nxt = rows[i + 1];
-				right = 0;
+				state = 0;
 				foreach (int d in dirs)
 				{
 					int ball = nxt.Balls[d];
-					if (XyClassValue.Of(cls, ball, nxt.Year) == val) { right = 1; break; }
+					int actual = XyClassValue.Of(cls, ball, nxt.Year);
+					if (mode == Mode.Dingwei)
+					{
+						// 区域：结果 ± 左右界 覆盖实际值（按模数环绕）
+						for (int k = -left; k <= right; k++)
+						{
+							int t = ((val - 1 + k) % mod + mod) % mod + 1;
+							if (t == actual) { state = 1; break; }
+						}
+					}
+					else if (actual == val) { state = 1; break; }
+					if (state == 1) break;
 				}
 			}
 			else if (i + 1 >= rows.Count)
 			{
-				right = -1;   // 没有下期，只显示不统计
+				state = -1;   // 没有下期，只显示不统计
 			}
 
-			body.Append(right == 1 ? "√ " : "   ");
+			body.Append(state == 1 ? "√ " : "   ");
 			body.Append(col).Append('\n');
 
-			if (right >= 0 && i < endIndex)
+			if (state >= 0 && i < endIndex)
 			{
-				hits.Add(right == 1);
+				hits.Add(state == 1);
 			}
 		}
 

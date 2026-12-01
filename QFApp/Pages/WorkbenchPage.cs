@@ -419,7 +419,7 @@ public class WorkbenchPage : ContentPage
 			{
 				case "synth": return DoSynth(a, b, formulas, size, minCount, note);
 				case "group": return DoGroup(b, formulas, size, topN, note);
-				case "verify": return DoVerify(a, b, formulas, topN, note);
+				case "verify": return DoVerify(a, b, formulas, topN, note, funcPickerName);
 				case "batch": return DoBatch(a, b, formulas, size, minCount, topN, note);
 				case "random":
 				{
@@ -594,7 +594,7 @@ public class WorkbenchPage : ContentPage
 		return sb.ToString();
 	}
 
-	private static string DoVerify(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note)
+	private static string DoVerify(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note, string func = "")
 	{
 		// 照原版 GetXyGongshiYangzhengData 的输出格式：公式头 → 统计行 → 逐期明细
 		List<XyVerify.Row> rows = new List<XyVerify.Row>(DrawStore.Rows.Count);
@@ -609,13 +609,16 @@ public class WorkbenchPage : ContentPage
 		}
 		HashSet<int> dirs = new HashSet<int> { s_dir };
 		int n = b - a + 1;
+		XyVerify.Mode mode = XyVerify.Mode.Xiaoyao;
+		if (func == "球模验证") mode = XyVerify.Mode.Qiumo;
+		else if (func == "定位验证") mode = XyVerify.Mode.Dingwei;
 		StringBuilder sb = new StringBuilder();
 		int shown = 0;
 		foreach (FormulaParser.Formula f in formulas)
 		{
 			if (shown >= topN) break;
 			shown++;
-			sb.Append(XyVerify.Run(f, rows, b, n, dirs).Text);
+			sb.Append(XyVerify.Run(f, rows, b, n, dirs, mode, s_left, s_right).Text);
 			sb.Append('\n');
 		}
 		if (shown == 0) sb.AppendLine("没有可验证的公式。");
