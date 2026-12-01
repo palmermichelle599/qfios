@@ -392,6 +392,16 @@ public class WorkbenchPage : ContentPage
 				"已实现：" + string.Join("、", ImplementedList(_spec)), "好");
 			return;
 		}
+		string funcPickerName = WindowSpec.CleanName(func);
+
+		// 文本/属性转换类功能：直接处理输入框文字，不走公式池
+		string textOut = TryTextFunc(funcPickerName, b);
+		if (textOut != null)
+		{
+			_out.Text = textOut;
+			return;
+		}
+
 		int size = ParseInt(_groupSize.Text, 10);
 		int minCount = ParseInt(_minCount.Text, 3);
 		int topN = ParseInt(_topN.Text, 10);
@@ -462,6 +472,43 @@ public class WorkbenchPage : ContentPage
 			res[i] = MxyEngine.EvalMod(attrs, formulas[i].Terms, formulas[i].Const, mod);
 		}
 		return res;
+	}
+
+	/// <summary>
+	/// 窗口4 的文本/属性转换类功能（原版 MakeXy4* 系列）。
+	/// 返回 null 表示这个功能不走这条路径，继续走公式池。
+	/// </summary>
+	private string TryTextFunc(string func, int endIndex)
+	{
+		string input = _formulas.Text ?? "";
+		int cls = _class.SelectedIndex;
+		if (cls < 0 || cls >= XyClassValue.Count) cls = 0;
+		int year = (endIndex >= 0 && endIndex < DrawStore.Rows.Count)
+			? ParseYear(DrawStore.Rows[endIndex].Date) : DateTime.Now.Year;
+		string arg = (_paramA.Text ?? "").Trim();
+
+		switch (func)
+		{
+			case "删除括号":
+				return XyTextFuncs.DeleteBrackets(input);
+			case "过滤号码":
+				if (arg.Length == 0) return "参数A 里填要保留的号码，如 03,08,15";
+				return XyTextFuncs.FilterNumbers(input, arg);
+			case "过滤属性":
+				if (arg.Length == 0) return "参数A 里填要保留的属性名，如 马,兔";
+				return XyTextFuncs.FilterAttrs(input, arg);
+			case "号码换属性":
+				return XyTextFuncs.HaomaToShuxing(input, cls, year);
+			case "属性换号码":
+				return XyTextFuncs.ShuxingToHaoma(input, cls, year);
+			case "生肖换肖位":
+				return XyTextFuncs.ShengxiaoToXiaowei(input, year);
+			case "属性表":
+			case "全属性":
+				return XyTextFuncs.AttrTable(cls, year);
+			default:
+				return null;
+		}
 	}
 
 	private static string DoStats(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note)
