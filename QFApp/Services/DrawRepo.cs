@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using Microsoft.Maui.Storage;
+
+namespace QFApp.Services;
+
+/// <summary>一个彩种：名字 + 包内随附数据 + 远端更新地址。</summary>
+public sealed class DrawType
+{
+	public string Name = "";
+	public string Asset = "";        // 例 "qf/q00011.txt"
+	public string Remote = "";       // 仓库里的原始文件
+	public string FetchUrl = "";     // 直连数据源（可选，需要转换的留空）
+
+	/// <summary>本地缓存文件名。</summary>
+	public string CacheName
+	{
+		get { return Path.GetFileName(Asset); }
+	}
+}
+
+/// <summary>
+/// 彩种表 + 各彩种数据加载/缓存。
+/// 目前两个彩种的数据都在安装包里，格式统一为「日期 期号 7个号码」。
+/// </summary>
+public static class DrawRepo
+{
+	public static readonly DrawType[] Types =
+	{
+		new DrawType
+		{
+			Name = "新澳门",
+			Asset = "qf/q00011.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt",
+			FetchUrl = DrawData.SourceXinAoMen,
+		},
+		new DrawType
+		{
+			Name = "香港彩",
+			Asset = "qf/q00012.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00012.txt",
+			FetchUrl = "",
+		},
+	};
+
+	/// <summary>当前彩种下标。</summary>
+	public static int Current;
+
+	public static DrawType Cur
+	{
+		get { return Types[Math.Max(0, Math.Min(Current, Types.Length - 1))]; }
+	}
+
+	public static string LocalPath(DrawType t)
+	{
+		return Path.Combine(FileSystem.AppDataDirectory, t.CacheName);
+	}
+
+	/// <summary>读当前彩种数据：本地缓存优先，其次包内。</summary>
+	public static async Task<string> LoadAsync()
+	{
+		DrawType t = Cur;
+		try
+		{
+			string p = LocalPath(t);
+			if (File.Exists(p))
+			{
+				string s = await File.ReadAllTextAsync(p);
+				if (s != null && s.Length > 500) return s;
+			}
+		}
+		catch
+		{
+		}
+		try
+		{
+			using Stream stream = await FileSystem.OpenAppPackageFileAsync(t.Asset);
+			using StreamReader reader = new StreamReader(stream);
+			return await reader.ReadToEndAsync();
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	/// <summary>联网更新当前彩种；有新数据返回 true。</summary>
+	public static async Task<bool> UpdateAsync()
+	{
+		DrawType t = Cur;
+		string text = null;
+
+		if (!string.IsNullOrEmpty(t.FetchUrl))
+		{
+			string raw = await DrawData.TryGetLatin1Async(t.FetchUrl);
+			if (!string.IsNullOrEmpty(raw)) text = DrawData.ConvertXinAoMen(raw);
+		}
+		if (string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(t.Remote))
+		{
+			string s = await DrawData.TryGetAsync(t.Remote);
+			if (!string.IsNullOrEmpty(s) && s.Length > 1000) text = s;
+		}
+		if (string.IsNullOrEmpty(text)) return false;
+
+		string old = "";
+		try
+		{
+			string p = LocalPath(t);
+			if (File.Exists(p)) old = await File.ReadAllTextAsync(p);
+		}
+		catch
+		{
+		}
+		if (old == text) return false;
+		try
+		{
+			await File.WriteAllTextAsync(LocalPath(t), text);
+			DrawData.LastSource = t.Name;
+			return true;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+}

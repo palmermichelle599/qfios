@@ -23,59 +23,11 @@ public class HomePage : ContentPage
 		Title = Theme.AppTitle;
 		BackgroundColor = Theme.PageBackground;
 
-		VerticalStackLayout root = new VerticalStackLayout
-		{
-			Spacing = 0,
-			Padding = new Thickness(0, 8, 0, 28)
-		};
-
-		root.Children.Add(Header());
-		root.Children.Add(DrawCard());
-
-		// 计算
-		root.Children.Add(Section("计算"));
-		root.Children.Add(Row("🧮", "本地计算", "属性 → 公式池 → 分组 → 结果综合", delegate
-		{
-			_ = Navigation.PushAsync(new LocalCalcPage());
-		}));
-		root.Children.Add(Row("🔍", "公式查询", "窗口1 · X 期内命中 Y 期 / 级别挑选", delegate { Open("query"); }));
-		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { Open("verify"); }));
-		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { Open("batch"); }));
-		root.Children.Add(Row("📊", "号码统计", "窗口4 · 属性号码统计分析", delegate { Open("stats"); }));
-		root.Children.Add(Row("🧩", "结果综合", "窗口5 · 多窗口结果综合提取", delegate { Open("synth"); }));
-		root.Children.Add(Row("📅", "分组功能", "窗口6 · 公式分组 / 同位提取", delegate { Open("group"); }));
-
-		// 方案与公式
-		root.Children.Add(Section("方案与公式"));
-		root.Children.Add(Row("📐", "方案设计", "窗口7 · 多步方案设计与步骤翻译", delegate
-		{
-			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组"));
-		}));
-		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { Open("random"); }));
-		root.Children.Add(Row("🛠", "方案运算", "窗口7 · 按 .fan 逐步执行 / 目录连算", delegate { Open("fangan"); }));
-		root.Children.Add(Row("📜", "Lua 脚本", "窗口9 · 编写运行 Lua 脚本", delegate { NotReady("Lua 脚本"); }, "即将开放"));
-
-		// 数据与设置
-		root.Children.Add(Section("数据与设置"));
-		root.Children.Add(Row("🎱", "开奖数据", "香港 / 新澳门 历史开奖（只读）", delegate
-		{
-			_ = Navigation.PushAsync(new ListPage("开奖数据", HpgData.GroupRecord));
-		}));
-		root.Children.Add(Row("⚙️", "自定义属性", "大年初一变肖 · 属性库 368 条", delegate
-		{
-			_ = Navigation.PushAsync(new XyAttrPage(0));
-		}));
-		root.Children.Add(Row("📏", "自定义参数", "参数库 108 条 · 一X~六X / 特X", delegate
-		{
-			_ = Navigation.PushAsync(new XyAttrPage(1));
-		}));
-		root.Children.Add(Row("🎨", "主题外观", "配色 / 字号 / 显示密度", delegate { NotReady("主题外观"); }, "即将开放"));
-
-		Content = new ScrollView { Content = root };
-
+		Content = new ScrollView { Content = BuildRoot() };
 		_ = RefreshDrawsAsync();
-		_ = XyDirs.EnsureAsync();   // 首次运行把包内 .fan 方案导入 Xy\方案组
+		_ = XyDirs.EnsureAsync();   // 首次运行把包内 .fan 方案导入 XY\方案组
 	}
+
 
 	// ---------- 顶部：品牌 ----------
 	private View Header()
@@ -127,7 +79,7 @@ public class HomePage : ContentPage
 		return g;
 	}
 
-	// ---------- 顶部：最新开奖 ----------
+	// ---------- 顶部：彩种切换 + 最新开奖记录 ----------
 	private View DrawCard()
 	{
 		Border card = new Border
@@ -140,11 +92,87 @@ public class HomePage : ContentPage
 		};
 
 		VerticalStackLayout col = new VerticalStackLayout { Spacing = 8 };
+
+		// 彩种切换按钮
+		HorizontalStackLayout bar = new HorizontalStackLayout { Spacing = 8 };
+		for (int i = 0; i < DrawRepo.Types.Length; i++)
+		{
+			int captured = i;
+			Button b = new Button
+			{
+				Text = DrawRepo.Types[i].Name,
+				FontSize = 12,
+				CornerRadius = 8,
+				HeightRequest = 30,
+				Padding = new Thickness(12, 0),
+				BackgroundColor = i == DrawRepo.Current ? Theme.Gold : Color.FromArgb("#2E9E7E"),
+				TextColor = Colors.White
+			};
+			b.Clicked += delegate { _ = SwitchType(captured); };
+			bar.Children.Add(b);
+		}
+		col.Children.Add(bar);
+
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");
 		col.Children.Add(_drawTitle);
 		col.Children.Add(_drawSlots);
 		card.Content = col;
 		return card;
+	}
+
+	private async System.Threading.Tasks.Task SwitchType(int index)
+	{
+		if (index < 0 || index >= DrawRepo.Types.Length) return;
+		DrawRepo.Current = index;
+		await DrawStore.LoadAsync(true);
+		((Content as ScrollView)?.Content as VerticalStackLayout)?.Children.Clear();
+		// 简单起见：重建整个页面内容
+		Content = BuildRoot();
+		FillDraws();
+	}
+
+	private VerticalStackLayout BuildRoot()
+	{
+		VerticalStackLayout root = new VerticalStackLayout
+		{
+			Spacing = 0,
+			Padding = new Thickness(0, 8, 0, 28)
+		};
+		root.Children.Add(Header());
+		root.Children.Add(DrawCard());
+
+		root.Children.Add(Section("计算"));
+		root.Children.Add(Row("🔍", "公式查询", "窗口1 · X 期内命中 Y 期 / 级别挑选", delegate { Open("query"); }));
+		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { Open("verify"); }));
+		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { Open("batch"); }));
+		root.Children.Add(Row("📊", "号码统计", "窗口4 · 属性号码统计分析", delegate { Open("stats"); }));
+		root.Children.Add(Row("🧩", "结果综合", "窗口5 · 多窗口结果综合提取", delegate { Open("synth"); }));
+		root.Children.Add(Row("📅", "分组功能", "窗口6 · 公式分组 / 同位提取", delegate { Open("group"); }));
+
+		root.Children.Add(Section("方案与公式"));
+		root.Children.Add(Row("📐", "方案设计", "窗口7 · 方案文件（XY/方案组）", delegate
+		{
+			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组"));
+		}));
+		root.Children.Add(Row("🛠", "方案运算", "窗口7 · 按 .fan 逐步执行 / 目录连算", delegate { Open("fangan"); }));
+		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { Open("random"); }));
+		root.Children.Add(Row("📜", "Lua 脚本", "窗口9 · 编写运行 Lua 脚本", delegate { NotReady("Lua 脚本"); }, "即将开放"));
+
+		root.Children.Add(Section("数据与设置"));
+		root.Children.Add(Row("🎱", "开奖数据", "全部历史记录（只读）", delegate
+		{
+			_ = Navigation.PushAsync(new ListPage("开奖数据", HpgData.GroupRecord));
+		}));
+		root.Children.Add(Row("⚙️", "自定义属性", "大年初一变肖 · 属性库 368 条", delegate
+		{
+			_ = Navigation.PushAsync(new XyAttrPage(0));
+		}));
+		root.Children.Add(Row("📏", "自定义参数", "参数库 108 条 · 一X~六X / 特X", delegate
+		{
+			_ = Navigation.PushAsync(new XyAttrPage(1));
+		}));
+		root.Children.Add(Row("🎨", "主题外观", "配色 / 字号 / 显示密度", delegate { NotReady("主题外观"); }, "即将开放"));
+		return root;
 	}
 
 	private async System.Threading.Tasks.Task RefreshDrawsAsync()
@@ -172,15 +200,53 @@ public class HomePage : ContentPage
 		}
 
 		Draw latest = rows[rows.Count - 1];
-		_drawTitle.Text = string.Format("{0} · 第 {1} 期 · 总分 {2}", latest.Label, latest.Period, latest.Total);
+		_drawTitle.Text = string.Format("{0} · 最新 {1} 期 · 总分 {2}",
+			DrawRepo.Cur.Name, latest.Label, latest.Total);
 
-		HorizontalStackLayout balls = new HorizontalStackLayout { Spacing = 6 };
-		for (int i = 0; i < 7; i++)
-		{
-			balls.Children.Add(Ball(latest.Balls[i], i == 6));
-		}
 		_drawSlots.Children.Clear();
-		_drawSlots.Children.Add(balls);
+		int show = Math.Min(6, rows.Count);
+		for (int k = 0; k < show; k++)
+		{
+			Draw d = rows[rows.Count - 1 - k];
+			HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 5 };
+			line.Children.Add(new Label
+			{
+				Text = d.Period.ToString("000") + "期",
+				FontSize = 11,
+				TextColor = Color.FromArgb("#CFE7DE"),
+				WidthRequest = 50,
+				VerticalOptions = LayoutOptions.Center
+			});
+			for (int i = 0; i < 7; i++)
+			{
+				line.Children.Add(SmallBall(d.Balls[i], i == 6));
+			}
+			_drawSlots.Children.Add(line);
+		}
+	}
+
+	/// <summary>开奖记录里用的紧凑号码球。</summary>
+	private View SmallBall(int n, bool special)
+	{
+		Border b = new Border
+		{
+			BackgroundColor = special ? Theme.Gold : BallColor(n),
+			Stroke = Color.FromArgb("#FFFFFF"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 13 },
+			WidthRequest = 25,
+			HeightRequest = 25,
+			VerticalOptions = LayoutOptions.Center
+		};
+		b.Content = new Label
+		{
+			Text = n.ToString("00"),
+			FontSize = 10,
+			TextColor = Colors.White,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		return b;
 	}
 
 	private View Ball(int n, bool special)

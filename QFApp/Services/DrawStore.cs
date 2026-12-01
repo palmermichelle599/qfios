@@ -28,7 +28,7 @@ public static class DrawStore
 		{
 			return Rows;
 		}
-		string text = await DrawData.LoadAsync();
+		string text = await DrawRepo.LoadAsync();
 		List<Draw> list = Parse(text);
 		Rows.Clear();
 		Rows.AddRange(list);

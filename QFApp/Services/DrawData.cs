@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading.Tasks;
@@ -71,7 +71,7 @@ public static class DrawData
 		LastSource = "";
 
 		// 1) 直连原始源（需要转换）
-		string raw = await TryGetBytesAsLatin1Async(SourceXinAoMen);
+		string raw = await TryGetLatin1Async(SourceXinAoMen);
 		if (!string.IsNullOrEmpty(raw))
 		{
 			string converted = ConvertXinAoMen(raw);
@@ -170,7 +170,7 @@ public static class DrawData
 		return sb.ToString();
 	}
 
-	private static async Task<string> TryGetAsync(string url)
+	public static async Task<string> TryGetAsync(string url)
 	{
 		try
 		{
@@ -186,7 +186,7 @@ public static class DrawData
 	}
 
 	/// <summary>按字节取回并按 Latin1 解码（GBK 页面里的 ASCII 字段不会失真）。</summary>
-	private static async Task<string> TryGetBytesAsLatin1Async(string url)
+	public static async Task<string> TryGetLatin1Async(string url)
 	{
 		try
 		{
