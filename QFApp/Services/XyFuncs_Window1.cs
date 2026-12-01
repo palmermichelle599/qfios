@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -1204,6 +1204,50 @@ internal static class W1Run
 		return "查询";
 	}
 
+	/// <summary>
+	/// 按期逐段输出（原版：314→315、315→316… 每段一块「此次查询到的公式有 / 本次查询条件 /
+	/// 两期开奖 / 查询结果如下 / 次数列表」）。段数 = 历史分析期数，最多 30 段。
+	/// </summary>
+	public static string ChaXunMulti(XyFuncContext ctx, int mode)
+	{
+		if (ctx == null) return "查询：上下文为空。";
+		if (ctx.Rows == null || ctx.Rows.Count == 0) return "没有开奖数据，请先更新开奖记录。";
+
+		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
+		int end = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows.Count - 2));
+		int from = Math.Max(1, end - terms + 1);
+
+		StringBuilder sb = new StringBuilder();
+		int blocks = 0;
+		for (int p = from; p <= end && blocks < 30; p++)
+		{
+			XyFuncContext sub = new XyFuncContext
+			{
+				Input = ctx.Input,
+				Rows = ctx.Rows,
+				EndIndex = p,
+				Terms = terms,
+				ClassIdx = ctx.ClassIdx,
+				Dir = ctx.Dir,
+				ParamA = ctx.ParamA,
+				ParamB = ctx.ParamB,
+				ParamAText = ctx.ParamAText,
+				ParamBText = ctx.ParamBText,
+				Left = ctx.Left,
+				Right = ctx.Right,
+				SizeOrder = ctx.SizeOrder,
+				Note = ctx.Note
+			};
+			sb.Append(ChaXun(sub, mode));
+			if (p < end) sb.Append("\r\n");
+			blocks++;
+		}
+		if (blocks == 0) return "期数不够，无法查询。";
+		return sb.ToString();
+	}
+
+
+	/// <summary>单期查询内核（MakeXy1ChaXun / M49 / 区域共用）。</summary>
 	public static string ChaXun(XyFuncContext ctx, int mode)
 	{
 		W1D d = W1D.Build(ctx, true);
@@ -1265,25 +1309,15 @@ internal static class W1Run
 			{
 				cnt[value]++;
 			}
-			if (d.P.ShowMode < 4 && shown < 2000)
-			{
-				formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
-				shown++;
-			}
+			// 用户要求：无论「公式显示和保存」怎么选，所有符合条件的公式都要列出来
+			formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
+			shown++;
 			if (d.P.SaveFormula) saveText.Append(W1Kit.SaveLine(d, f, d.P.Pos)).Append('\n');
 		}
 
 		if (d.P.SaveFormula && saveText.Length > 0) W1Kit.AppendTempFormula(d, saveText.ToString());
 
 		StringBuilder sb = new StringBuilder();
-		// 原版：符合条件的结果列在前面（显示方式 <4 时），末尾再统一列出「此次查询到的公式有：」
-		bool listed = false;
-		if (d.P.ShowMode < 4 && formulaText.Length > 0)
-		{
-			sb.Append(formulaText.ToString());
-			if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，结果框只列出前 ").Append(shown).Append(" 条\n");
-			listed = true;
-		}
 
 		// 说明条件（CalXy1DataNew 37447 / M49 30893 / Dawei 21598）
 		if (mode == DAI)
@@ -1337,18 +1371,15 @@ internal static class W1Run
 		}
 
 		// 符合条件的所有公式，统一列在最后（原版「此次查询到的公式有：」）
-		if (!listed)
+		sb.Append("\r\n此次查询到的公式有：\r\n");
+		if (formulaText.Length > 0)
 		{
-			sb.Append("\r\n此次查询到的公式有：\r\n");
-			if (formulaText.Length > 0)
-			{
-				sb.Append(formulaText.ToString());
-				if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，只列出前 ").Append(shown).Append(" 条\n");
-			}
-			else
-			{
-				sb.Append("（本次没有符合条件的公式）\r\n");
-			}
+			sb.Append(formulaText.ToString());
+			if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，只列出前 ").Append(shown).Append(" 条\n");
+		}
+		else
+		{
+			sb.Append("（本次没有符合条件的公式）\r\n");
 		}
 		return sb.ToString();
 	}
@@ -2286,21 +2317,21 @@ internal static class W1JiBieRun
 public sealed class XyW1ChaXun : IXyFunc
 {
 	public string Name { get { return "查询"; } }
-	public string Run(XyFuncContext ctx) { return W1Run.ChaXun(ctx, W1Run.MXY); }
+	public string Run(XyFuncContext ctx) { return W1Run.ChaXunMulti(ctx, W1Run.MXY); }
 }
 
 /// <summary>球模查询（MakeXy1ChaXunM49 29155）。</summary>
 public sealed class XyW1ChaXunM49 : IXyFunc
 {
 	public string Name { get { return "球模查询"; } }
-	public string Run(XyFuncContext ctx) { return W1Run.ChaXun(ctx, W1Run.M49); }
+	public string Run(XyFuncContext ctx) { return W1Run.ChaXunMulti(ctx, W1Run.M49); }
 }
 
 /// <summary>区域查询（MakeXy1ChaXunDawei 19552）。</summary>
 public sealed class XyW1ChaXunDawei : IXyFunc
 {
 	public string Name { get { return "区域查询"; } }
-	public string Run(XyFuncContext ctx) { return W1Run.ChaXun(ctx, W1Run.DAI); }
+	public string Run(XyFuncContext ctx) { return W1Run.ChaXunMulti(ctx, W1Run.DAI); }
 }
 
 /// <summary>极限（MakeXy1Jixian 22629）。</summary>

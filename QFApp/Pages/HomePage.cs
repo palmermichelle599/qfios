@@ -108,6 +108,21 @@ public class HomePage : ContentPage
 		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Length); };
 		col.Children.Add(switchBtn);
 
+		// 实时更新按钮
+		Button refresh = new Button
+		{
+			Text = "⟳ 更新到最新",
+			FontSize = 12,
+			CornerRadius = 8,
+			HeightRequest = 30,
+			Padding = new Thickness(12, 0),
+			BackgroundColor = Color.FromArgb("#2E9E7E"),
+			TextColor = Colors.White,
+			HorizontalOptions = LayoutOptions.Start
+		};
+		refresh.Clicked += delegate { _ = RefreshNowAsync(true); };
+		col.Children.Add(refresh);
+
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");
 		col.Children.Add(_drawTitle);
 		col.Children.Add(_drawSlots);
@@ -176,11 +191,43 @@ public class HomePage : ContentPage
 		{
 			await DrawStore.LoadAsync(false);
 			FillDraws();
+			// 进页面就后台联网更新，有新数据再刷新（实时到最新一期）
+			_ = AutoUpdateAsync();
 		}
 		catch (Exception)
 		{
 			_drawTitle.Text = "开奖数据未就绪";
 			_drawSlots.Children.Clear();
+		}
+	}
+
+	/// <summary>后台自动更新；有变化就重载并重绘。</summary>
+	private async System.Threading.Tasks.Task AutoUpdateAsync()
+	{
+		try
+		{
+			bool changed = await DrawRepo.UpdateAsync();
+			if (!changed) return;
+			await DrawStore.LoadAsync(true);
+			FillDraws();
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>手动「更新到最新」。</summary>
+	private async System.Threading.Tasks.Task RefreshNowAsync(bool toast)
+	{
+		_drawTitle.Text = "正在更新…";
+		bool changed = false;
+		try { changed = await DrawRepo.UpdateAsync(); } catch { }
+		await DrawStore.LoadAsync(true);
+		FillDraws();
+		if (toast)
+		{
+			await DisplayAlert(changed ? "已更新" : "已是最新",
+				changed ? "已拉到最新一期开奖。" : "没有新数据（或网络不通）。", "好");
 		}
 	}
 

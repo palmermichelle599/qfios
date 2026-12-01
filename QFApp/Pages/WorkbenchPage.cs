@@ -158,6 +158,26 @@ public class WorkbenchPage : ContentPage
 			TextColor = TitleColor
 		});
 		root.Children.Add(new Label { Text = DescOf(mode), FontSize = 12, TextColor = SubColor });
+
+		// 顶部：窗口切换（照原版「公式查询 窗口1 ▾」）
+		Picker win = new Picker { Title = "切换窗口", FontSize = 13 };
+		string[] modes = { "query", "verify", "batch", "stats", "synth", "group", "fangan", "random", "lua" };
+		string[] names =
+		{
+			"公式查询 窗口1", "公式验证 窗口2", "批量计算 窗口3", "号码统计 窗口4",
+			"结果综合 窗口5", "分组功能 窗口6", "方案设计 窗口7", "随机公式 窗口8", "方案脚本 窗口9"
+		};
+		for (int i = 0; i < names.Length; i++) win.Items.Add(names[i]);
+		for (int i = 0; i < modes.Length; i++) if (modes[i] == mode) win.SelectedIndex = i;
+		if (win.SelectedIndex < 0) win.SelectedIndex = 0;
+		win.SelectedIndexChanged += delegate
+		{
+			int i = win.SelectedIndex;
+			if (i < 0 || i >= modes.Length) return;
+			if (modes[i] == _mode) return;
+			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
+		};
+		root.Children.Add(win);
 		root.Children.Add(_info);
 
 		Border box = new Border
@@ -276,8 +296,10 @@ public class WorkbenchPage : ContentPage
 		form.Children.Add(_formulas);
 
 		box.Content = form;
+		_formHost = box;
 		root.Children.Add(box);
 
+		// 结果区：标题 + 放大缩小 + 三点菜单（照原版）
 		Border outBox = new Border
 		{
 			BackgroundColor = Colors.White,
@@ -286,7 +308,51 @@ public class WorkbenchPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(12)
 		};
-		outBox.Content = _out;
+		VerticalStackLayout outIn = new VerticalStackLayout { Spacing = 6 };
+
+		Grid outHead = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		outHead.Add(new Label { Text = "🔍 统计结果", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+
+		Button expand = new Button
+		{
+			Text = "⤢",
+			FontSize = 16,
+			WidthRequest = 38,
+			HeightRequest = 32,
+			CornerRadius = 8,
+			Padding = new Thickness(0),
+			BackgroundColor = Colors.Transparent,
+			TextColor = TitleColor
+		};
+		expand.Clicked += delegate { ToggleExpand(); };
+		outHead.Add(expand, 1, 0);
+
+		Button more = new Button
+		{
+			Text = "⋮",
+			FontSize = 18,
+			WidthRequest = 38,
+			HeightRequest = 32,
+			CornerRadius = 8,
+			Padding = new Thickness(0),
+			BackgroundColor = Colors.Transparent,
+			TextColor = TitleColor
+		};
+		more.Clicked += delegate { _ = ShowResultMenu(); };
+		outHead.Add(more, 2, 0);
+
+		outIn.Children.Add(outHead);
+		outIn.Children.Add(_out);
+		outBox.Content = outIn;
+		_outHost = outBox;
 		root.Children.Add(outBox);
 
 		Content = new ScrollView { Content = root };
@@ -391,6 +457,103 @@ public class WorkbenchPage : ContentPage
 	}
 
 	// ---------- 版面小零件 ----------
+	// ---------- 结果区：放大 / 三点菜单 ----------
+	private Border _formHost;
+	private Border _outHost;
+	private bool _expanded;
+	private static bool s_showPercent = true;
+	private static bool s_showMaCi = true;
+	private static bool s_markStar = true;
+
+	private void ToggleExpand()
+	{
+		_expanded = !_expanded;
+		if (_formHost != null) _formHost.IsVisible = !_expanded;
+		if (_out != null) _out.FontSize = _expanded ? 13 : 12;
+	}
+
+	private async System.Threading.Tasks.Task ShowResultMenu()
+	{
+		string[] items =
+		{
+			(s_showPercent ? "✓ " : "") + "显示百分比",
+			(s_showMaCi ? "✓ " : "") + "显示码次",
+			(s_markStar ? "✓ " : "") + "本期☆标记",
+			"复制全部",
+			"另存为",
+			"存入公式库",
+			"清除结果"
+		};
+		string pick = await DisplayActionSheet("结果操作", "取消", null, items);
+		if (pick == null || pick == "取消") return;
+
+		string clean = pick.Replace("✓ ", "");
+		switch (clean)
+		{
+			case "显示百分比":
+				s_showPercent = !s_showPercent;
+				break;
+			case "显示码次":
+				s_showMaCi = !s_showMaCi;
+				break;
+			case "本期☆标记":
+				s_markStar = !s_markStar;
+				break;
+			case "复制全部":
+				try
+				{
+					await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_out.Text ?? "");
+					await DisplayAlert("已复制", "结果已复制到剪贴板。", "好");
+				}
+				catch (Exception ex)
+				{
+					await DisplayAlert("复制失败", ex.Message, "好");
+				}
+				break;
+			case "另存为":
+				await SaveResultAsync();
+				break;
+			case "存入公式库":
+				await SaveToLibAsync();
+				break;
+			case "清除结果":
+				_out.Text = "";
+				break;
+		}
+	}
+
+	private async System.Threading.Tasks.Task SaveResultAsync()
+	{
+		try
+		{
+			XyDirs.Ensure();
+			string name = "结果_" + DateTime.Now.ToString("MMdd_HHmmss") + ".txt";
+			string path = System.IO.Path.Combine(XyDirs.Root, name);
+			await System.IO.File.WriteAllTextAsync(path, _out.Text ?? "");
+			await DisplayAlert("已另存为", path, "好");
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("另存失败", ex.Message, "好");
+		}
+	}
+
+	private async System.Threading.Tasks.Task SaveToLibAsync()
+	{
+		try
+		{
+			XyDirs.Ensure();
+			string path = System.IO.Path.Combine(XyDirs.LibDir, "公式库.txt");
+			string text = _out.Text ?? "";
+			await System.IO.File.AppendAllTextAsync(path, text + "\n");
+			await DisplayAlert("已存入公式库", path, "好");
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("存入失败", ex.Message, "好");
+		}
+	}
+
 	private static Grid ThreeCol()
 	{
 		Grid g = new Grid { ColumnSpacing = 8 };
