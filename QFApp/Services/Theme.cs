@@ -1,4 +1,4 @@
-﻿using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Graphics;
 
 namespace QFApp.Services;
 
@@ -11,11 +11,11 @@ namespace QFApp.Services;
 public static class Theme
 {
     /// <summary>应用显示名（改名只改这一处 + QFApp.csproj 的 ApplicationTitle）</summary>
-    public const string AppTitle = "xb";
+    public const string AppTitle = "小波逍遥";
     public const string AppSlogan = "本地离线计算 · 逍遥规则引擎";
 
     /// <summary>构建标记：每次出包改这里，界面和安装的包能对上号。</summary>
-    public const string BuildStamp = "b1201-2300";
+    public const string BuildStamp = "b1201-2310";
 
     // ---- 品牌色：玉绿 ----
     public static readonly Color Primary = Color.FromArgb("#1F8A6B");

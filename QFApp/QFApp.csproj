@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!-- 正式构建：net10.0-ios（GitHub Actions macOS runner）
@@ -16,7 +16,7 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
 
-    <ApplicationTitle>xb</ApplicationTitle>
+    <ApplicationTitle>小波逍遥</ApplicationTitle>
     <ApplicationId>com.palmermichelle599.qf</ApplicationId>
     <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
@@ -43,4 +43,5 @@
     <ImageAsset Include="Platforms\iOS\Assets.xcassets\**" />
   </ItemGroup>
 
-</Project>
+
+  </Project>
