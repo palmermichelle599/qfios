@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.Maui.Storage;
+
+namespace QFApp.Services;
+
+/// <summary>
+/// App 的工作目录结构 —— 与原版桌面版一致：
+///   {AppData}/XY/方案组/   方案文件 .fan
+///   {AppData}/XY/公式库/   公式库 .txt/.xyk
+///   {AppData}/XY/分公式/   分公式结果
+///   {AppData}/XY/固定号码/ 固定号码分组
+///
+/// 首次运行时把包内 328 个 .fan 样本拷进「方案组」，这样「方案计算」开箱就能算，
+/// 用户也可以把自己的 .fan 直接丢进这个目录。
+/// </summary>
+public static class XyDirs
+{
+	private static bool _ready;
+	private static readonly object Gate = new object();
+
+	public static string Root
+	{
+		get { return Path.Combine(FileSystem.AppDataDirectory, "XY"); }
+	}
+
+	public static string PlanDir { get { return Path.Combine(Root, "方案组"); } }
+	public static string LibDir { get { return Path.Combine(Root, "公式库"); } }
+	public static string FenDir { get { return Path.Combine(Root, "分公式"); } }
+	public static string FixedDir { get { return Path.Combine(Root, "固定号码"); } }
+
+	/// <summary>建目录 + 首次导入包内方案（幂等）。</summary>
+	public static void Ensure()
+	{
+		lock (Gate)
+		{
+			try
+			{
+				Directory.CreateDirectory(PlanDir);
+				Directory.CreateDirectory(LibDir);
+				Directory.CreateDirectory(FenDir);
+				Directory.CreateDirectory(FixedDir);
+			}
+			catch
+			{
+				return;
+			}
+
+			if (_ready) return;
+			_ready = true;
+
+			// 已经导入过就不重复拷
+			string marker = Path.Combine(PlanDir, ".imported");
+			if (File.Exists(marker)) return;
+			if (Directory.GetFiles(PlanDir, "*.fan", SearchOption.AllDirectories).Length > 0)
+			{
+				try { File.WriteAllText(marker, "ok"); } catch { }
+				return;
+			}
+
+			try
+			{
+				int n = ImportBundledPlans();
+				try { File.WriteAllText(marker, "imported " + n); } catch { }
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	/// <summary>列出方案组里的 .fan（递归）。</summary>
+	public static List<string> ListPlans()
+	{
+		Ensure();
+		List<string> list = new List<string>();
+		try
+		{
+			foreach (string f in Directory.GetFiles(PlanDir, "*.fan", SearchOption.AllDirectories))
+			{
+				list.Add(f);
+			}
+		}
+		catch
+		{
+		}
+		list.Sort(StringComparer.OrdinalIgnoreCase);
+		return list;
+	}
+
+	/// <summary>
+	/// 按 manifest.json 把包内 .fan 写到 方案组（保留 方案组/各类/… 的子目录结构）。
+	/// 返回成功写入的个数。
+	/// </summary>
+	private static int ImportBundledPlans()
+	{
+		string text = ReadAsset("qf/manifest.json");
+		if (string.IsNullOrEmpty(text)) return 0;
+
+		int written = 0;
+		using (JsonDocument doc = JsonDocument.Parse(text))
+		{
+			JsonElement items;
+			if (!doc.RootElement.TryGetProperty("items", out items)) return 0;
+			foreach (JsonElement it in items.EnumerateArray())
+			{
+				string ext = Str(it, "ext");
+				if (!string.Equals(ext, ".fan", StringComparison.OrdinalIgnoreCase)) continue;
+				string id = Str(it, "id");
+				string rel = Str(it, "rel");
+				if (id.Length == 0 || rel.Length == 0) continue;
+
+				byte[] bytes = ReadAssetBytes("qf/" + id + ".fan");
+				if (bytes == null || bytes.Length < 16) continue;
+
+				string target = Path.Combine(PlanDir, rel.Replace('/', Path.DirectorySeparatorChar));
+				string dir = Path.GetDirectoryName(target);
+				try
+				{
+					if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+					if (!File.Exists(target))
+					{
+						File.WriteAllBytes(target, bytes);
+						written++;
+					}
+				}
+				catch
+				{
+				}
+			}
+		}
+		return written;
+	}
+
+	private static string Str(JsonElement e, string name)
+	{
+		JsonElement v;
+		if (e.TryGetProperty(name, out v) && v.ValueKind == JsonValueKind.String) return v.GetString() ?? "";
+		return "";
+	}
+
+	private static string ReadAsset(string name)
+	{
+		byte[] b = ReadAssetBytes(name);
+		return b == null ? null : System.Text.Encoding.UTF8.GetString(b);
+	}
+
+	private static byte[] ReadAssetBytes(string name)
+	{
+		try
+		{
+			using Stream s = FileSystem.OpenAppPackageFileAsync(name).GetAwaiter().GetResult();
+			using MemoryStream ms = new MemoryStream();
+			s.CopyTo(ms);
+			return ms.ToArray();
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	/// <summary>异步版本（启动时用，避免阻塞）。</summary>
+	public static Task EnsureAsync()
+	{
+		return Task.Run(Ensure);
+	}
+}

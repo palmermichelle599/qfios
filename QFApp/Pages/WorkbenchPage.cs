@@ -410,7 +410,8 @@ public class WorkbenchPage : ContentPage
 		string note;
 		List<FormulaParser.Formula> formulas = ResolveFormulas(out note);
 
-		string report = await Task.Run(delegate
+		_out.Text = "计算中…";
+		Task<string> work = Task.Run(delegate
 		{
 			switch (_mode)
 			{
@@ -429,7 +430,15 @@ public class WorkbenchPage : ContentPage
 				default: return DoStats(a, b, formulas, topN, note);
 			}
 		});
-		_out.Text = report;
+
+		// 超时保护：窗口1/3 的组合量可能极大，跑太久不能让界面像卡死
+		Task done = await Task.WhenAny(work, Task.Delay(90000));
+		if (done != (Task)work)
+		{
+			_out.Text = "计算超过 90 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。";
+			return;
+		}
+		_out.Text = work.Result;
 	}
 
 	private static int ParseIntAllowZero(string s)

@@ -401,6 +401,11 @@ internal sealed class XyFanRun
 	public int Terms = 10;
 	public int ClassIdx;
 
+	/// <summary>超时保护：执行开始计时，超过 TimeoutMs 就中止（默认 30 秒）。</summary>
+	public System.Diagnostics.Stopwatch Deadline;
+	public int TimeoutMs = 30000;
+	public bool TimedOut;
+
 	/// <summary>步骤数据空间（下标 = m_iDataSpace；0 是方案基准，源码 BuildDataSpace 414 从 1 开始分配）。</summary>
 	public readonly List<XyZhu> Space = new List<XyZhu>();
 
@@ -498,6 +503,16 @@ internal sealed class XyFanRun
 	internal bool ComputeStep(XyFanStep step, XyFanStep parentTrue)
 	{
 		if (step == null) return false;
+
+		// 超时保护：目录/数字循环套查询时可能跑很久，超时就中止并如实报告，
+		// 避免界面看起来「卡死」。
+		if (Deadline != null && Deadline.ElapsedMilliseconds > TimeoutMs)
+		{
+			TimedOut = true;
+			Gaps.Add("执行超过 " + (TimeoutMs / 1000) + " 秒，已中止（可把期数/循环范围调小后重算）");
+			return false;
+		}
+
 		if (step.Window < 0 || step.Window > 9)
 		{
 			Gaps.Add(XyFanStepExec.Desc(step) + "：m_bWindow=" + step.Window + " 不在 0..9");
@@ -1167,9 +1182,41 @@ internal static class XyFanganOps
 		sb.Append("方案计算（MakeFanganComputer）\n");
 		if (path == null)
 		{
-			sb.Append("输入框第一行要给出 .fan 方案文件的完整路径。\n");
-			sb.Append("例：C:\\Xy\\方案组\\002.fan\n");
-			return sb.ToString();
+			// 原版：方案都在 XY\方案组 下；这里首次运行会把包内样本导进去
+			XyDirs.Ensure();
+			List<string> plans = XyDirs.ListPlans();
+			string key = (ctx.ParamAText ?? "").Trim();
+			if (key.Length > 0)
+			{
+				foreach (string p in plans)
+				{
+					if (Path.GetFileNameWithoutExtension(p).IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
+					{
+						path = p;
+						break;
+					}
+				}
+			}
+			if (path == null && plans.Count == 1) path = plans[0];
+			if (path == null)
+			{
+				sb.Append("方案目录：").Append(XyDirs.PlanDir).Append('\n');
+				if (plans.Count == 0)
+				{
+					sb.Append("目录里还没有 .fan 方案文件：把方案文件放进这个目录，或在输入框第一行写完整路径。\n");
+				}
+				else
+				{
+					sb.Append("目录里有 ").Append(plans.Count).Append(" 个方案。在「参数A」里写方案名（可只写一部分）即可指定：\n");
+					int show = Math.Min(plans.Count, 15);
+					for (int i = 0; i < show; i++)
+					{
+						sb.Append("    ").Append(Path.GetFileNameWithoutExtension(plans[i])).Append('\n');
+					}
+					if (plans.Count > show) sb.Append("    …（共 ").Append(plans.Count).Append(" 个）\n");
+				}
+				return sb.ToString();
+			}
 		}
 		XyFanScheme scheme = XyFanScheme.Load(path);
 		sb.Append("方案文件：").Append(path).Append('\n');
@@ -1186,6 +1233,7 @@ internal static class XyFanganOps
 		sb.Append(scheme.StepText()).Append('\n');
 
 		XyFanRun run = new XyFanRun();
+		run.Deadline = System.Diagnostics.Stopwatch.StartNew();
 		run.Rows = rows;
 		run.EndIndex = end;
 		run.Dir = dir;
@@ -1430,6 +1478,12 @@ internal static class XyFanganOps
 		int end = (rows == null || rows.Count == 0) ? 0 : Math.Min(Math.Max(0, ctx.EndIndex), rows.Count - 1);
 
 		string folder = FindDirectory(ctx.Input);
+		if (folder == null)
+		{
+			// 原版默认就是 XY\方案组 目录连算
+			XyDirs.Ensure();
+			folder = XyDirs.PlanDir;
+		}
 		List<string> files = new List<string>();
 		if (folder != null)
 		{

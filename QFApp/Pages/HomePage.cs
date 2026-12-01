@@ -74,6 +74,7 @@ public class HomePage : ContentPage
 		Content = new ScrollView { Content = root };
 
 		_ = RefreshDrawsAsync();
+		_ = XyDirs.EnsureAsync();   // 首次运行把包内 .fan 方案导入 Xy\方案组
 	}
 
 	// ---------- 顶部：品牌 ----------
