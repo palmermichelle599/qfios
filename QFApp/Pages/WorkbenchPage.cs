@@ -29,6 +29,13 @@ public class WorkbenchPage : ContentPage
 	private readonly Entry _topN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
 	private readonly Picker _terms = new Picker { Title = "项数" };
 	private readonly Picker _class = new Picker { Title = "公式类", WidthRequest = 130 };
+	private readonly Picker _func = new Picker { Title = "功能" };
+	private readonly Entry _paramA = new Entry { Placeholder = "参数A", Keyboard = Keyboard.Numeric, WidthRequest = 130 };
+	private readonly Entry _paramB = new Entry { Placeholder = "参数B", Keyboard = Keyboard.Numeric, WidthRequest = 130 };
+	private readonly Label _funcNote = new Label { FontSize = 11, TextColor = SubColor };
+	private View _paramARow;
+	private View _paramBRow;
+	private WindowSpec _spec;
 	private readonly Entry _mod = new Entry { Text = "49", Keyboard = Keyboard.Numeric, WidthRequest = 70, IsReadOnly = true };
 	private readonly Entry _left = new Entry { Text = "0", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
 	private readonly Entry _right = new Entry { Text = "0", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
@@ -36,6 +43,8 @@ public class WorkbenchPage : ContentPage
 	private readonly CheckBox _region = new CheckBox { IsChecked = false, Color = Color.FromArgb("#2F6BFF") };
 	private static bool s_region = false;
 	private static int s_mod = 49;
+	private static int s_dir = 6;   // 计算方向：0..5 平码一~六，6 特别号
+	private readonly Picker _dir = new Picker { Title = "计算方向", WidthRequest = 110 };
 	private readonly Editor _formulas = new Editor
 	{
 		Placeholder = "可选：粘贴公式（每行一条）。留空=用内置全库公式",
@@ -67,6 +76,22 @@ public class WorkbenchPage : ContentPage
 			int i = _class.SelectedIndex;
 			if (i >= 0 && i < MxyEngine.ClassMods.Length) _mod.Text = MxyEngine.ClassMods[i].ToString();
 		};
+		// 计算方向：特别号 或 平码一~六（原版每个窗口都有这一项）
+		_dir.Items.Add("特别号");
+		_dir.Items.Add("平码一");
+		_dir.Items.Add("平码二");
+		_dir.Items.Add("平码三");
+		_dir.Items.Add("平码四");
+		_dir.Items.Add("平码五");
+		_dir.Items.Add("平码六");
+		_dir.SelectedIndex = 0;
+		s_dir = 6;
+		_dir.SelectedIndexChanged += delegate
+		{
+			int i = _dir.SelectedIndex;
+			s_dir = i <= 0 ? 6 : i - 1;
+		};
+
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(16, 8, 16, 24) };
@@ -89,6 +114,29 @@ public class WorkbenchPage : ContentPage
 			Padding = new Thickness(12)
 		};
 		VerticalStackLayout form = new VerticalStackLayout { Spacing = 10 };
+
+		// 功能列表：逐条照原版说明书的命名，缺的也列出来并标注未实现
+		_spec = WindowSpecs.Of(mode);
+		foreach (string f in _spec.Funcs) _func.Items.Add(f);
+		_func.SelectedIndex = 0;
+		_func.SelectedIndexChanged += delegate { SyncFunc(); };
+
+		HorizontalStackLayout funcRow = new HorizontalStackLayout { Spacing = 10 };
+		funcRow.Children.Add(_func);
+		form.Children.Add(new Label { Text = "功能（原版清单）", FontSize = 13, TextColor = SubColor });
+		form.Children.Add(funcRow);
+		form.Children.Add(_funcNote);
+
+		_paramA.Placeholder = _spec.ParamAHint;
+		_paramB.Placeholder = _spec.ParamBHint;
+		_paramARow = new HorizontalStackLayout { Spacing = 8 };
+		((HorizontalStackLayout)_paramARow).Children.Add(new Label { Text = "参数A", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		((HorizontalStackLayout)_paramARow).Children.Add(_paramA);
+		_paramBRow = new HorizontalStackLayout { Spacing = 8 };
+		((HorizontalStackLayout)_paramBRow).Children.Add(new Label { Text = "参数B", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		((HorizontalStackLayout)_paramBRow).Children.Add(_paramB);
+		form.Children.Add(_paramARow);
+		form.Children.Add(_paramBRow);
 		form.Children.Add(new Label { Text = "期次范围", FontSize = 13, TextColor = SubColor });
 		form.Children.Add(_from);
 		form.Children.Add(_to);
@@ -122,6 +170,7 @@ public class WorkbenchPage : ContentPage
 			AlignItems = FlexAlignItems.Center
 		};
 		AddFlex(tm, _class, 10);
+		AddFlex(tm, _dir, 10);
 		AddFlex(tm, _terms, 10);
 		AddFlex(tm, _mod, 10);
 		AddFlex(tm, new Label { Text = "左界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 4);
@@ -156,6 +205,7 @@ public class WorkbenchPage : ContentPage
 		root.Children.Add(outBox);
 
 		Content = new ScrollView { Content = root };
+		SyncFunc();
 	}
 
 	private static View Stack(string label, View field)
@@ -247,6 +297,32 @@ public class WorkbenchPage : ContentPage
 		return list;
 	}
 
+	private static List<string> ImplementedList(WindowSpec spec)
+	{
+		List<string> list = new List<string>();
+		if (spec == null) return list;
+		foreach (string f in spec.Funcs)
+		{
+			if (WindowSpecs.Implemented.Contains(f)) list.Add(WindowSpec.CleanName(f));
+		}
+		return list;
+	}
+
+	private void SyncFunc()
+	{
+		int i = _func.SelectedIndex;
+		if (_spec == null || i < 0 || i >= _spec.Funcs.Length) return;
+		string func = _spec.Funcs[i];
+		int need = WindowSpec.NeedArgs(func);
+		_paramARow.IsVisible = need >= 1;
+		_paramBRow.IsVisible = need >= 2;
+		bool done = WindowSpecs.Implemented.Contains(func);
+		_funcNote.Text = done
+			? "本版已实现 · " + WindowSpec.CleanName(func)
+			: "⚠ 原版有此功能，本版尚未实现：" + WindowSpec.CleanName(func);
+		_funcNote.TextColor = done ? Theme.Success : Theme.Warning;
+	}
+
 	private static void AddFlex(FlexLayout parent, View child, double rightMargin)
 	{
 		child.Margin = new Thickness(0, 4, rightMargin, 4);
@@ -305,6 +381,17 @@ public class WorkbenchPage : ContentPage
 		}
 		int a = Math.Min(AbsIndex(_from), AbsIndex(_to));
 		int b = Math.Max(AbsIndex(_from), AbsIndex(_to));
+
+		// 原版功能清单里本版没做的，直接说明，不要用一个笼统按钮糊过去
+		int fi = _func.SelectedIndex;
+		string func = (_spec != null && fi >= 0 && fi < _spec.Funcs.Length) ? _spec.Funcs[fi] : "";
+		if (func.Length > 0 && !WindowSpecs.Implemented.Contains(func))
+		{
+			await DisplayAlertAsync("未实现",
+				"原版的「" + WindowSpec.CleanName(func) + "」本版还没做。\n\n" +
+				"已实现：" + string.Join("、", ImplementedList(_spec)), "好");
+			return;
+		}
 		int size = ParseInt(_groupSize.Text, 10);
 		int minCount = ParseInt(_minCount.Text, 3);
 		int topN = ParseInt(_topN.Text, 10);
@@ -461,6 +548,41 @@ public class WorkbenchPage : ContentPage
 	}
 
 	private static string DoVerify(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note)
+	{
+		// 照原版 GetXyGongshiYangzhengData 的输出格式：公式头 → 统计行 → 逐期明细
+		List<XyVerify.Row> rows = new List<XyVerify.Row>(DrawStore.Rows.Count);
+		foreach (Draw d in DrawStore.Rows)
+		{
+			rows.Add(new XyVerify.Row
+			{
+				Year = ParseYear(d.Date),
+				Period = d.Period,
+				Balls = d.Balls
+			});
+		}
+		HashSet<int> dirs = new HashSet<int> { s_dir };
+		int n = b - a + 1;
+		StringBuilder sb = new StringBuilder();
+		int shown = 0;
+		foreach (FormulaParser.Formula f in formulas)
+		{
+			if (shown >= topN) break;
+			shown++;
+			sb.Append(XyVerify.Run(f, rows, b, n, dirs).Text);
+			sb.Append('\n');
+		}
+		if (shown == 0) sb.AppendLine("没有可验证的公式。");
+		return sb.ToString();
+	}
+
+	private static int ParseYear(string date)
+	{
+		if (string.IsNullOrEmpty(date) || date.Length < 4) return DateTime.Now.Year;
+		int y;
+		return int.TryParse(date.Substring(0, 4), out y) ? y : DateTime.Now.Year;
+	}
+
+	private static string DoVerifyOld(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note)
 	{
 		int n = b - a + 1;
 		int[] hits = new int[formulas.Count];
