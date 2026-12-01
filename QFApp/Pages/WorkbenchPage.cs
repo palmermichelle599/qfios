@@ -123,6 +123,14 @@ public class WorkbenchPage : ContentPage
 		_pickParams.Clicked += delegate { _ = Navigation.PushAsync(new ParamSelectPage()); };
 		UpdateParamButton();
 
+		// 功能清单：按窗口取原版命名，缺的也列出来并标注
+		_spec = WindowSpecs.Of(mode);
+		foreach (string f in _spec.Funcs) _func.Items.Add(f);
+		_func.SelectedIndex = 0;
+		_func.SelectedIndexChanged += delegate { SyncFunc(); };
+		_paramA.Placeholder = _spec.ParamAHint;
+		_paramB.Placeholder = _spec.ParamBHint;
+
 		// 计算方向：特别号 或 平码一~六（原版每个窗口都有这一项）
 		_dir.Items.Add("特别号");
 		_dir.Items.Add("平码一");
@@ -429,8 +437,8 @@ public class WorkbenchPage : ContentPage
 		if (_spec == null || i < 0 || i >= _spec.Funcs.Length) return;
 		string func = _spec.Funcs[i];
 		int need = WindowSpec.NeedArgs(func);
-		_paramARow.IsVisible = need >= 1;
-		_paramBRow.IsVisible = need >= 2;
+		if (_paramARow != null) _paramARow.IsVisible = need >= 1;
+		if (_paramBRow != null) _paramBRow.IsVisible = need >= 2;
 		bool done = WindowSpecs.Implemented.Contains(func) || XyFuncRegistry.Has(WindowSpec.CleanName(func));
 		_funcNote.Text = done
 			? "本版已实现 · " + WindowSpec.CleanName(func)
