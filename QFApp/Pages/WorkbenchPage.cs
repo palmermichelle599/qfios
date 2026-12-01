@@ -22,6 +22,23 @@ public class WorkbenchPage : ContentPage
 	private static List<int[]> _pool;
 
 	private readonly string _mode;
+	private readonly Picker _sort = new Picker { Title = "号码球序" };
+	private readonly Picker _level = new Picker { Title = "公式级别" };
+	private readonly Picker _period = new Picker { Title = "查询期" };
+	private readonly Picker _display = new Picker { Title = "显示方式" };
+	private readonly CheckBox _saveFormula = new CheckBox { IsChecked = true };
+	private readonly CheckBox _zyk = new CheckBox();
+	private readonly CheckBox _excludeSame = new CheckBox { IsChecked = true };
+	private readonly CheckBox _forceParam = new CheckBox();
+	private readonly CheckBox _limitFind = new CheckBox();
+	private readonly CheckBox _history = new CheckBox();
+	private readonly Entry _excludeN = new Entry { Text = "10", WidthRequest = 60, Keyboard = Keyboard.Numeric };
+	private readonly Entry _findN = new Entry { Text = "200", WidthRequest = 70, Keyboard = Keyboard.Numeric };
+	private readonly Entry _historyN = new Entry { Text = "20", WidthRequest = 60, Keyboard = Keyboard.Numeric };
+	private readonly Button _pickParams = new Button { Text = "已选 0 个", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Color.FromArgb("#F1F6FF"), TextColor = Color.FromArgb("#1E4FD8") };
+	private static bool s_sortSize = false;   // false=落球序，true=大小序
+	private static int s_level = 0;
+	private static int s_displayMode = 0;
 	private readonly Entry _termsN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 80 };
 	private readonly Entry _groupSize = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
 	private readonly Entry _minCount = new Entry { Text = "3", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
@@ -66,8 +83,11 @@ public class WorkbenchPage : ContentPage
 		_terms.Items.Add("六项");
 		_terms.SelectedIndex = 2;
 
-		// 公式类：模数由类决定（原版 nGongShiMo = 类的 m_nTotal），选了类模数自动跟随
-		foreach (string cn in MxyEngine.ClassNames) _class.Items.Add(cn);
+		// 属性类型：显示成「肖位类[模12]」这种原版写法
+		for (int ci = 0; ci < MxyEngine.ClassNames.Length; ci++)
+		{
+			_class.Items.Add(MxyEngine.ClassNames[ci] + "[模" + MxyEngine.ClassMods[ci] + "]");
+		}
 		_class.SelectedIndex = 0;
 		_mod.Text = MxyEngine.ClassMods[0].ToString();
 		_class.SelectedIndexChanged += delegate
@@ -75,6 +95,34 @@ public class WorkbenchPage : ContentPage
 			int i = _class.SelectedIndex;
 			if (i >= 0 && i < MxyEngine.ClassMods.Length) _mod.Text = MxyEngine.ClassMods[i].ToString();
 		};
+
+		// 号码球序
+		_sort.Items.Add("落球序");
+		_sort.Items.Add("大小序");
+		_sort.SelectedIndex = 0;
+		_sort.SelectedIndexChanged += delegate { s_sortSize = _sort.SelectedIndex == 1; };
+
+		// 公式级别
+		_level.Items.Add("不限");
+		_level.Items.Add("一级公式");
+		_level.Items.Add("10期全连准");
+		_level.Items.Add("连对3期");
+		_level.Items.Add("连错1期后连准3期");
+		_level.Items.Add("历史最多连对≥3");
+		_level.SelectedIndex = 2;
+		_level.SelectedIndexChanged += delegate { s_level = _level.SelectedIndex; };
+
+		// 公式显示和保存
+		_display.Items.Add("无数值无结果");
+		_display.Items.Add("公式在结果框显示");
+		_display.Items.Add("只保存不显示");
+		_display.SelectedIndex = 0;
+		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; };
+
+		// 参数按钮
+		_pickParams.Clicked += delegate { _ = Navigation.PushAsync(new ParamSelectPage()); };
+		UpdateParamButton();
+
 		// 计算方向：特别号 或 平码一~六（原版每个窗口都有这一项）
 		_dir.Items.Add("特别号");
 		_dir.Items.Add("平码一");
@@ -114,83 +162,111 @@ public class WorkbenchPage : ContentPage
 		};
 		VerticalStackLayout form = new VerticalStackLayout { Spacing = 10 };
 
-		// 功能列表：逐条照原版说明书的命名，缺的也列出来并标注未实现
-		_spec = WindowSpecs.Of(mode);
-		foreach (string f in _spec.Funcs) _func.Items.Add(f);
-		_func.SelectedIndex = 0;
-		_func.SelectedIndexChanged += delegate { SyncFunc(); };
+		// ① 号码球序 / 计算方向 / 属性类型
+		Grid r1 = ThreeCol();
+		r1.Add(Field("号码球序", _sort), 0, 0);
+		r1.Add(Field("计算方向", _dir), 1, 0);
+		r1.Add(Field("属性类型", _class), 2, 0);
+		form.Children.Add(r1);
 
-		HorizontalStackLayout funcRow = new HorizontalStackLayout { Spacing = 10 };
-		funcRow.Children.Add(_func);
-		form.Children.Add(new Label { Text = "功能（原版清单）", FontSize = 13, TextColor = SubColor });
-		form.Children.Add(funcRow);
-		form.Children.Add(_funcNote);
+		// ② 公式级别
+		form.Children.Add(Field("公式级别", _level));
 
-		_paramA.Placeholder = _spec.ParamAHint;
-		_paramB.Placeholder = _spec.ParamBHint;
-		_paramARow = new HorizontalStackLayout { Spacing = 8 };
-		((HorizontalStackLayout)_paramARow).Children.Add(new Label { Text = "参数A", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
-		((HorizontalStackLayout)_paramARow).Children.Add(_paramA);
-		_paramBRow = new HorizontalStackLayout { Spacing = 8 };
-		((HorizontalStackLayout)_paramBRow).Children.Add(new Label { Text = "参数B", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
-		((HorizontalStackLayout)_paramBRow).Children.Add(_paramB);
-		form.Children.Add(_paramARow);
-		form.Children.Add(_paramBRow);
-		form.Children.Add(new Label { Text = "查询期数（从最新一期往前算）", FontSize = 13, TextColor = SubColor });
-		HorizontalStackLayout termRow = new HorizontalStackLayout { Spacing = 8 };
-		termRow.Children.Add(_termsN);
-		termRow.Children.Add(new Label { Text = "期", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
-		form.Children.Add(termRow);
+		// ③ 查询期 / 参数 / 项数
+		Grid r3 = ThreeCol();
+		r3.Add(Field("查询期", _period), 0, 0);
+		r3.Add(Field("参数", _pickParams), 1, 0);
+		r3.Add(Field("项数", _terms), 2, 0);
+		form.Children.Add(r3);
 
-		Grid nums = new Grid
+		// ④ 公式显示和保存 / 专用格式
+		Border showBox = new Border
+		{
+			BackgroundColor = Color.FromArgb("#F7F9FC"),
+			Stroke = Color.FromArgb("#E3E9F2"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = new Thickness(10)
+		};
+		VerticalStackLayout showIn = new VerticalStackLayout { Spacing = 8 };
+		showIn.Children.Add(Field("公式显示和保存", _display));
+		Grid opt = new Grid
 		{
 			ColumnDefinitions =
 			{
 				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Star }
+			}
+		};
+		opt.Add(Check("保存公式", _saveFormula), 0, 0);
+		opt.Add(Check("专用格式", _zyk), 1, 0);
+		showIn.Children.Add(opt);
+		showBox.Content = showIn;
+		form.Children.Add(showBox);
+
+		// ⑤ 排除相同 / 强制使用参数；只需要找到 / 历史分析
+		Grid r5 = new Grid
+		{
+			ColumnDefinitions =
+			{
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Star }
 			}
 		};
-		nums.Add(Stack("每组行数", _groupSize), 0, 0);
-		nums.Add(Stack("次数下限", _minCount), 1, 0);
-		nums.Add(Stack("显示条数", _topN), 2, 0);
-		form.Children.Add(nums);
+		r5.Add(InlineCheck("排除相同", _excludeSame, _excludeN, "期公式"), 0, 0);
+		r5.Add(Check("强制使用参数", _forceParam), 1, 0);
+		form.Children.Add(r5);
 
-		if (mode == "verify" || mode == "query" || mode == "batch")
+		Grid r6 = new Grid
 		{
-			form.Children.Add(new Label { Text = "公式（留空则用内置全库公式）", FontSize = 13, TextColor = SubColor });
-			form.Children.Add(_formulas);
-		}
-
-		form.Children.Add(new Label { Text = "公式类（决定模数） · 项数 · 左右界", FontSize = 13, TextColor = SubColor });
-		// 用 FlexLayout 换行，否则窄屏下「右界」会被裁掉
-		FlexLayout tm = new FlexLayout
-		{
-			Direction = FlexDirection.Row,
-			Wrap = FlexWrap.Wrap,
-			AlignItems = FlexAlignItems.Center
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Star }
+			}
 		};
-		AddFlex(tm, _class, 10);
-		AddFlex(tm, _dir, 10);
-		AddFlex(tm, _terms, 10);
-		AddFlex(tm, _mod, 10);
-		AddFlex(tm, new Label { Text = "左界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 4);
-		AddFlex(tm, _left, 12);
-		AddFlex(tm, new Label { Text = "右界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 4);
-		AddFlex(tm, _right, 0);
-		form.Children.Add(tm);
-		Button pick = new Button { Text = "选择参数（基础 " + ParamPool.Count + " 个 / 可组 " + ParamPool.ComboCount.ToString("N0") + " 条 · 扩展 " + ParamPool.CountXy + " 个）", BackgroundColor = Color.FromArgb("#F1F6FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 10, FontSize = 13 };
-		pick.Clicked += delegate { _ = Navigation.PushAsync(new ParamSelectPage()); };
-		HorizontalStackLayout rg = new HorizontalStackLayout { Spacing = 6 };
-		rg.Children.Add(_region);
-		rg.Children.Add(new Label { Text = "区域方式（勾选=结果±左右界，不勾=精确相等）", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
-		form.Children.Add(rg);
+		r6.Add(InlineCheck("只需要找到", _limitFind, _findN, "条"), 0, 0);
+		r6.Add(InlineCheck("历史分析", _history, _historyN, "期"), 1, 0);
+		form.Children.Add(r6);
 
-		form.Children.Add(pick);
+		// ⑥ 左界 / 右界
+		HorizontalStackLayout lr = new HorizontalStackLayout { Spacing = 8 };
+		lr.Children.Add(new Label { Text = "左界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		lr.Children.Add(_left);
+		lr.Children.Add(new Label { Text = "右界", FontSize = 12, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		lr.Children.Add(_right);
+		form.Children.Add(lr);
 
-		Button run = new Button { Text = "开始计算", BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, CornerRadius = 10 };
+		// ⑦ 功能选择 + 处理按钮
+		Grid r7 = new Grid
+		{
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		r7.Add(Field("功能选择", _func), 0, 0);
+		Button run = new Button
+		{
+			Text = "🔍 处理选定功能",
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White,
+			CornerRadius = 10,
+			HeightRequest = 40,
+			VerticalOptions = LayoutOptions.End,
+			Margin = new Thickness(8, 0, 0, 0)
+		};
 		run.Clicked += delegate { _ = ComputeAsync(); };
-		form.Children.Add(run);
+		r7.Add(run, 1, 0);
+		form.Children.Add(r7);
+
+		form.Children.Add(_funcNote);
+
+		// ⑧ 公式输入（可选）
+		form.Children.Add(new Label { Text = "公式（留空则用参数池组合）", FontSize = 12, TextColor = SubColor });
+		form.Children.Add(_formulas);
+
 		box.Content = form;
 		root.Children.Add(box);
 
@@ -248,8 +324,10 @@ public class WorkbenchPage : ContentPage
 	protected override async void OnAppearing()
 	{
 		base.OnAppearing();
+		UpdateParamButton();
 		if (DrawStore.Rows.Count > 0)
 		{
+			FillPickers(DrawStore.Rows);
 			return;
 		}
 		try
@@ -267,7 +345,16 @@ public class WorkbenchPage : ContentPage
 
 	private void FillPickers(List<Draw> rows)
 	{
-		// 原版只有「查询期数」，从最新一期往前算，不需要起始/结束期
+		// 查询期：列出最近 60 期，默认最后一期（原版「查询期 2026年334期」）
+		_period.Items.Clear();
+		if (rows == null || rows.Count == 0) return;
+		int from = Math.Max(0, rows.Count - 60);
+		for (int i = from; i < rows.Count; i++)
+		{
+			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
+		}
+		_period.SelectedIndex = _period.Items.Count - 1;
+		UpdateParamButton();
 	}
 
 
@@ -293,6 +380,47 @@ public class WorkbenchPage : ContentPage
 			if (WindowSpecs.Implemented.Contains(f) || XyFuncRegistry.Has(WindowSpec.CleanName(f))) list.Add(WindowSpec.CleanName(f));
 		}
 		return list;
+	}
+
+	// ---------- 版面小零件 ----------
+	private static Grid ThreeCol()
+	{
+		Grid g = new Grid { ColumnSpacing = 8 };
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		return g;
+	}
+
+	private static View Field(string label, View control)
+	{
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 2 };
+		v.Children.Add(new Label { Text = label, FontSize = 11, TextColor = SubColor });
+		v.Children.Add(control);
+		return v;
+	}
+
+	private static View Check(string text, CheckBox box)
+	{
+		HorizontalStackLayout h = new HorizontalStackLayout { Spacing = 4 };
+		h.Children.Add(box);
+		h.Children.Add(new Label { Text = text, FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
+		return h;
+	}
+
+	private static View InlineCheck(string pre, CheckBox box, Entry value, string post)
+	{
+		HorizontalStackLayout h = new HorizontalStackLayout { Spacing = 4 };
+		h.Children.Add(box);
+		h.Children.Add(new Label { Text = pre, FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
+		h.Children.Add(value);
+		h.Children.Add(new Label { Text = post, FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
+		return h;
+	}
+
+	private void UpdateParamButton()
+	{
+		_pickParams.Text = "已选 " + ParamPool.Count + " 个";
 	}
 
 	private void SyncFunc()
@@ -366,10 +494,13 @@ public class WorkbenchPage : ContentPage
 			await DisplayAlertAsync("提示", "开奖记录还没载入。", "好");
 			return;
 		}
-		// 原版口径：一个「查询期数 N」，从最新一期往前算 N 期
-		int nTerms = ParseInt(_termsN.Text, 10);
+		// 查询期（下拉里是最近 60 期）+ 历史分析期数
+		int total = DrawStore.Rows.Count;
+		int baseFrom = Math.Max(0, total - 60);
+		int b = _period.SelectedIndex >= 0 ? Math.Min(total - 1, baseFrom + _period.SelectedIndex) : total - 1;
+		if (b < 0) b = 0;
+		int nTerms = _history.IsChecked ? ParseInt(_historyN.Text, 20) : 10;
 		if (nTerms < 1) nTerms = 1;
-		int b = DrawStore.Rows.Count - 1;
 		int a = Math.Max(0, b - nTerms + 1);
 
 		// 原版功能清单里本版没做的，直接说明，不要用一个笼统按钮糊过去
@@ -496,13 +627,13 @@ public class WorkbenchPage : ContentPage
 			Terms = Math.Max(0, to - from + 1),
 			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
 			Dir = s_dir,
-			ParamA = ParseInt(_paramA.Text, 0),
-			ParamB = ParseInt(_paramB.Text, 0),
+			ParamA = _limitFind.IsChecked ? ParseInt(_findN.Text, 200) : ParseInt(_paramA.Text, 0),
+			ParamB = _excludeSame.IsChecked ? ParseInt(_excludeN.Text, 10) : ParseInt(_paramB.Text, 0),
 			ParamAText = _paramA.Text ?? "",
 			ParamBText = _paramB.Text ?? "",
 			Left = s_left,
 			Right = s_right,
-			SizeOrder = true,
+			SizeOrder = s_sortSize,
 			Note = func
 		};
 		return ctx;
