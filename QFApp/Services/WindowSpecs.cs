@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace QFApp.Services;
@@ -146,6 +146,19 @@ public static class WindowSpecs
 			ParamBHint = "参数B（每库条数）",
 			Options = new[] { "专用库(.xyk)", "排除相同 N 期公式" }
 		},
+		new WindowSpec
+		{
+			Mode = "fangan",
+			Title = "窗口7 · 方案运算",
+			Desc = "按 .fan 方案逐步执行、目录连算、结果提取与送数据中心",
+			Funcs = new[]
+			{
+				"方案计算", "自动方案计算", "目录连算", "方案结果提取", "送数据中心"
+			},
+			ParamAHint = "参数A（期次偏移）",
+			ParamBHint = "参数B",
+			Options = new[] { "显示原始数据", "显示提取数据" }
+		},
 	};
 
 	public static WindowSpec Of(string mode)
@@ -157,24 +170,9 @@ public static class WindowSpecs
 		return All[0];
 	}
 
-	/// <summary>当前已实现的功能（其余在原版存在但本版未实现，界面会明确标注）。</summary>
 	/// <summary>
-	/// 真正按原版移植完、能给出正确结果的功能（其余会被拦下并提示未实现，不会拿兜底逻辑糊弄）。
-	/// 新增一个功能记得同时在这里登记，否则界面会一直显示「未实现」。
+	/// 历史上手工登记的实现名。现在所有功能都由 XyFuncRegistry 反射注册，
+	/// 这里留空即可（WorkbenchPage 是「Implemented 或 注册表命中」二者其一就放行）。
 	/// </summary>
-	public static readonly HashSet<string> Implemented = new HashSet<string>
-	{
-		"验证",                 // GetXyGongshiYangzhengData 26008（2026 实盘 11 期逐行核对）
-		"球模验证",             // GetXyGongshiYangzhengDataM49 26186
-		"定位验证",             // GetXyGongshiYangzhengDataDaizhuang 25826
-		"直接分组统计",          // MakeXy5ZhijieFenzu 46271
-		"删除括号",             // MakeXy4DeleteKuohao 26754
-		"过滤号码",             // MakeXy4Guolu 26813
-		"过滤属性",             // MakeXy4GuoluShuxing 26912
-		"号码换属性",           // MakeXy4HaomaToShuxing 27456
-		"属性换号码",           // MakeXy4ShuxingToHaoma 34456
-		"生肖换肖位",           // MakeXy4ShengxiaoToXiaowei 34360
-		"属性表",               // MakeXy4Shuxinglist 34674
-		"全属性",               // 同上
-	};
+	public static readonly HashSet<string> Implemented = new HashSet<string>();
 }

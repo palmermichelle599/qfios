@@ -1,0 +1,1891 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace QFApp.Services;
+
+// 窗口6 · 分组功能 —— 逐条对照 Dth742 BaseData.cpp 移植（GBK 源码行号见各函数注释）
+//   求值方式三种：
+//     GetXy2GongshiTiqu     34892  逍遥：Σ % 公式类模数
+//     GetXy2GongshiTiquMs   35432  球模：Σ % 49 得号码，再取该类下该号码的属性值
+//     GetXy2GongshiTiquDz   35171  区域：逍遥结果 ± 左右界（按模数环绕）
+//   分组提取主体：
+//     MakeXy6NewFenzuTiqu   58242  （窗口61 结果框 / 指定文件）
+//     CalXy6NewFenzuTiqu    58337  （每期统计 → HebinXyDuoleixingTongji 合并 → 提取 → 累计）
+//     MakeXy6MuluTongweiTiqu 45187 （目录：逐个文件累加）
+//     MakeXy6FileFenzu      45014  （文件分组：把公式文本分成若干文件）
+//     HuodeXy6WenbenTongweiData 45610（文本同位提取：按 [FALSxxxx] 分块还原每期统计再提取）
+//   提取条件：
+//     GetTiquZuheTiaojian   55248  （「且」同行、「或」分行，名称+比较符+数字）
+//     TiquXyZuhe* 55644~57752    18 个条件本体
+//   输出/合并：
+//     ShowXyTongjiShuju     37570   〖N次〗:取值, (N码)
+//     ShowXyBufenTongjiShuju 37499  只显示被提取的项，★/☆ 标本期开出
+//     HebinXyDuoleixingTongji 42821 多公式类合并（统一折算成号码）
+//     BuzouTiquDataShangchuan 41597 跨组累计（折算成号码后相加）
+
+/// <summary>一条提取条件（原版 ZUHE_GONGSHI_TIAOXUAN）。</summary>
+internal sealed class Xy6Tiaojian
+{
+	/// <summary>条件类型 1..19（g_TiquZuheInDataCenter 的功能代码）。</summary>
+	public int Type;
+
+	/// <summary>对比模式：1= 2&gt; 3&lt; 4&lt;&gt; 5&gt;= 6&lt;=。</summary>
+	public int Mode;
+
+	/// <summary>对比数据（期数/次数/位数）。</summary>
+	public int Data;
+}
+
+/// <summary>一期的组内统计（原版 XIAZHU：m_nfield[1..模] 次数，另带期次/方向/公式类）。</summary>
+internal sealed class Xy6Rec
+{
+	public int Cls;
+	public int Mod;
+	public int Period;
+	public int[] Count = new int[50];
+	public int[] Drawn = new int[0];
+}
+
+/// <summary>提取条件文本解析与显示 —— GetTiquZuheTiaojian 55248 / GetDantiaoZuheText 55492。</summary>
+internal static class Xy6Zuhe
+{
+	/// <summary>19 个条件名（顺序=条件类型 1..19）。</summary>
+	public static readonly string[] Names =
+	{
+		"定位", "绝对定位", "次数", "最高定位", "最高绝对定位", "平均次", "同位", "最高同位",
+		"绝对同位", "同次", "近期次数范围", "近期定位出最多", "近期定位出最少", "项数限制",
+		"最低同位", "最低绝对同位", "最高绝对同位", "留全行", "有同位"
+	};
+
+	/// <summary>该条件可用的比较模式个数（源码 g_TiquZuheInDataCenter 的第二列）。</summary>
+	public static int ModeCount(int type)
+	{
+		if (type >= 1 && type <= 3) return 6;
+		if (type == 14) return 1;
+		return 2;
+	}
+
+	public static int TypeOf(string name)
+	{
+		for (int i = 0; i < Names.Length; i++)
+		{
+			if (string.Equals(Names[i], name, StringComparison.Ordinal)) return i + 1;
+		}
+		return 0;
+	}
+
+	public static string ModeText(int mode)
+	{
+		switch (mode)
+		{
+			case 1: return "=";
+			case 2: return ">";
+			case 3: return "<";
+			case 4: return "<>";
+			case 5: return ">=";
+			case 6: return "<=";
+			default: return "?";
+		}
+	}
+
+	/// <summary>单条条件文本：定位=3 / 绝对同位&lt;&gt;2。</summary>
+	public static string Text(Xy6Tiaojian c)
+	{
+		if (c == null || c.Type < 1 || c.Type > 19) return "";
+		return Names[c.Type - 1] + ModeText(c.Mode) + c.Data;
+	}
+
+	/// <summary>整个组合条件文本：同行「且」、分行「或」。</summary>
+	public static string Text(List<List<Xy6Tiaojian>> lines)
+	{
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < lines.Count; i++)
+		{
+			if (i > 0) sb.Append(" 或 ");
+			for (int k = 0; k < lines[i].Count; k++)
+			{
+				if (k > 0) sb.Append(" 且 ");
+				sb.Append(Text(lines[i][k]));
+			}
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>
+	/// 解析提取条件文本 —— GetTiquZuheTiaojian 55248。
+	/// 规则照源码：名称后跟比较符（= &gt; &lt; &lt;&gt; &gt;= &lt;=）再跟数字；空格分项；
+	/// 「且」同一条（AND），「或」新起一条（OR）；名称不认识或数字缺省的条件整条丢弃；
+	/// 最后把「留全行」挪到行末、再把「项数限制」挪到最末（源码 55400~55479）。
+	/// </summary>
+	public static List<List<Xy6Tiaojian>> Parse(string text)
+	{
+		List<List<Xy6Tiaojian>> result = new List<List<Xy6Tiaojian>>();
+		if (string.IsNullOrEmpty(text)) return result;
+		string s = text.Replace("\r", " ").Replace("\n", " ").Replace("（", "(").Replace("）", ")");
+		string[] orParts = s.Split(new[] { "或" }, StringSplitOptions.None);
+		foreach (string orPart in orParts)
+		{
+			List<Xy6Tiaojian> line = new List<Xy6Tiaojian>();
+			foreach (string andPart in orPart.Split(new[] { "且" }, StringSplitOptions.None))
+			{
+				Xy6Tiaojian c = ParseOne(andPart);
+				if (c != null) line.Add(c);
+			}
+			if (line.Count == 0) continue;
+			Normalize(line, 18);
+			Normalize(line, 14);
+			result.Add(line);
+		}
+		return result;
+	}
+
+	/// <summary>把 type 条件挪到行末，多余的同类型条件删掉（源码 55400~55479 的规范动作）。</summary>
+	private static void Normalize(List<Xy6Tiaojian> line, int type)
+	{
+		int keep = -1;
+		for (int i = line.Count - 1; i >= 0; i--)
+		{
+			if (line[i].Type != type) continue;
+			if (keep < 0) keep = i;
+			else
+			{
+				line.RemoveAt(i);
+				keep--;
+			}
+		}
+		if (keep < 0 || keep >= line.Count - 1) return;
+		Xy6Tiaojian tmp = line[keep];
+		line[keep] = line[line.Count - 1];
+		line[line.Count - 1] = tmp;
+	}
+
+	private static Xy6Tiaojian ParseOne(string piece)
+	{
+		string t = (piece ?? "").Trim();
+		if (t.Length == 0) return null;
+		int cut = -1;
+		for (int i = 0; i < t.Length; i++)
+		{
+			char ch = t[i];
+			if (ch == '=' || ch == '<' || ch == '>') { cut = i; break; }
+		}
+		if (cut <= 0) return null;
+
+		string name = t.Substring(0, cut).Trim();
+		string opText;
+		if (cut + 1 < t.Length &&
+			((t[cut] == '<' && (t[cut + 1] == '>' || t[cut + 1] == '=')) ||
+			 (t[cut] == '>' && t[cut + 1] == '=')))
+		{
+			opText = t.Substring(cut, 2);
+		}
+		else
+		{
+			opText = t.Substring(cut, 1);
+		}
+
+		int mode = 0;
+		if (opText == "=") mode = 1;
+		else if (opText == ">") mode = 2;
+		else if (opText == "<") mode = 3;
+		else if (opText == "<>") mode = 4;
+		else if (opText == ">=") mode = 5;
+		else if (opText == "<=") mode = 6;
+		if (mode == 0) return null;
+
+		int type = TypeOf(name);
+		if (type == 0) return null;
+
+		int p = cut + opText.Length;
+		int data = 0;
+		bool any = false;
+		while (p < t.Length && t[p] >= '0' && t[p] <= '9')
+		{
+			data = data * 10 + (t[p] - '0');
+			p++;
+			any = true;
+		}
+		if (!any) return null;
+		if (data < 0) data = 0;
+
+		int modes = ModeCount(type);
+		if (modes == 1) mode = 1;
+		else if (modes == 2)
+		{
+			if (mode == 2 || mode == 3) mode = 1;
+			else if (mode == 5 || mode == 6) mode = 4;
+		}
+
+		Xy6Tiaojian c = new Xy6Tiaojian();
+		c.Type = type;
+		c.Mode = mode;
+		c.Data = data;
+		return c;
+	}
+}
+
+/// <summary>18 个提取条件本体 —— TiquXyZuhe* 55644~57752。</summary>
+internal static class Xy6Tiqu
+{
+	// ---------- 基础比较 ----------
+
+	private static bool Cmp(int a, int mode, int b)
+	{
+		switch (mode)
+		{
+			case 1: return a == b;
+			case 2: return a > b;
+			case 3: return a < b;
+			case 4: return a != b;
+			case 5: return a >= b;
+			case 6: return a <= b;
+			default: return false;
+		}
+	}
+
+	/// <summary>本期次数是否全都一样（源码每处的 nMaxRow 判断，全一样就没有定位/次数可用）。</summary>
+	private static bool AllSame(int[] cnt, int mod)
+	{
+		for (int v = 2; v <= mod; v++)
+		{
+			if (cnt[v] != cnt[1]) return false;
+		}
+		return true;
+	}
+
+	/// <summary>定位（GetXyDingweiSpecialNo 31131）：次数去重升序后所在序号，并列同位次；全一样返回 null。</summary>
+	private static int[] DingweiRank(int mod, int[] cnt)
+	{
+		if (AllSame(cnt, mod)) return null;
+		List<int> sorted = new List<int>();
+		for (int v = 1; v <= mod; v++)
+		{
+			if (!sorted.Contains(cnt[v])) sorted.Add(cnt[v]);
+		}
+		sorted.Sort();
+		int[] rank = new int[50];
+		for (int v = 1; v <= mod; v++) rank[v] = sorted.IndexOf(cnt[v]) + 1;
+		return rank;
+	}
+
+	/// <summary>绝对定位（GetXyJueduiDingweiSpecialNo 31182）：按 次数*100+值 全序排，名次唯一。</summary>
+	private static int[] JueduiRank(int mod, int[] cnt)
+	{
+		bool any = false;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (cnt[v] > 0) { any = true; break; }
+		}
+		if (!any) return null;
+		List<int> keys = new List<int>();
+		for (int v = 1; v <= mod; v++) keys.Add(cnt[v] * 100 + v);
+		keys.Sort();
+		int[] rank = new int[50];
+		for (int v = 1; v <= mod; v++) rank[v] = keys.IndexOf(cnt[v] * 100 + v) + 1;
+		return rank;
+	}
+
+	/// <summary>
+	/// 平均次距离名次（GetXyPingjunciJuli 31068）：
+	/// 距离 = |次数*100 - 平均值*100| + 定位，距离升序的名次，并列同名次。1=最接近平均值。
+	/// </summary>
+	private static int[] PingjunciRank(int mod, int[] cnt)
+	{
+		int[] dw = DingweiRank(mod, cnt);
+		if (dw == null) return null;
+		long sum = 0;
+		for (int v = 1; v <= mod; v++) sum += cnt[v];
+		long avg;
+		if (sum > 10000000) avg = (sum / mod) * 100;
+		else avg = (sum * 100) / mod;
+		List<long> keys = new List<long>();
+		for (int v = 1; v <= mod; v++)
+		{
+			long d = Math.Abs((long)cnt[v] * 100 - avg) + dw[v];
+			keys.Add(d);
+		}
+		List<long> distinct = new List<long>();
+		for (int i = 0; i < keys.Count; i++)
+		{
+			if (!distinct.Contains(keys[i])) distinct.Add(keys[i]);
+		}
+		distinct.Sort();
+		int[] rank = new int[50];
+		for (int v = 1; v <= mod; v++) rank[v] = distinct.IndexOf(keys[v - 1]) + 1;
+		return rank;
+	}
+
+	private static int MaxRank(int[] rank, int mod)
+	{
+		int max = 0;
+		for (int v = 1; v <= mod; v++) if (rank[v] > max) max = rank[v];
+		return max;
+	}
+
+	/// <summary>取最近 data 期（不含本期）—— 要求同公式类且期次连续（源码 m_nfield[52] 的判断）。</summary>
+	private static bool Window(List<Xy6Rec> root, int data, out List<Xy6Rec> win, out Xy6Rec cur)
+	{
+		win = new List<Xy6Rec>();
+		cur = null;
+		if (root == null || root.Count < 2) return false;
+		int n = root.Count - 1;
+		if (data <= 0 || data > n) return false;
+		cur = root[n];
+		for (int t = n - data; t < n; t++)
+		{
+			Xy6Rec r = root[t];
+			if (r.Cls != cur.Cls || r.Mod != cur.Mod) return false;
+			if (r.Period != cur.Period - (n - t)) return false;
+			win.Add(r);
+		}
+		return true;
+	}
+
+	private static bool Mark(int[] mask, int v, ref int ret)
+	{
+		mask[v] = 1;
+		ret++;
+		return true;
+	}
+
+	// ---------- 1 定位 ----------
+	public static int TiquDingwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		if (root == null || root.Count == 0) return 0;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0) return 0;
+		int[] rank = DingweiRank(mod, cur.Count);
+		if (rank == null) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (Cmp(rank[v], mode, data)) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 2 绝对定位 ----------
+	public static int TiquJueduiDingwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		if (root == null || root.Count == 0) return 0;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0) return 0;
+		int[] rank = JueduiRank(mod, cur.Count);
+		if (rank == null) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (Cmp(rank[v], mode, data)) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 3 次数 ----------
+	public static int TiquCishu(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		if (root == null || root.Count == 0) return 0;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0) return 0;
+		if (AllSame(cur.Count, mod)) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (Cmp(cur.Count[v], mode, data)) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 4 最高N个定位 ----------
+	public static int TiquZuigaoNDingwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		if (root == null || root.Count == 0) return 0;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0 || data <= 0 || data >= 50) return 0;
+		int[] rank = DingweiRank(mod, cur.Count);
+		if (rank == null) return 0;
+		int nRow = MaxRank(rank, mod) - data;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			bool ok = mode == 1 ? rank[v] > nRow : rank[v] <= nRow;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 5 最高N个绝对定位 ----------
+	public static int TiquZuigaoNJueduiDingwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		if (root == null || root.Count == 0) return 0;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0 || data <= 0 || data >= 50) return 0;
+		int[] rank = JueduiRank(mod, cur.Count);
+		if (rank == null) return 0;
+		int nRow = mod - data;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			bool ok = mode == 1 ? rank[v] > nRow : rank[v] <= nRow;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 6 平均次 ----------
+	public static int TiquPingjunci(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		if (root == null || root.Count == 0) return 0;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0 || data <= 0 || data >= 50) return 0;
+		int[] rank = PingjunciRank(mod, cur.Count);
+		if (rank == null) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			bool ok = mode == 1 ? rank[v] <= data : rank[v] > data;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 7 同位 ----------
+	public static int TiquTongwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int[] rankCur = DingweiRank(mod, cur.Count);
+		if (rankCur == null) return 0;
+		int[] hit = new int[50];
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			int[] rk = DingweiRank(mod, r.Count);
+			if (rk == null) return 0;
+			bool[] used = new bool[mod + 1];
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				int p = rk[dv];
+				if (p >= 1 && p <= mod && !used[p])
+				{
+					used[p] = true;
+					hit[p]++;
+				}
+			}
+		}
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			int p = rankCur[v];
+			if (p < 1 || p > mod) continue;
+			bool ok = mode == 1 ? hit[p] >= data : hit[p] < data;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 8 最高同位 ----------
+	public static int TiquZuigaoTongwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int[] rankCur = DingweiRank(mod, cur.Count);
+		if (rankCur == null) return 0;
+		int total = 0;
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			int[] rk = DingweiRank(mod, r.Count);
+			if (rk == null) return 0;
+			int mx = MaxRank(rk, mod);
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				if (rk[dv] == mx) { total++; break; }
+			}
+		}
+		bool go = mode == 1 ? total >= data : total < data;
+		if (!go) return 0;
+		int mxCur = MaxRank(rankCur, mod);
+		if (mxCur <= 0 || mxCur > mod) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (rankCur[v] == mxCur) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 9 绝对同位 ----------
+	public static int TiquJueduiTongwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int[] rankCur = JueduiRank(mod, cur.Count);
+		if (rankCur == null) return 0;
+		int[] hit = new int[50];
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			int[] rk = JueduiRank(mod, r.Count);
+			if (rk == null) return 0;
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				int p = rk[dv];
+				if (p >= 1 && p <= mod) hit[p]++;
+			}
+		}
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			int p = rankCur[v];
+			if (p < 1 || p > mod) continue;
+			bool ok = mode == 1 ? hit[p] >= data : hit[p] < data;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 10 同次 ----------
+	public static int TiquTongci(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		List<int> buckets = Xy56.DistinctSorted(cur.Count, mod);
+		int nMaxCi = buckets.Count;
+		if (nMaxCi <= 0) return 0;
+		int[] hit = new int[nMaxCi];
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			bool[] used = new bool[nMaxCi];
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				int idx = buckets.IndexOf(r.Count[dv]);
+				if (idx < 0 || used[idx]) continue;
+				used[idx] = true;
+				hit[idx]++;
+			}
+		}
+		int ret = 0;
+		for (int idx = 0; idx < nMaxCi; idx++)
+		{
+			bool ok = mode == 1 ? hit[idx] >= data : hit[idx] < data;
+			if (!ok) continue;
+			for (int v = 1; v <= mod; v++)
+			{
+				if (cur.Count[v] == buckets[idx]) Mark(mask, v, ref ret);
+			}
+		}
+		return ret;
+	}
+
+	// ---------- 11 近期次数范围 ----------
+	public static int TiquNqiCishuFanwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int nMinCi = -1;
+		int nMaxCi = -1;
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			if (AllSame(r.Count, mod)) continue;
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				int c = r.Count[dv];
+				if (nMinCi < 0)
+				{
+					nMinCi = c;
+					nMaxCi = c;
+				}
+				else if (nMaxCi < c) nMaxCi = c;
+				else if (nMinCi > c) nMinCi = c;
+			}
+		}
+		if (nMinCi < 0) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			int c = cur.Count[v];
+			bool ok = mode == 1 ? (c >= nMinCi && c <= nMaxCi) : (c < nMinCi || c > nMaxCi);
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 12/13 近期定位出最多 / 最少 ----------
+	public static int TiquJinqiDingwei(List<Xy6Rec> root, int mode, int data, int[] mask, bool zhuiduo)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int[] rankCur = DingweiRank(mod, cur.Count);
+		if (rankCur == null) return 0;
+		int[] hit = new int[50];
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			if (AllSame(r.Count, mod)) continue;
+			int[] rk = DingweiRank(mod, r.Count);
+			if (rk == null) continue;
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				int p = rk[dv];
+				if (p >= 1 && p <= mod) hit[p]++;
+			}
+		}
+		int mx = hit[1];
+		int mn = hit[1];
+		for (int v = 2; v <= mod; v++)
+		{
+			if (mx < hit[v]) mx = hit[v];
+			else if (mn > hit[v]) mn = hit[v];
+		}
+		if (mx <= mn) return 0;   // 源码 if(nMaxRow > nRow)
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			int p = rankCur[v];
+			if (p < 1 || p > mod) continue;
+			bool ok;
+			if (zhuiduo) ok = mode == 1 ? hit[p] == mx : hit[p] < mx;
+			else ok = mode == 1 ? hit[p] == mn : hit[p] > mn;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 15/16/17 最低同位 / 最低绝对同位 / 最高绝对同位 ----------
+	/// <summary>nTarget：1=最低位(=1)，-1=最高绝对位(=模数)。</summary>
+	public static int TiquJiweiTongwei(List<Xy6Rec> root, int mode, int data, int[] mask, bool juedui, int nTarget)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int[] rankCur = juedui ? JueduiRank(mod, cur.Count) : DingweiRank(mod, cur.Count);
+		if (rankCur == null) return 0;
+		int target = nTarget < 0 ? mod : nTarget;
+		if (target < 1 || target > mod) return 0;
+		int total = 0;
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			int[] rk = juedui ? JueduiRank(mod, r.Count) : DingweiRank(mod, r.Count);
+			if (rk == null) return 0;
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				if (rk[dv] == target) { total++; break; }
+			}
+		}
+		bool go = mode == 1 ? total >= data : total < data;
+		if (!go) return 0;
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			if (rankCur[v] == target) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	// ---------- 18 留全行 ----------
+	/// <summary>
+	/// TiquXyZuheLiuchuanhang 57652：按本期次数分组，同一次数里只要还有没被选中的项，
+	/// 模式 1 就补全该次数的所有项，模式 4 就把该次数已选的项全删。
+	/// </summary>
+	public static void TiquLiuchuanhang(List<Xy6Rec> root, int mode, int[] cand, ref int weishu)
+	{
+		if (root == null || root.Count == 0 || weishu <= 0) return;
+		Xy6Rec cur = root[root.Count - 1];
+		int mod = cur.Mod;
+		if (mod <= 0 || (mode != 1 && mode != 4)) return;
+
+		// dwordArray = 已选中项的次数（升序去重）
+		List<int> arr = new List<int>();
+		for (int v = 1; v <= mod; v++)
+		{
+			if (cand[v] <= 0) continue;
+			int c = cur.Count[v];
+			if (!arr.Contains(c)) arr.Add(c);
+		}
+		arr.Sort();
+		if (arr.Count == 0) return;
+
+		int[] geshu = new int[arr.Count];
+		int[] youxiao = new int[arr.Count];
+		for (int v = 1; v <= mod; v++)
+		{
+			int idx = arr.IndexOf(cur.Count[v]);
+			if (idx < 0) continue;
+			geshu[idx]++;
+			if (cand[v] > 0) youxiao[idx]++;
+		}
+		for (int i = 0; i < arr.Count; i++)
+		{
+			if (geshu[i] <= youxiao[i]) continue;
+			for (int v = 1; v <= mod; v++)
+			{
+				if (cur.Count[v] != arr[i]) continue;
+				if (mode == 1)
+				{
+					if (cand[v] < 1)
+					{
+						cand[v] = 1;
+						weishu++;
+					}
+				}
+				else
+				{
+					if (cand[v] > 0)
+					{
+						cand[v] = 0;
+						weishu--;
+					}
+				}
+			}
+		}
+	}
+
+	// ---------- 19 有同位（不必连续） ----------
+	public static int TiquYoutongwei(List<Xy6Rec> root, int mode, int data, int[] mask)
+	{
+		List<Xy6Rec> win;
+		Xy6Rec cur;
+		if (!Window(root, data, out win, out cur)) return 0;
+		int mod = cur.Mod;
+		int[] rankCur = DingweiRank(mod, cur.Count);
+		if (rankCur == null) return 0;
+		int[] hit = new int[50];
+		for (int i = 0; i < win.Count; i++)
+		{
+			Xy6Rec r = win[i];
+			int[] rk = DingweiRank(mod, r.Count);
+			if (rk == null) return 0;
+			for (int k = 0; k < r.Drawn.Length; k++)
+			{
+				int dv = r.Drawn[k];
+				if (dv < 1 || dv > mod) continue;
+				int p = rk[dv];
+				if (p >= 1 && p <= mod) hit[p]++;
+			}
+		}
+		int ret = 0;
+		for (int v = 1; v <= mod; v++)
+		{
+			int p = rankCur[v];
+			if (p < 1 || p > mod) continue;
+			bool ok = mode == 1 ? hit[p] > 0 : hit[p] < 1;
+			if (ok) Mark(mask, v, ref ret);
+		}
+		return ret;
+	}
+
+	/// <summary>按条件类型分派（1..13、15..17、19）；14/18 由调用方单独处理。</summary>
+	public static int Apply(List<Xy6Rec> root, Xy6Tiaojian c, int[] mask)
+	{
+		switch (c.Type)
+		{
+			case 1: return TiquDingwei(root, c.Mode, c.Data, mask);
+			case 2: return TiquJueduiDingwei(root, c.Mode, c.Data, mask);
+			case 3: return TiquCishu(root, c.Mode, c.Data, mask);
+			case 4: return TiquZuigaoNDingwei(root, c.Mode, c.Data, mask);
+			case 5: return TiquZuigaoNJueduiDingwei(root, c.Mode, c.Data, mask);
+			case 6: return TiquPingjunci(root, c.Mode, c.Data, mask);
+			case 7: return TiquTongwei(root, c.Mode, c.Data, mask);
+			case 8: return TiquZuigaoTongwei(root, c.Mode, c.Data, mask);
+			case 9: return TiquJueduiTongwei(root, c.Mode, c.Data, mask);
+			case 10: return TiquTongci(root, c.Mode, c.Data, mask);
+			case 11: return TiquNqiCishuFanwei(root, c.Mode, c.Data, mask);
+			case 12: return TiquJinqiDingwei(root, c.Mode, c.Data, mask, true);
+			case 13: return TiquJinqiDingwei(root, c.Mode, c.Data, mask, false);
+			case 15: return TiquJiweiTongwei(root, c.Mode, c.Data, mask, false, 1);
+			case 16: return TiquJiweiTongwei(root, c.Mode, c.Data, mask, true, 1);
+			case 17: return TiquJiweiTongwei(root, c.Mode, c.Data, mask, true, -1);
+			case 19: return TiquYoutongwei(root, c.Mode, c.Data, mask);
+			default: return 0;
+		}
+	}
+}
+
+/// <summary>分组提取引擎 —— CalXy6NewFenzuTiqu 58337 + GetXyDataCenterZuheResult 57892。</summary>
+internal sealed class Xy6FenzuEngine
+{
+	public XyFuncContext Ctx;
+	public int ModeJishuan;                                     // 0 逍遥 1 球模 2 区域
+	public List<List<Xy6Tiaojian>> Tiaojian = new List<List<Xy6Tiaojian>>();
+	public int[] Total = new int[50];                           // 汇总（号码）
+	public int GroupCur;                                        // 已处理组数
+	public int GroupTiqu;                                       // 有提取的组数
+	public int PerGroup;
+	public int MaxGroup;
+	public int Periods;
+	public int PosBase;
+	public bool ShowRoot;
+	public bool ShowTiqu = true;
+	public bool ShowResult = true;
+	public string InitError = "";
+
+	/// <summary>按界面参数准备（原版 m_anXy6Second[12]/[13]/[19]/[20]/[2]）。</summary>
+	public bool Setup(List<FormulaParser.Formula> formulas, bool fenpei, int groupArg)
+	{
+		InitError = "";
+		if (Ctx == null || Ctx.Rows == null || Ctx.Rows.Count == 0)
+		{
+			InitError = "开奖记录还没载入。";
+			return false;
+		}
+		int end = Math.Max(0, Math.Min(Ctx.EndIndex, Ctx.Rows.Count - 1));
+		int periods = Ctx.Terms;
+		if (periods <= 0) periods = 1;
+		if (periods > end) periods = end;                       // 源码 nQishuPanduan < nPosScroll
+		if (periods <= 0)
+		{
+			InitError = "期次位置不对或者判断期数不对。";
+			return false;
+		}
+		Periods = periods;
+		PosBase = end - periods + 1;
+
+		int n = formulas == null ? 0 : formulas.Count;
+		if (n <= 0)
+		{
+			InitError = "输入框里没有可用的公式（每行一条）。";
+			return false;
+		}
+		if (fenpei)
+		{
+			PerGroup = groupArg;
+			if (PerGroup <= 0) PerGroup = 1;
+			MaxGroup = n / PerGroup;
+		}
+		else
+		{
+			MaxGroup = groupArg;
+			if (MaxGroup <= 0) MaxGroup = 1;
+			PerGroup = n / MaxGroup;
+		}
+		if (MaxGroup <= 0 || PerGroup <= 0)
+		{
+			InitError = string.Format("共{0}条公式，按当前分组设置分不出组（每组{1}条，{2}组）。", n, PerGroup, MaxGroup);
+			return false;
+		}
+		return true;
+	}
+
+	/// <summary>TiquShezhiText 45538 的等价设置说明。</summary>
+	public string ShezhiText()
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.Append("分析了").Append(Periods).Append("期数据");
+		sb.Append("，共").Append(MaxGroup).Append("组，每组").Append(PerGroup).Append("条");
+		sb.Append("，提取条件：").Append(Xy6Zuhe.Text(Tiaojian));
+		return sb.ToString();
+	}
+
+	private int ClassOf(FormulaParser.Formula f)
+	{
+		int cls = -1;
+		if (f != null && !string.IsNullOrEmpty(f.Tag)) cls = XyClassValue.IndexOf(f.Tag);
+		if (cls < 0) cls = Ctx.ClassIdx;
+		if (cls < 0 || cls >= XyClassTables.Names.Length) cls = 0;
+		return cls;
+	}
+
+	/// <summary>一组公式按「每期统计」建记录 —— CalXy6NewFenzuTiqu 的 xiazhuTypeDA2 + HebinXyDuoleixingTongji。</summary>
+	private List<Xy6Rec> BuildRecords(List<FormulaParser.Formula> group)
+	{
+		List<Xy6Rec> list = new List<Xy6Rec>(Periods);
+		int[][] typeCount = new int[25][];
+		bool[] typeUsed = new bool[25];
+		for (int t = 0; t < Periods; t++)
+		{
+			int pos = PosBase + t;
+			if (pos < 0 || pos >= Ctx.Rows.Count) return list;
+			XyVerify.Row row = Ctx.Rows[pos];
+			for (int c = 0; c < 25; c++)
+			{
+				typeUsed[c] = false;
+				if (typeCount[c] != null) Array.Clear(typeCount[c], 0, typeCount[c].Length);
+			}
+			for (int fi = 0; fi < group.Count; fi++)
+			{
+				FormulaParser.Formula f = group[fi];
+				if (f == null || f.Terms == null || f.Terms.Length == 0) continue;
+				int cls = ClassOf(f);
+				int mod = XyClassTables.Mods[cls];
+				if (mod <= 0) continue;
+				int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1);
+				int sum = f.Const;
+				for (int k = 0; k < f.Terms.Length; k++)
+				{
+					int term = f.Terms[k];
+					if (term >= 0 && term < attrs.Length) sum += attrs[term];
+				}
+				if (typeCount[cls] == null) typeCount[cls] = new int[50];
+				typeUsed[cls] = true;
+				if (ModeJishuan == 1)
+				{
+					// 球模：先 Σ % 49 得号码，再取该类下该号码的属性值
+					int no = sum % 49;
+					if (no <= 0) no += 49;
+					int v = XyClassValue.Of(cls, no, row.Year);
+					if (v <= 0) v = no;
+					if (v >= 1 && v <= mod) typeCount[cls][v]++;
+				}
+				else
+				{
+					int baseVal = sum % mod;
+					if (baseVal <= 0) baseVal += mod;
+					if (ModeJishuan == 2)
+					{
+						// 区域：结果 ± 左右界，按模数首尾环绕
+						for (int k = baseVal - Ctx.Left; k <= baseVal + Ctx.Right; k++)
+						{
+							int v = k;
+							if (v < 1) v += mod;
+							else if (v > mod) v -= mod;
+							if (v >= 1 && v <= mod) typeCount[cls][v]++;
+						}
+					}
+					else if (baseVal >= 1 && baseVal <= mod)
+					{
+						typeCount[cls][baseVal]++;
+					}
+				}
+			}
+
+			// 合并多个公式类（HebinXyDuoleixingTongji 42821）
+			int usedCount = 0;
+			int only = -1;
+			for (int c = 0; c < 25; c++)
+			{
+				if (!typeUsed[c]) continue;
+				usedCount++;
+				only = c;
+			}
+			Xy6Rec rec = new Xy6Rec();
+			if (usedCount == 1)
+			{
+				rec.Cls = only;
+				rec.Mod = XyClassTables.Mods[only];
+				if (typeCount[only] != null) Array.Copy(typeCount[only], rec.Count, 50);
+			}
+			else if (usedCount > 1)
+			{
+				// 多类型：统一折算成号码后相加（XyModeDataToStandNo）
+				rec.Cls = 0;
+				rec.Mod = 49;
+				int[] stand = new int[50];
+				for (int c = 0; c < 25; c++)
+				{
+					if (!typeUsed[c] || typeCount[c] == null) continue;
+					int m2 = XyClassTables.Mods[c];
+					for (int n = 1; n <= 49; n++)
+					{
+						int v = XyClassValue.Of(c, n, row.Year);
+						if (v >= 1 && v <= m2) stand[n] += typeCount[c][v];
+					}
+				}
+				Array.Copy(stand, rec.Count, 50);
+			}
+			else
+			{
+				rec.Cls = 0;
+				rec.Mod = 49;
+			}
+			rec.Period = row.Period;
+			rec.Drawn = Xy56.Drawn(row, rec.Cls, Ctx.Dir);
+			list.Add(rec);
+		}
+		return list;
+	}
+
+	/// <summary>GetXyDataCenterZuheResult 57892：逐条（或）逐项（且）筛出本期要提取的取值。</summary>
+	public int ApplyConditions(List<Xy6Rec> recs, int[] result)
+	{
+		int nRet = 0;
+		if (recs == null || recs.Count == 0 || Tiaojian.Count == 0) return 0;
+		int mod = recs[recs.Count - 1].Mod;
+		if (mod <= 0) return 0;
+		for (int li = 0; li < Tiaojian.Count; li++)
+		{
+			List<Xy6Tiaojian> line = Tiaojian[li];
+			if (line.Count == 0) continue;
+			int[] cand = new int[50];
+			for (int v = 1; v <= mod; v++) cand[v] = 1;
+			int weishu = mod;
+			for (int ci = 0; ci < line.Count && weishu > 0; ci++)
+			{
+				Xy6Tiaojian c = line[ci];
+				if (c.Type == 14)
+				{
+					// 项数限制：有效项个数必须正好等于条件值
+					if (c.Data < weishu || c.Mode != 1) weishu = 0;
+					continue;
+				}
+				if (c.Type == 18)
+				{
+					Xy6Tiqu.TiquLiuchuanhang(recs, c.Mode, cand, ref weishu);
+					continue;
+				}
+				int[] m = new int[50];
+				int nHas = Xy6Tiqu.Apply(recs, c, m);
+				if (nHas > 0)
+				{
+					for (int v = 1; v <= mod; v++)
+					{
+						if (cand[v] > 0 && m[v] < 1)
+						{
+							cand[v] = 0;
+							weishu--;
+						}
+					}
+				}
+				else
+				{
+					weishu = 0;
+				}
+			}
+			if (weishu > 0)
+			{
+				for (int v = 1; v <= mod; v++)
+				{
+					if (cand[v] > 0 && result[v] < 1)
+					{
+						result[v] = 1;
+						nRet++;
+					}
+				}
+			}
+		}
+		return nRet;
+	}
+
+	/// <summary>跨组累计 —— BuzouTiquDataShangchuan 41597（非单特类的先折算成号码）。</summary>
+	private void Accumulate(Xy6Rec rec, int[] tiqu)
+	{
+		if (rec == null) return;
+		int mod = rec.Mod;
+		if (mod <= 0) return;
+		if (rec.Cls == 0)
+		{
+			for (int n = 1; n <= 49; n++) if (tiqu[n] > 0) Total[n]++;
+			return;
+		}
+		int year = Ctx.Year;
+		for (int n = 1; n <= 49; n++)
+		{
+			int v = XyClassValue.Of(rec.Cls, n, year);
+			if (v >= 1 && v <= mod && tiqu[v] > 0) Total[n]++;
+		}
+	}
+
+	/// <summary>跑完所有组，返回逐组文本（原版 m_strXyTemp1 的内容）。</summary>
+	public string RunGroups(List<FormulaParser.Formula> formulas, string srcName, bool showGroupText)
+	{
+		StringBuilder sb = new StringBuilder();
+		for (int g = 0; g < MaxGroup; g++)
+		{
+			int start = g * PerGroup;
+			if (start + PerGroup > formulas.Count) break;
+			List<FormulaParser.Formula> slice = formulas.GetRange(start, PerGroup);
+			List<Xy6Rec> recs = BuildRecords(slice);
+			GroupCur++;
+			if (recs.Count == 0) continue;
+			Xy6Rec cur = recs[recs.Count - 1];
+
+			if (ShowRoot)
+			{
+				sb.AppendLine("第" + GroupCur + "组原始数据:");
+				for (int t = 0; t < recs.Count; t++)
+				{
+					int pos = PosBase + t;
+					sb.AppendLine(Xy56.Qi(Ctx, pos) + "[FALS" + pos.ToString("0000") + "]");
+					int[] kk = Xy56.Kaichu(Ctx, recs[t].Cls);
+					sb.Append(Xy56.TongjiText(recs[t].Count, recs[t].Mod, recs[t].Cls, Ctx.Year, kk, true));
+				}
+			}
+
+			int[] tiqu = new int[50];
+			int nTiqu = ApplyConditions(recs, tiqu);
+			if (nTiqu > 0)
+			{
+				GroupTiqu++;
+				Accumulate(cur, tiqu);
+				if (showGroupText)
+				{
+					sb.AppendLine("第" + GroupCur + "组提取结果:");
+					sb.Append(Xy6Show.Bufen(cur, tiqu, Xy56.Kaichu(Ctx, cur.Cls), Ctx.Year));
+				}
+			}
+		}
+		if (srcName == null) sb.Append("");
+		return sb.ToString();
+	}
+
+	/// <summary>最终汇总文本（原版「%s,%s分组提取结果数据(库共%d组,每组%d条)」）。</summary>
+	public string ResultText(string srcName, string modeText)
+	{
+		StringBuilder sb = new StringBuilder();
+		int end = Math.Max(0, Math.Min(Ctx.EndIndex, Ctx.Rows.Count - 1));
+		int[] kaichu = Xy56.Kaichu(Ctx, 0);
+		sb.AppendLine(string.Format("{0},{1}分组提取结果数据({2}库共{3}组,每组{4}条):",
+			Xy56.Qi(Ctx, end), modeText, srcName, GroupCur, PerGroup));
+		sb.AppendLine(Xy56.Qi(Ctx, end) + "[FALS" + end.ToString("0000") + "]");
+		sb.Append(Xy56.TongjiText(Total, 49, 0, Ctx.Year, kaichu, true));
+		return sb.ToString();
+	}
+}
+
+/// <summary>ShowXyBufenTongjiShuju 37499：只列被提取的项，按次数分组，★/☆ 标本期开出。</summary>
+internal static class Xy6Show
+{
+	public static string Bufen(Xy6Rec rec, int[] tiqu, int[] kaichu, int year)
+	{
+		if (rec == null || tiqu == null) return "";
+		int mod = rec.Mod;
+		if (mod <= 0) return "";
+		StringBuilder sb = new StringBuilder();
+		string[] names = Xy56.ValueNameTable(rec.Cls, mod, year);
+		// 只用被提取项的次数来分组（源码 dwordArray 只收 xiazhuTiqu>0 的项）
+		List<int> cishu = new List<int>();
+		for (int v = 1; v <= mod; v++)
+		{
+			if (tiqu[v] <= 0) continue;
+			int c = rec.Count[v];
+			if (!cishu.Contains(c)) cishu.Add(c);
+		}
+		cishu.Sort();
+		for (int i = 0; i < cishu.Count; i++)
+		{
+			int k = cishu[i];
+			StringBuilder line = new StringBuilder();
+			line.Append('〖').Append(k).Append("次〗:");
+			int nCode = 0;
+			for (int v = 1; v <= mod; v++)
+			{
+				if (rec.Count[v] != k || tiqu[v] <= 0) continue;
+				if (kaichu != null && v < kaichu.Length && kaichu[v] > 0)
+				{
+					line.Append(kaichu[v] == 2 ? "★" : "☆");
+				}
+				line.Append(names[v]).Append(',');
+				nCode++;
+			}
+			if (nCode > 0) sb.AppendLine(line.ToString());
+		}
+		return sb.ToString();
+	}
+}
+
+/// <summary>窗口6 分组提取/文件分组/目录提取/文本同位提取的公共部分。</summary>
+internal static class Xy6Common
+{
+	public static string ModeText(int mode)
+	{
+		if (mode == 1) return "球模";
+		if (mode == 2) return "区域";
+		return "逍遥";
+	}
+
+	/// <summary>读输入框里的公式（原版是把 61 号结果框存成文件再读）。</summary>
+	public static List<FormulaParser.Formula> InputFormulas(XyFuncContext ctx, out int bad, out string srcName)
+	{
+		srcName = "输入框";
+		int b = 0;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(ctx.Input, out b);
+		if (list.Count == 0)
+		{
+			// 输入框为空时退到数据目录里的默认公式库（原版就是从文件读）
+			string file = Path.Combine(Xy56.DataRoot, "公式库.txt");
+			try
+			{
+				if (File.Exists(file))
+				{
+					string text = File.ReadAllText(file);
+					list = FormulaParser.Parse(text, out b);
+					srcName = Path.GetFileName(file);
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+		foreach (FormulaParser.Formula f in list)
+		{
+			if (f.Mod <= 0)
+			{
+				f.Mod = MxyEngine.ModOfClass(ctx.ClassIdx >= 0 && ctx.ClassIdx < MxyEngine.ClassNames.Length
+					? MxyEngine.ClassNames[ctx.ClassIdx] : "单特类");
+				if (f.Mod <= 0) f.Mod = 49;
+			}
+			if (string.IsNullOrEmpty(f.Tag))
+			{
+				f.Tag = ctx.ClassIdx >= 0 && ctx.ClassIdx < MxyEngine.ClassNames.Length
+					? MxyEngine.ClassNames[ctx.ClassIdx] : "单特类";
+			}
+		}
+		bad = b;
+		return list;
+	}
+
+	/// <summary>参数设置：分组方式、组数/每组条数、显示开关。</summary>
+	public static void ReadSettings(XyFuncContext ctx, out bool fenpei, out int groupArg,
+		out bool showRoot, out bool showTiqu, out bool showResult, out string tiaojianText)
+	{
+		string a = ctx.ParamAText ?? "";
+		int per = Xy56.KeyInt(a, "每组=", 0);
+		int grp = Xy56.KeyInt(a, "组数=", 0);
+		if (per > 0)
+		{
+			fenpei = true;
+			groupArg = per;
+		}
+		else if (grp > 0)
+		{
+			fenpei = false;
+			groupArg = grp;
+		}
+		else if (ctx.ParamB > 0)
+		{
+			// 参数B 当组数用（原版是界面上的「组数」框）
+			fenpei = false;
+			groupArg = ctx.ParamB;
+		}
+		else
+		{
+			fenpei = false;
+			groupArg = 8;
+		}
+		showRoot = a.IndexOf("原始数据", StringComparison.Ordinal) >= 0;
+		showTiqu = !(a.IndexOf("不显示提取", StringComparison.Ordinal) >= 0);
+		showResult = true;
+		tiaojianText = a;
+	}
+
+	public static string SetupError(XyFuncContext ctx, bool fenpei, int groupArg)
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.AppendLine("分组提取没有可用的输入：" + (fenpei ? "每组" + groupArg + "条" : "共" + groupArg + "组"));
+		sb.AppendLine("请在输入框里粘贴公式（每行一条，可带 [D单特类] 前缀），参数A 填提取条件，如「绝对同位=1」。");
+		return sb.ToString();
+	}
+}
+
+/// <summary>分组提取(1) —— MakeXy6NewFenzuTiqu 58242（逍遥方式）。</summary>
+public class Xy6FenzuTiqu : IXyFunc
+{
+	public virtual string Name { get { return "分组提取(1)"; } }
+
+	protected virtual int ModeJishuan { get { return 0; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return Xy6RunFenzu(ctx, ModeJishuan);
+	}
+
+	internal static string Xy6RunFenzu(XyFuncContext ctx, int mode)
+	{
+		bool fenpei, showRoot, showTiqu, showResult;
+		int groupArg;
+		string tiaojianText;
+		Xy6Common.ReadSettings(ctx, out fenpei, out groupArg, out showRoot, out showTiqu, out showResult, out tiaojianText);
+
+		int bad;
+		string srcName;
+		List<FormulaParser.Formula> formulas = Xy6Common.InputFormulas(ctx, out bad, out srcName);
+
+		Xy6FenzuEngine eng = new Xy6FenzuEngine();
+		eng.Ctx = ctx;
+		eng.ModeJishuan = mode;
+		eng.Tiaojian = Xy6Zuhe.Parse(tiaojianText);
+		eng.ShowRoot = showRoot;
+		eng.ShowTiqu = showTiqu;
+		eng.ShowResult = showResult;
+
+		StringBuilder sb = new StringBuilder();
+		if (eng.Tiaojian.Count == 0)
+		{
+			sb.AppendLine("参数A 里要写提取条件，例如「定位=3」「绝对同位=1」「次数>=5 且 定位<>2」「有同位=2 或 同次=2」。");
+			return sb.ToString();
+		}
+		if (!eng.Setup(formulas, fenpei, groupArg))
+		{
+			sb.AppendLine(eng.InitError);
+			return sb.ToString();
+		}
+		sb.AppendLine(eng.ShezhiText());
+		if (bad > 0) sb.AppendLine("（跳过 " + bad + " 行无法解析的公式）");
+		sb.Append(eng.RunGroups(formulas, srcName, showTiqu));
+		sb.Append(eng.ResultText(srcName, Xy6Common.ModeText(mode)));
+		return sb.ToString();
+	}
+}
+
+/// <summary>球模分组提取(1)。</summary>
+public sealed class Xy6QiuboFenzuTiqu : Xy6FenzuTiqu
+{
+	public override string Name { get { return "球模分组提取(1)"; } }
+
+	protected override int ModeJishuan { get { return 1; } }
+}
+
+/// <summary>区域分组提取(1)。</summary>
+public sealed class Xy6QuyuFenzuTiqu : Xy6FenzuTiqu
+{
+	public override string Name { get { return "区域分组提取(1)"; } }
+
+	protected override int ModeJishuan { get { return 2; } }
+}
+
+/// <summary>文件分组提取(1)：输入框为空时读数据目录里的公式库文件（原版 MakeXy6NewFenzuTiqu 指定文件）。</summary>
+public sealed class Xy6WenjianFenzuTiqu : IXyFunc
+{
+	public string Name { get { return "文件分组提取(1)"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return Xy6FenzuTiqu.Xy6RunFenzu(ctx, 0);
+	}
+}
+
+/// <summary>
+/// 目录分组提取(1) —— MakeXy6MuluTongweiTiqu 45187：
+/// 把 Xy\文件分组 目录里的每个 .txt 当成一个公式库，逐个做分组提取，最后合并汇总。
+/// </summary>
+public sealed class Xy6MuluFenzuTiqu : IXyFunc
+{
+	public string Name { get { return "目录分组提取(1)"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		bool fenpei, showRoot, showTiqu, showResult;
+		int groupArg;
+		string tiaojianText;
+		Xy6Common.ReadSettings(ctx, out fenpei, out groupArg, out showRoot, out showTiqu, out showResult, out tiaojianText);
+
+		StringBuilder sb = new StringBuilder();
+		List<List<Xy6Tiaojian>> tiaojian = Xy6Zuhe.Parse(tiaojianText);
+		if (tiaojian.Count == 0)
+		{
+			sb.AppendLine("参数A 里要写提取条件，例如「定位=3」「绝对同位=1」。");
+			return sb.ToString();
+		}
+
+		string dir = Path.Combine(Xy56.DataRoot, "文件分组");
+		List<string> files = new List<string>();
+		try
+		{
+			if (Directory.Exists(dir))
+			{
+				string[] all = Directory.GetFiles(dir, "*.txt");
+				Array.Sort(all);
+				files.AddRange(all);
+			}
+		}
+		catch (Exception)
+		{
+		}
+
+		Xy6FenzuEngine eng = new Xy6FenzuEngine();
+		eng.Ctx = ctx;
+		eng.ModeJishuan = 0;
+		eng.Tiaojian = tiaojian;
+		eng.ShowRoot = showRoot;
+		eng.ShowTiqu = showTiqu;
+
+		StringBuilder body = new StringBuilder();
+		string head = null;
+		body.AppendLine("目录：" + dir + "（" + files.Count + " 个文件）");
+
+		if (files.Count == 0)
+		{
+			// 目录里还没有文件：直接用输入框内容当唯一一个库（与「文件分组提取」同一条代码路径）
+			int bad;
+			string srcName;
+			List<FormulaParser.Formula> formulas = Xy6Common.InputFormulas(ctx, out bad, out srcName);
+			if (!eng.Setup(formulas, fenpei, groupArg))
+			{
+				sb.AppendLine(eng.InitError);
+				body.AppendLine("目录里没有 .txt 文件，先用「文件分组」分出一个目录。");
+				sb.Append(body.ToString());
+				return sb.ToString();
+			}
+			head = eng.ShezhiText();
+			body.Append(eng.RunGroups(formulas, srcName, showTiqu));
+		}
+		else
+		{
+			for (int i = 0; i < files.Count; i++)
+			{
+				string text = "";
+				try
+				{
+					text = File.ReadAllText(files[i]);
+				}
+				catch (Exception)
+				{
+					continue;
+				}
+				int bad;
+				List<FormulaParser.Formula> formulas = FormulaParser.Parse(text, out bad);
+				foreach (FormulaParser.Formula f in formulas)
+				{
+					if (f.Mod <= 0) f.Mod = MxyEngine.ModOfClass(
+						ctx.ClassIdx >= 0 && ctx.ClassIdx < MxyEngine.ClassNames.Length
+							? MxyEngine.ClassNames[ctx.ClassIdx] : "单特类");
+					if (f.Mod <= 0) f.Mod = 49;
+					if (string.IsNullOrEmpty(f.Tag)) f.Tag =
+						ctx.ClassIdx >= 0 && ctx.ClassIdx < MxyEngine.ClassNames.Length
+							? MxyEngine.ClassNames[ctx.ClassIdx] : "单特类";
+				}
+				Xy6FenzuEngine one = new Xy6FenzuEngine();
+				one.Ctx = ctx;
+				one.ModeJishuan = 0;
+				one.Tiaojian = tiaojian;
+				one.ShowRoot = showRoot;
+				one.ShowTiqu = showTiqu;
+				if (!one.Setup(formulas, fenpei, groupArg)) continue;
+				if (head == null) head = one.ShezhiText();
+				body.AppendLine();
+				body.AppendLine("文件：" + Path.GetFileName(files[i]));
+				body.Append(one.RunGroups(formulas, Path.GetFileName(files[i]), showTiqu));
+				for (int v = 0; v < 50; v++) eng.Total[v] += one.Total[v];
+				eng.GroupCur += one.GroupCur;
+				eng.GroupTiqu += one.GroupTiqu;
+				// 汇总口径沿用本文件的组大小（原版也是同一套 m_anXy6Second）
+				eng.PerGroup = one.PerGroup;
+				eng.MaxGroup = one.MaxGroup;
+				eng.Periods = one.Periods;
+				eng.PosBase = one.PosBase;
+			}
+		}
+
+		if (head != null) sb.AppendLine(head);
+		sb.Append(body.ToString());
+		sb.Append(eng.ResultText("目录", Xy6Common.ModeText(0)));
+		return sb.ToString();
+	}
+}
+
+/// <summary>
+/// 文件分组 —— MakeXy6FileFenzu 45014。
+/// 把公式文本按「组数」均分或按「每组条数」分配，写到 App 数据目录 Xy\文件分组\F00001.txt…。
+/// 参数A=组数，参数B=每组条数（&gt;0 表示按组内条数分配），参数A 里写「随机」则随机分配。
+/// </summary>
+public sealed class Xy6WenjianFenzu : IXyFunc
+{
+	public string Name { get { return "文件分组"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		StringBuilder sb = new StringBuilder();
+		string text = ctx.Input ?? "";
+		string srcName = "输入框";
+		List<string> lines = new List<string>();
+		foreach (string raw in text.Replace("\r", "").Split('\n')) lines.Add(raw);
+		if (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
+		if (lines.Count == 0)
+		{
+			string file = Path.Combine(Xy56.DataRoot, "公式库.txt");
+			try
+			{
+				if (File.Exists(file))
+				{
+					foreach (string raw in File.ReadAllText(file).Replace("\r", "").Split('\n')) lines.Add(raw);
+					if (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
+					srcName = Path.GetFileName(file);
+				}
+			}
+			catch (Exception)
+			{
+			}
+		}
+		int total = lines.Count;
+
+		bool suiji = (ctx.ParamAText ?? "").IndexOf("随机", StringComparison.Ordinal) >= 0;
+		int perGroup;
+		int maxGroup;
+		if (ctx.ParamB > 0)
+		{
+			perGroup = ctx.ParamB;
+			maxGroup = total / perGroup;
+		}
+		else
+		{
+			maxGroup = ctx.ParamA;
+			if (maxGroup <= 0) maxGroup = 10;
+			perGroup = maxGroup > 0 ? total / maxGroup : 0;
+		}
+
+		if (!(perGroup > 0 && perGroup <= total && maxGroup > 0 && maxGroup < 100000))
+		{
+			sb.AppendLine(string.Format("共{0}行，按当前设置分不出组（每组{1}行，{2}组）。", total, perGroup, maxGroup));
+			return sb.ToString();
+		}
+
+		string dir = Xy56.EnsureDir(Path.Combine(Xy56.DataRoot, "文件分组"));
+		if (dir == null)
+		{
+			sb.AppendLine("无法创建数据目录：" + Path.Combine(Xy56.DataRoot, "文件分组"));
+			return sb.ToString();
+		}
+
+		List<List<string>> groups = new List<List<string>>();
+		for (int i = 0; i < maxGroup; i++) groups.Add(new List<string>());
+
+		if (suiji)
+		{
+			// 随机分配（源码 m_anXy6Second[0]）：每行随机落到还没满的组里
+			Random rnd = new Random(Environment.TickCount);
+			List<int> alive = new List<int>();
+			for (int i = 0; i < maxGroup; i++) alive.Add(i);
+			for (int i = 0; i < total && alive.Count > 0; i++)
+			{
+				int pick = rnd.Next(alive.Count);
+				int gi = alive[pick];
+				groups[gi].Add(lines[i]);
+				if (groups[gi].Count >= perGroup)
+				{
+					alive.RemoveAt(pick);
+				}
+			}
+		}
+		else
+		{
+			for (int g = 0; g < maxGroup; g++)
+			{
+				int start = g * perGroup;
+				if (start + perGroup > total) break;
+				for (int k = 0; k < perGroup; k++) groups[g].Add(lines[start + k]);
+			}
+		}
+
+		int valid = 0;
+		for (int g = 0; g < maxGroup; g++)
+		{
+			List<string> one = groups[g];
+			string file = Path.Combine(dir, "F" + (g + 1).ToString("00000") + ".txt");
+			if (one.Count < perGroup)
+			{
+				// 不够一组的文件按源码删掉（顺序分组时源码是 DeleteFile + break）
+				if (!suiji)
+				{
+					try
+					{
+						if (File.Exists(file)) File.Delete(file);
+					}
+					catch (Exception)
+					{
+					}
+					break;
+				}
+				continue;
+			}
+			try
+			{
+				StringBuilder body = new StringBuilder();
+				for (int k = 0; k < one.Count; k++) body.AppendLine(one[k]);
+				File.WriteAllText(file, body.ToString());
+				valid++;
+			}
+			catch (Exception)
+			{
+			}
+		}
+
+		sb.AppendLine(string.Format("共{0}行,{1}分出{2}个文件,每个{3}行",
+			total, suiji ? "随机" : "", valid, perGroup));
+		sb.AppendLine("目录：" + dir);
+		return sb.ToString();
+	}
+}
+
+/// <summary>
+/// 文本同位提取(1) —— HuodeXy6WenbenTongweiData 45610。
+/// 直接在结果文本上做：按 [FALSxxxx] 分块还原每期统计（ChangeXy5LineDataZongHe 28900），
+/// 连续「分析期数」期凑成一组，按提取条件筛出本期要的项，最后合并汇总。
+/// </summary>
+public sealed class Xy6WenbenTongwei : IXyFunc
+{
+	public string Name { get { return "文本同位提取(1)"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		bool fenpei, showRoot, showTiqu, showResult;
+		int groupArg;
+		string tiaojianText;
+		Xy6Common.ReadSettings(ctx, out fenpei, out groupArg, out showRoot, out showTiqu, out showResult, out tiaojianText);
+
+		StringBuilder sb = new StringBuilder();
+		List<List<Xy6Tiaojian>> tiaojian = Xy6Zuhe.Parse(tiaojianText);
+		if (tiaojian.Count == 0)
+		{
+			sb.AppendLine("参数A 里要写提取条件，例如「同位=2」「同次>=2」。");
+			return sb.ToString();
+		}
+		int cls = ctx.ClassIdx;
+		if (cls < 0 || cls >= XyClassTables.Names.Length) cls = 0;
+		int mod = XyClassValue.ModOf(cls);
+		if (mod <= 0) mod = 49;
+		int year = ctx.Year;
+
+		List<Xy6Rec> periods = ParsePeriods(ctx, cls, mod, year);
+		if (periods.Count == 0)
+		{
+			sb.AppendLine("文本里没有可分析的期块：结果行形如「〖3次〗:01,05,07」，每期开头带 [FALSxxxx]。");
+			return sb.ToString();
+		}
+		int end = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows.Count - 1));
+		int periodsNeed = ctx.Terms;
+		if (periodsNeed <= 0) periodsNeed = 1;
+		if (periodsNeed > end) periodsNeed = end;
+		if (periodsNeed <= 0) periodsNeed = 1;
+		int posBase = end - periodsNeed + 1;
+
+		// 按期块位置排序，取 posBase..end 之间的连续期块
+		periods.Sort(delegate (Xy6Rec a, Xy6Rec b) { return a.Period.CompareTo(b.Period); });
+		List<Xy6Rec> usable = new List<Xy6Rec>();
+		for (int i = 0; i < periods.Count; i++)
+		{
+			if (periods[i].Period >= posBase && periods[i].Period <= end) usable.Add(periods[i]);
+		}
+
+		int groupCur = 0;
+		int groupTiqu = 0;
+		int[] totalAcc = new int[50];
+		StringBuilder body = new StringBuilder();
+		int startIdx = 0;
+		while (startIdx + periodsNeed <= usable.Count)
+		{
+			List<Xy6Rec> win = new List<Xy6Rec>();
+			bool ok = true;
+			for (int k = 0; k < periodsNeed; k++)
+			{
+				Xy6Rec r = usable[startIdx + k];
+				if (k > 0 && r.Period != usable[startIdx + k - 1].Period + 1) { ok = false; break; }
+				win.Add(r);
+			}
+			if (!ok)
+			{
+				startIdx++;
+				continue;
+			}
+			groupCur++;
+			Xy6FenzuEngine eng = new Xy6FenzuEngine();
+			eng.Ctx = ctx;
+			eng.Tiaojian = tiaojian;
+			eng.Periods = periodsNeed;
+			eng.PerGroup = periodsNeed;
+			eng.MaxGroup = 1;
+			int[] tiqu = new int[50];
+			int nTiqu = eng.ApplyConditions(win, tiqu);
+			if (nTiqu > 0)
+			{
+				groupTiqu++;
+				Xy6Rec cur = win[win.Count - 1];
+				if (cur.Cls == 0)
+				{
+					for (int n = 1; n <= 49; n++) if (tiqu[n] > 0) totalAcc[n]++;
+				}
+				else
+				{
+					for (int n = 1; n <= 49; n++)
+					{
+						int v = XyClassValue.Of(cur.Cls, n, year);
+						if (v >= 1 && v <= cur.Mod && tiqu[v] > 0) totalAcc[n]++;
+					}
+				}
+				if (showTiqu)
+				{
+					body.AppendLine("第" + groupCur + "组提取结果:");
+					body.Append(Xy6Show.Bufen(cur, tiqu, Xy56.Kaichu(ctx, cur.Cls), year));
+				}
+			}
+			startIdx += periodsNeed;
+		}
+
+		sb.AppendLine(string.Format("{0},文本同位提取结果(输入框中,{1}组有效,{2}组提取):",
+			Xy56.Qi(ctx, end), groupCur, groupTiqu));
+		sb.Append(body);
+		sb.AppendLine(Xy56.Qi(ctx, end) + "[FALS" + end.ToString("0000") + "]");
+		sb.Append(Xy56.TongjiText(totalAcc, 49, 0, ctx.Year, Xy56.Kaichu(ctx, 0), true));
+		return sb.ToString();
+	}
+
+	/// <summary>按 [FALSxxxx] 分块还原每期统计（GetTextResultData 42527 + ChangeXy5LineDataZongHe 28900）。</summary>
+	private static List<Xy6Rec> ParsePeriods(XyFuncContext ctx, int cls, int mod, int year)
+	{
+		List<Xy6Rec> list = new List<Xy6Rec>();
+		if (string.IsNullOrEmpty(ctx.Input)) return list;
+		string[] names = Xy56.ValueNameTable(cls, mod, year);
+		Xy6Rec cur = null;
+		foreach (string raw in ctx.Input.Replace("\r", "").Split('\n'))
+		{
+			string s = raw.Trim();
+			if (s.Length == 0) continue;
+			int mark = s.IndexOf("[FALS", StringComparison.Ordinal);
+			if (mark >= 0)
+			{
+				int p = mark + 5;
+				int num = 0;
+				while (p < s.Length && s[p] >= '0' && s[p] <= '9')
+				{
+					num = num * 10 + (s[p] - '0');
+					p++;
+				}
+				cur = new Xy6Rec();
+				cur.Cls = cls;
+				cur.Mod = mod;
+				cur.Period = num;
+				if (ctx.Rows != null && num >= 0 && num < ctx.Rows.Count) cur.Drawn = Xy56.Drawn(ctx.Rows[num], cls, ctx.Dir);
+				else cur.Drawn = new int[0];
+				list.Add(cur);
+				continue;
+			}
+			if (cur == null) continue;
+			int a = s.IndexOf('〖');
+			int b = s.IndexOf("次〗", StringComparison.Ordinal);
+			if (a < 0 || b <= a) continue;
+			int times;
+			if (!int.TryParse(s.Substring(a + 1, b - a - 1).Trim(), out times)) continue;
+			if (times <= 0) continue;
+			int colon = s.IndexOf(':', b);
+			if (colon < 0) colon = s.IndexOf('：', b);
+			if (colon < 0) continue;
+			string rest = s.Substring(colon + 1);
+			foreach (string rawPart in rest.Split(new[] { ',', '，' }))
+			{
+				string t = rawPart.Replace("★", "").Replace("☆", "").Replace(" ", "").Trim();
+				if (t.Length == 0) continue;
+				int hit = MatchName(names, mod, t);
+				if (hit > 0) cur.Count[hit] += times;
+			}
+		}
+		return list;
+	}
+
+	private static int MatchName(string[] names, int mod, string t)
+	{
+		for (int v = 1; v <= mod; v++)
+		{
+			string nm = names[v];
+			if (!string.IsNullOrEmpty(nm) && nm == t) return v;
+		}
+		int maxLen = Math.Min(t.Length, 4);
+		for (int len = maxLen; len >= 1; len--)
+		{
+			string tail = t.Substring(t.Length - len);
+			for (int v = 1; v <= mod; v++)
+			{
+				string nm = names[v];
+				if (!string.IsNullOrEmpty(nm) && nm == tail) return v;
+			}
+		}
+		return 0;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 界面按 WindowSpec.CleanName 查名时会去掉 "(1)"（WindowSpecs.Funcs 里带后缀、
+// 注册表里的 Name 带后缀），这里再注册一份去后缀的别名，转发到同一实现，
+// 保证窗口6 的「分组提取」等功能在界面上点得动。
+// ---------------------------------------------------------------------------
+
+/// <summary>别名：分组提取 → 分组提取(1)。</summary>
+public sealed class Xy6FenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return Xy6FenzuTiqu.Xy6RunFenzu(ctx, 0);
+	}
+}
+
+/// <summary>别名：球模分组提取 → 球模分组提取(1)。</summary>
+public sealed class Xy6QiuboFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "球模分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return Xy6FenzuTiqu.Xy6RunFenzu(ctx, 1);
+	}
+}
+
+/// <summary>别名：区域分组提取 → 区域分组提取(1)。</summary>
+public sealed class Xy6QuyuFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "区域分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return Xy6FenzuTiqu.Xy6RunFenzu(ctx, 2);
+	}
+}
+
+/// <summary>别名：文件分组提取 → 文件分组提取(1)。</summary>
+public sealed class Xy6WenjianFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "文件分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6WenjianFenzuTiqu().Run(ctx);
+	}
+}
+
+/// <summary>别名：目录分组提取 → 目录分组提取(1)。</summary>
+public sealed class Xy6MuluFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "目录分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6MuluFenzuTiqu().Run(ctx);
+	}
+}
+
+/// <summary>别名：文本同位提取 → 文本同位提取(1)。</summary>
+public sealed class Xy6WenbenTongweiAlias : IXyFunc
+{
+	public string Name { get { return "文本同位提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6WenbenTongwei().Run(ctx);
+	}
+}

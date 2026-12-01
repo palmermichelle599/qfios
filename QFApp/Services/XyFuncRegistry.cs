@@ -1,0 +1,143 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+
+namespace QFApp.Services;
+
+/// <summary>一次功能调用的上下文（输入文本 + 开奖数据 + 各项参数）。</summary>
+public sealed class XyFuncContext
+{
+	/// <summary>输入文本（公式行，或结果文本，看功能而定）。</summary>
+	public string Input = "";
+
+	/// <summary>开奖数据，按期次升序。</summary>
+	public List<XyVerify.Row> Rows = new List<XyVerify.Row>();
+
+	/// <summary>基准期在 Rows 里的下标（通常是最后一期）。</summary>
+	public int EndIndex;
+
+	/// <summary>期数 N（验证/统计窗口）。</summary>
+	public int Terms = 10;
+
+	/// <summary>公式类下标 0..24。</summary>
+	public int ClassIdx;
+
+	/// <summary>计算方向：0..5 平码一~六，6 特别号。</summary>
+	public int Dir = 6;
+
+	/// <summary>参数A / 参数B（数字）。</summary>
+	public int ParamA;
+	public int ParamB;
+
+	/// <summary>参数A / 参数B（原文，给需要文本的操作用）。</summary>
+	public string ParamAText = "";
+	public string ParamBText = "";
+
+	/// <summary>区域左右界。</summary>
+	public int Left;
+	public int Right;
+
+	/// <summary>[D…] = 大小序，否则落球序。</summary>
+	public bool SizeOrder = true;
+
+	/// <summary>结果提取方式等附加参数。</summary>
+	public string Note = "";
+
+	/// <summary>基准期的年份（算年变化用）。</summary>
+	public int Year
+	{
+		get
+		{
+			if (Rows == null || Rows.Count == 0) return DateTime.Now.Year;
+			int i = Math.Max(0, Math.Min(EndIndex, Rows.Count - 1));
+			return Rows[i].Year;
+		}
+	}
+
+	/// <summary>基准期那一行。</summary>
+	public XyVerify.Row Current
+	{
+		get
+		{
+			if (Rows == null || Rows.Count == 0) return null;
+			return Rows[Math.Max(0, Math.Min(EndIndex, Rows.Count - 1))];
+		}
+	}
+}
+
+/// <summary>
+/// 一个原版功能。实现类放在自己的文件里，注册表用反射自动发现，
+/// 这样多个窗口可以并行开发、互不冲突。
+/// </summary>
+public interface IXyFunc
+{
+	/// <summary>功能名，必须与 WindowSpecs 里列出的完全一致（不含 (1)/(2) 后缀）。</summary>
+	string Name { get; }
+
+	/// <summary>执行，返回结果文本。</summary>
+	string Run(XyFuncContext ctx);
+}
+
+/// <summary>功能注册表：反射收集所有 IXyFunc 实现。</summary>
+public static class XyFuncRegistry
+{
+	private static Dictionary<string, IXyFunc> _map;
+
+	private static Dictionary<string, IXyFunc> Map
+	{
+		get
+		{
+			if (_map == null)
+			{
+				_map = new Dictionary<string, IXyFunc>(StringComparer.Ordinal);
+				Type iface = typeof(IXyFunc);
+				foreach (Type t in Assembly.GetExecutingAssembly().GetTypes())
+				{
+					if (t.IsAbstract || t.IsInterface || !iface.IsAssignableFrom(t)) continue;
+					if (t.GetConstructor(Type.EmptyTypes) == null) continue;
+					try
+					{
+						IXyFunc f = (IXyFunc)Activator.CreateInstance(t);
+						if (f != null && !string.IsNullOrEmpty(f.Name)) _map[f.Name] = f;
+					}
+					catch (Exception)
+					{
+						// 单个实现构造失败不影响其它功能
+					}
+				}
+			}
+			return _map;
+		}
+	}
+
+	public static bool Has(string name)
+	{
+		return !string.IsNullOrEmpty(name) && Map.ContainsKey(name);
+	}
+
+	public static string Run(string name, XyFuncContext ctx)
+	{
+		IXyFunc f;
+		if (!Map.TryGetValue(name ?? "", out f)) return null;
+		try
+		{
+			return f.Run(ctx) ?? "";
+		}
+		catch (Exception ex)
+		{
+			return "执行出错：" + ex.GetType().Name + " " + ex.Message;
+		}
+	}
+
+	/// <summary>已注册的功能名（调试/自检用）。</summary>
+	public static string[] Names
+	{
+		get
+		{
+			List<string> list = Map.Keys.ToList();
+			list.Sort(StringComparer.Ordinal);
+			return list.ToArray();
+		}
+	}
+}

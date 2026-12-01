@@ -1,0 +1,2373 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace QFApp.Services;
+
+// 窗口1「公式查询」17 个功能 —— 逐行对照 Dth742 BaseData.cpp（GBK）移植。
+// 源码行号对应如下（函数入口）：
+//   查询            MakeXy1ChaXun              19343 → CalXy1DataNew        35865
+//   球模查询        MakeXy1ChaXunM49           29155 → CalXy1DataM49        29362
+//   区域查询        MakeXy1ChaXunDawei         19552 → CalXy1DataDawei      19910
+//   极限            MakeXy1Jixian              22629
+//   球模极限        MakeXy1JixianM49           22850
+//   区域极限        MakeXy1JixianDawei         22740
+//   级别判定        JudgeXy1DuiCuoModeItemsValid 19767
+//   公式文本        GetXy1GongshiValueText     21861 / …M49 21922 / …Daizhuang 21770
+//   条件文本        QingqiuXy1ShezhiText       32279；级别名 GetXy1ClassNameText 22956
+//   结果统计        ShowXyTongjiShuju           37570
+//   挑一 / 百里     MakeXy1BaiLiChaXun 24967 → CalXy1BaiLiData 25008
+//   生成杂项数据    MakeXy1ZaxingData          24605
+//   杂项分析        MakeXy1ZaxiangFenxiData    23840 → ZaxiangFenxi 24172
+//   杂项极限        MakeXy1ZaxiangJixianData   24764
+//   宁静数据        MakeXy1LingjingFenxiData   31873 → LingjingFenxi 23949
+//   级别挑选        MakeXy1JibieTiaoxuan       48693 → CalXy1JibieTiqoxuan 48777
+//   清临时库        CleanXyTempDir             21991
+//
+// 文件/目录：原版是 m_strTxDir + "XY"（临时公式库、ZaXiangV.dat 都在这里），
+// 本版对应 App 数据目录下的 QFApp\XY，iOS 上就是沙盒 Documents/Library 目录。
+//
+// 参数映射（界面上只有 参数A / 参数B / 参数A原文 三个入口，这里给出固定口径）：
+//   参数B   = 公式级别 m_anXy1Second[2]（0..22，默认 22 = 未筛选的顺序全公式集）
+//   参数A   = 各级阈值 m_anXy1Second[41..52]（原版每个级别一组独立阈值，这里默认各级同值）
+//   参数A原文 可以写更细的源码参数，例如：级别=3;阈值=10,5;项数=4;常数=2;排除=3;显码次
+//             （完整关键字见 W1P.ParseTokens）
+
+/// <summary>GONGSHIT —— 一条公式：项（属性下标）、附加数值、球序、公式类。</summary>
+internal sealed class W1F
+{
+	public int[] Items = new int[0];
+	public int Number;
+	public int Sort;      // m_nSort：0 = 大小序(D)，1 = 落球序(L)
+	public int Type;      // m_nType：公式类下标
+}
+
+/// <summary>m_anXy1Second 的子集 + JudgeXy1DuiCuoModeItemsValid 的期数汇总。</summary>
+internal sealed class W1P
+{
+	public int Dir = 6;          // [1] 计算方向
+	public int Sort;             // [0] 球序 0=大小序 1=落球序
+	public int Type;             // [3] 公式类
+	public int Pos;              // [10] 基准期下标
+
+	public int Level = 22;       // [2] 公式级别 0..22
+	public int[] Thr = new int[13];   // Thr[1..12] ↔ [41..52]
+	public bool Cuo0;            // [21] 一级连错
+	public bool[] Cuo = new bool[23]; // [22..32] 二级..十二级连错（只影响条件文本）
+	public bool NoLianZhong;     // [18] 无连中判断
+	public int Terms = 3;        // [6]+1 公式项数
+	public bool UseNumber;       // [7] 取数值项（附加数值枚举 1..模-1）
+	public int Number;           // [15] 固定附加数值
+	public int MaxValid;         // [34]/[20] 只需要 N 条公式
+	public bool ExcludeSame;     // [4] 排除相同公式
+	public int NoSameTerms;      // [5] 排除相同 N 期
+	public int ShowMode;         // [8] 0..3 公式显示模式，4 = 不显示
+	public bool ShowMaCi;        // [17] 显码次
+	public bool ShowPercent;     // [9] 显示百分比
+	public bool ShowWager;       // [11] 显示本期/下期开奖
+	public bool HistoryMode;     // [11] 分析历史
+	public int History;          // [12] 历史分析期数
+	public bool SaveFormula;     // [16] 保存公式到临时库
+	public bool SaveZy;          // [14] 专用格式(.xyk)
+	public int Left;             // [53] 区域左界
+	public int Right;            // [33] 区域右界
+	public int TermTotal;        // JudgeXy1DuiCuoModeItemsValid 的返回值
+
+	/// <summary>JudgeXy1DuiCuoModeItemsValid（19767）—— 各级阈值的和。</summary>
+	public void Finish()
+	{
+		int r = Thr[1];
+		if (Level < 5)
+		{
+			// 一级：只有一级阈值
+		}
+		else if (Level < 16)
+		{
+			r += Thr[2];
+			for (int lv = 6; lv <= Level; lv++) r += Thr[lv - 3];
+		}
+		else
+		{
+			r += (Level == 18 || Level == 19) ? Thr[4] : Thr[3];
+		}
+		TermTotal = r;
+	}
+
+	/// <summary>anJieDuan[0..12] 分段（CalXy1DataNew 35830 起同一段代码）。</summary>
+	public int[] Segments(int pos)
+	{
+		int[] d = new int[13];
+		d[0] = pos - TermTotal;
+		if (Level > 19)
+		{
+			d[1] = d[0] + Thr[1];
+			d[2] = d[1] + Thr[3];
+		}
+		else if (Level > 17)
+		{
+			d[1] = d[0] + Thr[1];
+			d[2] = d[1] + Thr[4];
+		}
+		else if (Level > 15)
+		{
+			d[1] = d[0] + Thr[1];
+			d[2] = d[1] + Thr[3];
+		}
+		else
+		{
+			for (int c = 0; c < 12; c++) d[c + 1] = d[c] + Thr[c + 1];
+		}
+		return d;
+	}
+
+	/// <summary>从 XyFuncContext 取参数（默认值 + 参数A原文里的关键字覆盖）。</summary>
+	public static W1P Parse(XyFuncContext ctx, int cls)
+	{
+		W1P p = new W1P();
+		p.Dir = ctx.Dir;
+		if (p.Dir < 0) p.Dir = 0;
+		if (p.Dir > 8) p.Dir = 8;
+		p.Sort = ctx.SizeOrder ? 0 : 1;
+		p.Type = cls;
+		p.Pos = ctx.EndIndex;
+
+		string text = (ctx.ParamAText == null ? "" : ctx.ParamAText).Trim();
+		bool any = ctx.ParamA > 0 || ctx.ParamB > 0 || text.Length > 0;
+
+		p.Level = any ? Clamp(ctx.ParamB, 0, 22) : 22;
+		int thr = ctx.ParamA > 0 ? ctx.ParamA : 1;
+		for (int i = 1; i <= 12; i++) p.Thr[i] = thr;
+		p.Left = ctx.Left < 0 ? 0 : ctx.Left;
+		p.Right = ctx.Right < 0 ? 0 : ctx.Right;
+		p.History = ctx.Terms > 0 ? ctx.Terms : 1;
+		p.HistoryMode = false;
+
+		ParseTokens(text, p);
+		p.Finish();
+		return p;
+	}
+
+	private static int Clamp(int v, int lo, int hi)
+	{
+		if (v < lo) return lo;
+		if (v > hi) return hi;
+		return v;
+	}
+
+	/// <summary>参数A原文关键字：级别/阈值/项数/常数/取数值项/只要/排除/显示/显码次/显百分比/显期/连错/无连中/历史/保存公式/专用格式/文件。</summary>
+	public static void ParseTokens(string text, W1P p)
+	{
+		if (string.IsNullOrEmpty(text)) return;
+		string[] parts = text.Split(new char[] { ';', '；', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+		for (int i = 0; i < parts.Length; i++)
+		{
+			string s = parts[i].Trim();
+			if (s.Length == 0) continue;
+			int eq = s.IndexOf('=');
+			string key = eq > 0 ? s.Substring(0, eq).Trim() : s;
+			string val = eq > 0 ? s.Substring(eq + 1).Trim() : "";
+			switch (key)
+			{
+				case "级别": p.Level = Clamp(ToInt(val, p.Level), 0, 22); break;
+				case "阈值":
+				{
+					int[] arr = SplitInts(val);
+					for (int k = 0; k < arr.Length && k < 12; k++) p.Thr[k + 1] = arr[k];
+					if (arr.Length == 1) for (int k = 1; k <= 12; k++) p.Thr[k] = arr[0];
+					break;
+				}
+				case "项数": p.Terms = Clamp(ToInt(val, p.Terms), 1, 36); break;
+				case "常数": p.Number = ToInt(val, p.Number); break;
+				case "取数值项": p.UseNumber = true; break;
+				case "只要": p.MaxValid = Math.Max(0, ToInt(val, 0)); break;
+				case "排除": p.ExcludeSame = true; p.NoSameTerms = Math.Max(1, ToInt(val, 1)); break;
+				case "显示": p.ShowMode = Clamp(ToInt(val, 0), 0, 4); break;
+				case "显码次": p.ShowMaCi = true; break;
+				case "显百分比": p.ShowPercent = true; break;
+				case "显期": p.ShowWager = true; break;
+				case "历史": p.HistoryMode = true; p.History = Math.Max(2, ToInt(val, 2)); break;
+				case "保存公式": p.SaveFormula = true; break;
+				case "专用格式": p.SaveZy = true; break;
+				case "无连中": p.NoLianZhong = true; break;
+				case "连错":
+				{
+					if (val.Length == 0)
+					{
+						p.Cuo0 = true;
+						for (int lv = 5; lv <= 15; lv++) p.Cuo[lv] = true;
+					}
+					else
+					{
+						int[] arr = SplitInts(val);
+						for (int k = 0; k < arr.Length; k++)
+						{
+							int lv = arr[k];
+							if (lv == 0) p.Cuo0 = true;
+							else if (lv >= 5 && lv <= 15) p.Cuo[lv] = true;
+						}
+					}
+					break;
+				}
+				default: break;
+			}
+		}
+	}
+
+	private static int[] SplitInts(string s)
+	{
+		List<int> list = new List<int>();
+		if (!string.IsNullOrEmpty(s))
+		{
+			string[] a = s.Split(new char[] { ',', '，', ' ', '/', '、' }, StringSplitOptions.RemoveEmptyEntries);
+			for (int i = 0; i < a.Length; i++)
+			{
+				int v;
+				if (int.TryParse(a[i].Trim(), out v)) list.Add(v);
+			}
+		}
+		return list.ToArray();
+	}
+
+	private static int ToInt(string s, int def)
+	{
+		int v;
+		return int.TryParse((s == null ? "" : s).Trim(), out v) ? v : def;
+	}
+
+	private static readonly string[] NumCn =
+	{
+		"", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+		"十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+		"二十一", "二十二", "二十三", "二十四", "二十五", "二十六", "二十七", "二十八", "二十九", "三十",
+		"三十一", "三十二", "三十三", "三十四", "三十五", "三十六"
+	};
+
+	/// <summary>QingqiuXy1ShezhiText（32279，nFanganXiangguan = 0 部分）。</summary>
+	public string CondText(XyFuncContext ctx, string className, int mod)
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.Append(W1Kit.DirName(Dir)).Append("方向,");
+		sb.Append("按平码").Append(Sort == 0 ? "大小序" : "落球序").Append("排序,");
+		// GetXy1ClassNameText 自身以「级/期」结尾，源码这里不再补逗号
+		sb.Append(ClassNameText());
+		sb.Append(Terms >= 1 && Terms < NumCn.Length ? NumCn[Terms] : Terms.ToString()).Append("项");
+		sb.Append(className).Append("类公式");
+		sb.Append(" [模").Append(mod.ToString("00")).Append("]");
+		if (UseNumber) sb.Append("(有附加数值) ");
+		else sb.Append("(无附加数值,默认").Append((Number % (mod <= 0 ? 49 : mod)).ToString("00")).Append(") ");
+		return sb.ToString();
+	}
+
+	/// <summary>GetXy1ClassNameText（22956）。</summary>
+	public string ClassNameText()
+	{
+		string[] names =
+		{
+			"一级公式", "X期内命中Y期", "X期内不命中Y期", "X期内只命中Y期", "X期内只命中Y-Z期",
+			"二级公式", "三级公式", "四级公式", "五级公式", "六级公式", "七级公式",
+			"八级公式", "九级公式", "十级公式", "十一级公式", "十二级公式",
+			"X期内只命中Y期再连对Z期", "X期内只命中Y期再连错Z期",
+			"X期内只命中Y-Z期再连对M期", "X期内只命中Y-Z期再连错M期",
+			"X期最大连中Y期再连对Z期", "X期最大连错Y期再连错Z期",
+			"未筛选的顺序全公式集"
+		};
+		int lv = Level;
+		if (lv < 0 || lv >= names.Length) lv = 22;
+		StringBuilder sb = new StringBuilder();
+		sb.Append(names[lv]).Append(',');
+		if (lv < 5)
+		{
+			switch (lv)
+			{
+				case 0:
+					sb.Append(Cuo0 ? "连错" : "连对").Append(Thr[1]).Append("期的");
+					break;
+				case 1:
+					sb.Append(Thr[1]).Append("期内命中").Append(Thr[2]).Append("期的");
+					break;
+				case 2:
+					sb.Append(Thr[1]).Append("期内不命中").Append(Thr[2]).Append("期的");
+					break;
+				case 3:
+					sb.Append(Thr[1]).Append("期内只命中").Append(Thr[2]).Append("期的");
+					break;
+				case 4:
+					sb.Append(Thr[1]).Append("期内命中").Append(Thr[2]).Append("期至").Append(Thr[3]).Append("期的");
+					break;
+			}
+		}
+		else if (lv < 16)
+		{
+			sb.Append(Cuo0 ? "连错" : "连准").Append(Thr[1]).Append("期");
+			for (int nCol = 5; nCol <= lv; nCol++)
+			{
+				bool cuo = Cuo[nCol];
+				sb.Append(cuo ? "后连错" : "后连准").Append(Thr[nCol - 3]).Append("期");
+			}
+			sb.Append("的");
+		}
+		else
+		{
+			switch (lv)
+			{
+				case 16:
+					sb.Append(Thr[1]).Append("期内只命中").Append(Thr[2]).Append("期再连对").Append(Thr[3]).Append("期的");
+					break;
+				case 17:
+					sb.Append(Thr[1]).Append("期内只命中").Append(Thr[2]).Append("期再连错").Append(Thr[3]).Append("期的");
+					break;
+				case 18:
+					sb.Append(Thr[1]).Append("期内命中").Append(Thr[2]).Append("到").Append(Thr[3]).Append("期再连对").Append(Thr[4]).Append("期的");
+					break;
+				case 19:
+					sb.Append(Thr[1]).Append("期内命中").Append(Thr[2]).Append("到").Append(Thr[3]).Append("期再连错").Append(Thr[4]).Append("期的");
+					break;
+				case 20:
+					sb.Append(Thr[1]).Append("期最大连中").Append(Thr[2]).Append("期再连对").Append(Thr[3]).Append("期的");
+					break;
+				default:
+					sb.Append(Thr[1]).Append("期最大连错").Append(Thr[2]).Append("期再连错").Append(Thr[3]).Append("期的");
+					break;
+			}
+		}
+		if (NoLianZhong && ((lv >= 3 && lv <= 4) || (lv >= 16 && lv <= 19))) sb.Append("无连中");
+		return sb.ToString();
+	}
+}
+
+/// <summary>本次运行的数据集：开奖 + 属性缓存 + 候选公式 + 参数。</summary>
+internal sealed class W1D
+{
+	public XyFuncContext Ctx;
+	public List<XyVerify.Row> Rows = new List<XyVerify.Row>();
+	public List<W1F> Gongshi = new List<W1F>();      // 输入框里的公式
+	public W1P P = new W1P();
+	public int ClassIdx;
+	public int Mod;
+	public string ClassName = "";
+	public string Note = "";
+	public int Pos;
+
+	private int[][] _d;
+	private int[][] _l;
+
+	public static W1D Build(XyFuncContext ctx, bool needFormulas)
+	{
+		W1D d = new W1D();
+		d.Ctx = ctx;
+		d.Rows = ctx.Rows == null ? new List<XyVerify.Row>() : ctx.Rows;
+		int cls = ctx.ClassIdx;
+		if (cls < 0 || cls >= XyClassValue.Count) cls = 0;
+		d.ClassIdx = cls;
+		d.Mod = XyClassValue.ModOf(cls);
+		if (d.Mod <= 0) d.Mod = 49;
+		d.ClassName = XyClassValue.NameOf(cls);
+		d.Pos = Math.Max(0, Math.Min(ctx.EndIndex, Math.Max(0, d.Rows.Count - 1)));
+		d.P = W1P.Parse(ctx, cls);
+		d.P.Type = cls;
+		d.P.Pos = d.Pos;
+		d.P.Left = Math.Max(0, d.P.Left);
+		d.P.Right = Math.Max(0, d.P.Right);
+		d._d = new int[d.Rows.Count][];
+		d._l = new int[d.Rows.Count][];
+		if (needFormulas) d.LoadInput();
+		return d;
+	}
+
+	private void LoadInput()
+	{
+		string text = Ctx.Input == null ? "" : Ctx.Input;
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(text, out bad);
+		if (list.Count == 0) return;
+		for (int i = 0; i < list.Count; i++)
+		{
+			FormulaParser.Formula src = list[i];
+			W1F f = new W1F();
+			f.Items = src.Terms;
+			f.Number = src.Const;
+			f.Sort = src.SizeOrder ? 0 : 1;
+			int type = string.IsNullOrEmpty(src.Tag) ? ClassIdx : XyClassValue.IndexOf(src.Tag);
+			f.Type = type < 0 ? ClassIdx : type;
+			Gongshi.Add(f);
+		}
+		Note = "输入公式 " + Gongshi.Count + " 条" + (bad > 0 ? "（跳过 " + bad + " 行）" : "");
+	}
+
+	/// <summary>一期的 81 个属性值；sort 0 = 大小序，1 = 落球序。</summary>
+	public int[] Attrs(int row, int sort)
+	{
+		if (row < 0 || row >= Rows.Count) return new int[MxyEngine.Count];
+		if (Rows[row].Balls == null || Rows[row].Balls.Length < 7) return new int[MxyEngine.Count];
+		int[][] cache = sort == 0 ? _d : _l;
+		if (cache[row] == null)
+		{
+			XyVerify.Row r = Rows[row];
+			int prevTotal = 0;
+			if (row > 0 && Rows[row - 1].Balls != null)
+			{
+				for (int k = 0; k < 7; k++) prevTotal += Rows[row - 1].Balls[k];
+			}
+			// 原版开奖年/月/日来自 m_Tx50DataDA1；XyVerify.Row 只保留年，月/日按 1/1 传入（与 XyVerify 同一口径）
+			cache[row] = MxyEngine.Attributes(r.Balls, sort == 0, r.Period, prevTotal, r.Year, 1, 1);
+		}
+		return cache[row];
+	}
+
+	/// <summary>公式在第 row 期的结果值（逍遥/区域 = Σ%模；球模 = Σ%49 后再取该类属性值）。</summary>
+	public int Value(W1F f, int row, int mode)
+	{
+		int mod = XyClassValue.ModOf(f.Type);
+		if (mod <= 0) mod = Mod;
+		int[] attrs = Attrs(row, f.Sort);
+		int s = f.Number;
+		for (int i = 0; i < f.Items.Length; i++)
+		{
+			int item = f.Items[i];
+			if (item >= 0 && item < attrs.Length) s += attrs[item];
+		}
+		if (mode == W1Run.M49)
+		{
+			int no = s % 49;
+			if (no <= 0) no += 49;
+			int v = XyClassValue.Of(f.Type, no, Rows[row].Year);
+			return v > 0 ? v : no;
+		}
+		int r = s % mod;
+		if (r < 0) r += mod;
+		return r == 0 ? mod : r;
+	}
+
+	/// <summary>第 row 期结果与第 row+1 期开奖的对错（对应源码 nHedui）。</summary>
+	public bool Hit(W1F f, int row, int value, int mode)
+	{
+		if (row + 1 >= Rows.Count) return false;
+		int cls = f.Type;
+		int mod = XyClassValue.ModOf(cls);
+		if (mod <= 0) mod = Mod;
+		XyVerify.Row nxt = Rows[row + 1];
+		for (int dir = DirMin; dir <= DirMax; dir++)
+		{
+			if (nxt.Balls == null || dir < 0 || dir > 6) continue;
+			int actual = XyClassValue.Of(cls, nxt.Balls[dir], nxt.Year);
+			if (actual <= 0) actual = nxt.Balls[dir];
+			if (mode == W1Run.DAI)
+			{
+				// CalXy1DataDawei 20191：nResultMin~nResultMax 以及 ±模 的三种落点
+				int min = value - P.Left;
+				int max = value + P.Right;
+				if ((min <= actual && max >= actual) ||
+					(min <= actual + mod && max >= actual + mod) ||
+					(min <= actual - mod && max >= actual - mod)) return true;
+			}
+			else if (actual == value) return true;
+		}
+		return false;
+	}
+
+	/// <summary>方向范围：FenjieJishuanFangxiang（0..6 单个，7 平码全，8 全部）。</summary>
+	public int DirMin
+	{
+		get
+		{
+			int dir = P.Dir;
+			if (dir >= 0 && dir <= 6) return dir;
+			return 0;
+		}
+	}
+
+	public int DirMax
+	{
+		get
+		{
+			int dir = P.Dir;
+			if (dir >= 0 && dir <= 6) return dir;
+			if (dir == 7) return 5;
+			return 6;
+		}
+	}
+
+	/// <summary>第 row 期某方向球的号码（sort 0 = 大小序）。</summary>
+	public int Ball(int row, int sort, int idx)
+	{
+		if (row < 0 || row >= Rows.Count) return 0;
+		int[] b = Rows[row].Balls;
+		if (b == null) return 0;
+		if (idx < 0 || idx > 6) return 0;
+		if (sort == 0 && idx < 6)
+		{
+			int[] flat = new int[6];
+			Array.Copy(b, flat, 6);
+			Array.Sort(flat);
+			return flat[idx];
+		}
+		return b[idx];
+	}
+
+	/// <summary>GetFmNianQiText（8900）：基准期之后那一期的"YYYY年NNN期"。</summary>
+	public string NianQi(int pos)
+	{
+		return W1Kit.QiText(Rows, pos + 1);
+	}
+
+	public string QiTextAt(int row)
+	{
+		return W1Kit.QiText(Rows, row);
+	}
+}
+
+/// <summary>杂项库（ZaXiangV.dat）：一行 = 一组号码，m_nfield[1..49]。</summary>
+internal sealed class W1Zx
+{
+	public const int XiazhuSize = 55 * 4;   // sizeof(XIAZHU)：long m_nfield[55]
+
+	public static string FilePath
+	{
+		get { return Path.Combine(W1Kit.DataRoot, "ZaXiangV.dat"); }
+	}
+
+	public static List<int[]> Load()
+	{
+		List<int[]> list = new List<int[]>();
+		try
+		{
+			if (!File.Exists(FilePath)) return list;
+			byte[] all = File.ReadAllBytes(FilePath);
+			if (all.Length < 80) return list;
+			if (all[0] != 'Z' || all[1] != 'a' || all[2] != 'X' || all[3] != 'i') return list;
+			int count = BitConverter.ToInt32(all, 8);
+			if (count <= 0 || count >= 10000) return list;
+			if (all.Length < 80 + count * XiazhuSize) return list;
+			for (int i = 0; i < count; i++)
+			{
+				int[] fields = new int[55];
+				int start = 80 + i * XiazhuSize;
+				for (int k = 0; k < 55; k++) fields[k] = BitConverter.ToInt32(all, start + k * 4);
+				list.Add(fields);
+			}
+		}
+		catch (Exception)
+		{
+			list.Clear();
+		}
+		return list;
+	}
+
+	public static bool Save(List<int[]> items)
+	{
+		try
+		{
+			if (items == null || items.Count == 0) return false;
+			string dir = W1Kit.DataRoot;
+			if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+			byte[] buf = new byte[80 + items.Count * XiazhuSize];
+			buf[0] = (byte)'Z';
+			buf[1] = (byte)'a';
+			buf[2] = (byte)'X';
+			buf[3] = (byte)'i';
+			Array.Copy(BitConverter.GetBytes(0), 0, buf, 4, 4);
+			Array.Copy(BitConverter.GetBytes(items.Count), 0, buf, 8, 4);
+			for (int i = 0; i < items.Count; i++)
+			{
+				int start = 80 + i * XiazhuSize;
+				for (int k = 0; k < 55; k++)
+				{
+					int v = k < items[i].Length ? items[i][k] : 0;
+					Array.Copy(BitConverter.GetBytes(v), 0, buf, start + k * 4, 4);
+				}
+			}
+			File.WriteAllBytes(FilePath, buf);
+			return true;
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
+}
+
+/// <summary>路径、名称、期次、统计文本、临时公式库等公共件。</summary>
+internal static class W1Kit
+{
+	public static string DataRoot
+	{
+		get
+		{
+			string dir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+			if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
+			return Path.Combine(Path.Combine(dir, "QFApp"), "XY");
+		}
+	}
+
+	public static string TempDir
+	{
+		get { return Path.Combine(DataRoot, "临时公式"); }
+	}
+
+	public static string DirName(int dir)
+	{
+		string[] cn = { "平码一", "平码二", "平码三", "平码四", "平码五", "平码六" };
+		if (dir >= 0 && dir <= 5) return cn[dir];
+		if (dir == 6) return "特别号";
+		if (dir == 7) return "平码全部";
+		return "全部号码";
+	}
+
+	public static string QiText(List<XyVerify.Row> rows, int row)
+	{
+		if (rows == null || rows.Count == 0) return "";
+		if (row < 0) row = 0;
+		if (row >= rows.Count) row = rows.Count - 1;
+		return rows[row].Year + "年" + rows[row].Period.ToString("000") + "期";
+	}
+
+	/// <summary>GetWagerText（7007）的本版写法：期次 + 6 平码 + 特码。</summary>
+	public static string WagerText(W1D d, int row, int sort)
+	{
+		if (row < 0 || row >= d.Rows.Count) return "";
+		XyVerify.Row r = d.Rows[row];
+		if (r.Balls == null || r.Balls.Length < 7) return "";
+		StringBuilder sb = new StringBuilder();
+		sb.Append(r.Year).Append("年第").Append(r.Period).Append("期:");
+		for (int i = 0; i < 6; i++) sb.Append(d.Ball(row, sort, i).ToString("00")).Append('-');
+		sb.Append('T').Append(r.Balls[6].ToString("00"));
+		return sb.ToString();
+	}
+
+	/// <summary>公式类取值名（m_NameSxValueDA1Xy[类的起始 + 值 - 1]）。</summary>
+	public static string ValueName(int cls, int value, int year)
+	{
+		if (value <= 0) return "—";
+		for (int n = 1; n <= 49; n++)
+		{
+			if (XyClassValue.Of(cls, n, year) == value) return XyClassValue.Describe(cls, n, year);
+		}
+		return value.ToString("00");
+	}
+
+	/// <summary>候选公式：输入框里的公式，否则按参数池的项数组合枚举（同 CalXy1DataNew 的组合生成）。</summary>
+	public static IEnumerable<W1F> Formulas(W1D d)
+	{
+		if (d.Gongshi.Count > 0)
+		{
+			for (int i = 0; i < d.Gongshi.Count; i++) yield return d.Gongshi[i];
+			yield break;
+		}
+		foreach (W1F f in PoolFormulas(d)) yield return f;
+	}
+
+	/// <summary>CalXy1DataNew 36102 的组合枚举（含取数值项时的常数循环）。顺序与原版一致。</summary>
+	public static IEnumerable<W1F> PoolFormulas(W1D d)
+	{
+		List<int> act = new List<int>();
+		foreach (int id in ParamPool.Selected)
+		{
+			if (id >= 0 && id < MxyEngine.Names.Length) act.Add(id);
+		}
+		act.Sort();
+		if (act.Count == 0)
+		{
+			for (int i = 0; i < MxyEngine.Names.Length; i++) act.Add(i);
+		}
+		int k = d.P.Terms;
+		if (k < 1) k = 1;
+		if (k > act.Count) k = act.Count;
+		if (k < 1) yield break;
+
+		int[] begin = new int[k];
+		int[] end = new int[k];
+		int[] cur = new int[k];
+		for (int i = 0; i < k; i++)
+		{
+			begin[i] = act.Count - 1 - i;
+			end[i] = k - 1 - i;
+			cur[i] = begin[i];
+		}
+
+		List<int> consts = new List<int>();
+		if (d.P.UseNumber)
+		{
+			int mod = XyClassValue.ModOf(d.P.Type);
+			if (mod <= 0) mod = d.Mod;
+			for (int c = 1; c < mod; c++) consts.Add(c);
+		}
+		else
+		{
+			int mod = XyClassValue.ModOf(d.P.Type);
+			if (mod <= 0) mod = d.Mod;
+			consts.Add(d.P.Number % mod);
+		}
+
+		long guard = 0;
+		for (int ci = 0; ci < consts.Count; ci++)
+		{
+			for (int i = 0; i < k; i++) cur[i] = begin[i];
+			bool noFinish = true;
+			while (noFinish)
+			{
+				int[] items = new int[k];
+				for (int i = 0; i < k; i++) items[i] = act[cur[i]];
+				W1F f = new W1F();
+				f.Items = items;
+				f.Number = consts[ci];
+				f.Sort = d.P.Sort;
+				f.Type = d.P.Type;
+				yield return f;
+
+				// 原版累加：从最后一位递减，越界则回起点并向高位借位
+				for (int c = k - 1; c >= 0; c--)
+				{
+					cur[c]--;
+					if (cur[c] < end[c])
+					{
+						if (c > 0) cur[c] = begin[c];
+						else noFinish = false;
+					}
+					else
+					{
+						break;
+					}
+				}
+				for (int c = 1; c < k; c++)
+				{
+					if (cur[c] >= cur[c - 1]) cur[c] = cur[c - 1] - 1;
+				}
+				guard++;
+				if (guard > 4000000) yield break;
+			}
+		}
+	}
+
+	/// <summary>GetXy1GongshiNTerm（21940 附近）：公式前 N 期结果 + 类型 + 球序 作为排除相同的键。</summary>
+	public static string SameKey(W1D d, W1F f, int terms)
+	{
+		if (terms < 1) terms = 1;
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < terms; i++)
+		{
+			int row = d.Pos - i;
+			int v = row >= 0 ? d.Value(f, row, W1Run.MXY) : 0;
+			sb.Append(v).Append(',');
+		}
+		sb.Append(f.Type).Append(',').Append(f.Sort);
+		return sb.ToString();
+	}
+
+	/// <summary>ShowXyTongjiShuju（37570）。</summary>
+	public static string StatText(W1D d, int[] cnt, int cls, int pos, bool maCi, bool percent)
+	{
+		int mod = XyClassValue.ModOf(cls);
+		if (mod <= 0) mod = d.Mod;
+		if (mod < 1) mod = 49;
+		int year = d.Rows.Count > 0 ? d.Rows[Math.Max(0, Math.Min(pos, d.Rows.Count - 1))].Year : DateTime.Now.Year;
+
+		int special = -1;
+		bool[] flat = new bool[mod + 1];
+		if (pos >= 0 && pos < d.Rows.Count && d.Rows[pos].Balls != null)
+		{
+			XyVerify.Row r = d.Rows[pos];
+			int sv = XyClassValue.Of(cls, r.Balls[6], r.Year);
+			if (sv > 0 && sv <= mod) special = sv;
+			for (int k = 0; k < 6; k++)
+			{
+				int v = XyClassValue.Of(cls, r.Balls[k], r.Year);
+				if (v > 0 && v <= mod) flat[v] = true;
+			}
+		}
+
+		int total = 0;
+		for (int v = 1; v <= mod; v++) total += cnt[v];
+		if (total < 1) total = 1;
+
+		List<int> keys = new List<int>();
+		for (int v = 1; v <= mod; v++)
+		{
+			if (!keys.Contains(cnt[v])) keys.Add(cnt[v]);
+		}
+		keys.Sort();
+
+		StringBuilder sb = new StringBuilder();
+		for (int ki = 0; ki < keys.Count; ki++)
+		{
+			int k = keys[ki];
+			sb.Append("〖").Append(k).Append("次〗");
+			if (percent) sb.Append('[').Append((100.0 * k / total).ToString("0.00")).Append("%]");
+			sb.Append(':');
+			int cishu = 0;
+			for (int v = 1; v <= mod; v++)
+			{
+				if (cnt[v] != k) continue;
+				if (special == v) sb.Append('★');
+				else if (flat[v]) sb.Append('☆');
+				sb.Append(ValueName(cls, v, year)).Append(',');
+				cishu++;
+			}
+			if (maCi) sb.Append('(').Append(cishu).Append("码)");
+			sb.Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>GetXy1GongshiValueText / …M49 / …Daizhuang 的公式文本。</summary>
+	public static string FormulaLine(W1D d, W1F f, int pos, int showMode, int mode, int value)
+	{
+		if (showMode >= 4) return "";
+		int[] attrs = d.Attrs(pos, f.Sort);
+		StringBuilder sb = new StringBuilder();
+		sb.Append('[').Append(f.Sort == 0 ? 'D' : 'L').Append(XyClassValue.NameOf(f.Type)).Append(']');
+		for (int i = 0; i < f.Items.Length; i++)
+		{
+			int item = f.Items[i];
+			int v = (item >= 0 && item < attrs.Length) ? attrs[item] : 0;
+			sb.Append(MxyEngine.Names[item]);
+			if (showMode < 2) sb.Append('(').Append(v.ToString("000")).Append(')');
+			sb.Append('+');
+		}
+		sb.Append(f.Number.ToString("00"));
+		if (showMode == 0 || showMode == 2)
+		{
+			sb.Append('=');
+			if (mode == W1Run.DAI)
+			{
+				int mod = XyClassValue.ModOf(f.Type);
+				if (mod <= 0) mod = d.Mod;
+				int year = d.Rows[pos].Year;
+				int min = value - d.P.Left;
+				int max = value + d.P.Right;
+				for (int v = min; v <= max; v++)
+				{
+					int nv = v;
+					if (nv < 1) nv += mod;
+					else if (nv > mod) nv -= mod;
+					if (nv > 0 && nv <= mod) sb.Append(ValueName(f.Type, nv, year)).Append(',');
+				}
+			}
+			else
+			{
+				sb.Append(ValueName(f.Type, value, d.Rows[pos].Year)).Append(',');
+			}
+		}
+		sb.Append('\n');
+		return sb.ToString();
+	}
+
+	/// <summary>公式的保存文本（专用库/临时库都按这个格式落盘）。</summary>
+	public static string SaveLine(W1D d, W1F f, int pos)
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.Append('[').Append(f.Sort == 0 ? 'D' : 'L').Append(XyClassValue.NameOf(f.Type)).Append(']');
+		for (int i = 0; i < f.Items.Length; i++)
+		{
+			if (i > 0) sb.Append('+');
+			sb.Append(MxyEngine.Names[f.Items[i]]);
+		}
+		sb.Append('+').Append(f.Number.ToString("00"));
+		return sb.ToString();
+	}
+
+	public static void AppendTempFormula(W1D d, string content)
+	{
+		try
+		{
+			string dir = TempDir;
+			if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+			string name = d.NianQi(d.Pos) + d.ClassName + (d.P.SaveZy ? ".xyk" : ".txt");
+			string path = Path.Combine(dir, name);
+			File.AppendAllText(path, content, Encoding.UTF8);
+		}
+		catch (Exception)
+		{
+			// 落盘失败不影响查询结果（原版 CFile 打开失败同样继续计算）
+		}
+	}
+
+	/// <summary>从临时公式库读公式（.xyk/.txt 都按文本行解析）。</summary>
+	public static List<W1F> LoadLibFormulas(W1D d, string file, out string note)
+	{
+		List<W1F> list = new List<W1F>();
+		note = "";
+		List<string> files = new List<string>();
+		try
+		{
+			if (!string.IsNullOrEmpty(file) && File.Exists(file))
+			{
+				files.Add(file);
+			}
+			else if (Directory.Exists(TempDir))
+			{
+				string[] all = Directory.GetFiles(TempDir);
+				for (int i = 0; i < all.Length; i++)
+				{
+					string ext = Path.GetExtension(all[i]).ToLowerInvariant();
+					if (ext == ".txt" || ext == ".xyk") files.Add(all[i]);
+				}
+			}
+		}
+		catch (Exception)
+		{
+			files.Clear();
+		}
+		if (files.Count == 0)
+		{
+			note = "临时公式库[" + TempDir + "]里没有公式文件，也没有输入公式。";
+			return list;
+		}
+		int bad = 0;
+		for (int i = 0; i < files.Count; i++)
+		{
+			try
+			{
+				string text = File.ReadAllText(files[i], Encoding.UTF8);
+				int b;
+				List<FormulaParser.Formula> part = FormulaParser.Parse(text, out b);
+				bad += b;
+				for (int k = 0; k < part.Count; k++)
+				{
+					FormulaParser.Formula src = part[k];
+					W1F f = new W1F();
+					f.Items = src.Terms;
+					f.Number = src.Const;
+					f.Sort = src.SizeOrder ? 0 : 1;
+					int type = string.IsNullOrEmpty(src.Tag) ? d.ClassIdx : XyClassValue.IndexOf(src.Tag);
+					f.Type = type < 0 ? d.ClassIdx : type;
+					list.Add(f);
+				}
+			}
+			catch (Exception)
+			{
+				bad++;
+			}
+		}
+		note = "从临时公式库 " + files.Count + " 个文件读到公式 " + list.Count + " 条" + (bad > 0 ? "（跳过 " + bad + " 行）" : "");
+		return list;
+	}
+
+	/// <summary>清空并删除临时公式目录，返回删除的文件数。</summary>
+	public static int CleanTempDir()
+	{
+		int n = 0;
+		try
+		{
+			string dir = TempDir;
+			if (!Directory.Exists(dir)) return -1;
+			string[] files = Directory.GetFiles(dir);
+			for (int i = 0; i < files.Length; i++)
+			{
+				try
+				{
+					File.Delete(files[i]);
+					n++;
+				}
+				catch (Exception)
+				{
+				}
+			}
+			string[] subs = Directory.GetDirectories(dir);
+			for (int i = 0; i < subs.Length; i++)
+			{
+				try
+				{
+					Directory.Delete(subs[i], true);
+					n++;
+				}
+				catch (Exception)
+				{
+				}
+			}
+			try
+			{
+				Directory.Delete(dir, false);
+			}
+			catch (Exception)
+			{
+			}
+		}
+		catch (Exception)
+		{
+		}
+		return n;
+	}
+}
+
+/// <summary>级别判定（JudgeXy1DuiCuoModeItemsValid + CalXy1DataNew 35865 起的 23 个级别分支）。</summary>
+internal static class W1Engine
+{
+	private static int CountTrue(bool[] a)
+	{
+		int n = 0;
+		for (int i = 0; i < a.Length; i++) if (a[i]) n++;
+		return n;
+	}
+
+	private static int Consecutive(bool[] a, bool wantEqual)
+	{
+		int n = 0;
+		for (int i = 0; i < a.Length; i++)
+		{
+			if (a[i] == wantEqual) n++;
+			else break;
+		}
+		return n;
+	}
+
+	private static int MaxRun(bool[] a, bool wantEqual)
+	{
+		int best = 0;
+		int cur = 0;
+		for (int i = 0; i < a.Length; i++)
+		{
+			if (a[i] == wantEqual)
+			{
+				cur++;
+				if (cur > best) best = cur;
+			}
+			else
+			{
+				cur = 0;
+			}
+		}
+		return best;
+	}
+
+	/// <summary>区间内逐期对错（第 row 期结果 vs 第 row+1 期开奖）。</summary>
+	private static bool[] HitRange(W1D d, W1F f, int from, int to, int mode)
+	{
+		int n = to - from;
+		if (n < 0) n = 0;
+		bool[] a = new bool[n];
+		for (int i = 0; i < n; i++)
+		{
+			int row = from + i;
+			int v = d.Value(f, row, mode);
+			a[i] = d.Hit(f, row, v, mode);
+		}
+		return a;
+	}
+
+	/// <summary>3/4/16/17/18/19 级的「X 期内(只)命中 Y 期」+ 无连中判断（原版 nWuLianzhong）。</summary>
+	private static void CountWithWu(W1D d, W1F f, int from, int to, int mode, out int fit, out int wu)
+	{
+		fit = 0;
+		wu = 0;
+		if (d.P.NoLianZhong && from > 0)
+		{
+			int row = from - 1;
+			int v = d.Value(f, row, mode);
+			if (d.Hit(f, row, v, mode)) wu++;
+		}
+		for (int row = from; row < to; row++)
+		{
+			int v = d.Value(f, row, mode);
+			bool h = d.Hit(f, row, v, mode);
+			if (h)
+			{
+				fit++;
+				if (d.P.NoLianZhong)
+				{
+					wu++;
+					if (wu >= 2) break;
+				}
+			}
+			else if (d.P.NoLianZhong)
+			{
+				wu = 0;
+			}
+		}
+	}
+
+	/// <summary>一条公式在 pos 期是否通过本次级别筛选。</summary>
+	public static bool Judge(W1D d, W1F f, int pos, int mode)
+	{
+		W1P p = d.P;
+		if (p.Level >= 22) return true;
+		if (p.Level < 0) return true;
+		int[] dd = p.Segments(pos);
+		if (dd[0] < 0) return false;
+
+		switch (p.Level)
+		{
+			case 0:
+			{
+				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
+				if (a.Length == 0) return false;
+				int fit = Consecutive(a, !p.Cuo0);
+				return fit >= p.Thr[1];
+			}
+			case 1:
+			{
+				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
+				if (a.Length == 0) return false;
+				return CountTrue(a) >= p.Thr[2];
+			}
+			case 2:
+			{
+				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
+				if (a.Length == 0) return false;
+				return (a.Length - CountTrue(a)) >= p.Thr[2];
+			}
+			case 3:
+			case 4:
+			{
+				if (dd[1] <= dd[0]) return false;
+				int fit, wu;
+				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
+				if (p.Level == 3) return fit == p.Thr[2] && wu < 2;
+				return fit >= p.Thr[2] && fit <= p.Thr[3] && wu < 2;
+			}
+			case 5:
+			case 6:
+			case 7:
+			case 8:
+			case 9:
+			case 10:
+			case 11:
+			case 12:
+			case 13:
+			case 14:
+			case 15:
+			{
+				// 一级段：连对(或连错) Thr[1] 期
+				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
+				if (a.Length == 0) return false;
+				if (Consecutive(a, !p.Cuo0) < p.Thr[1]) return false;
+				// 二级..十二级：每段命中 Thr[s] 期
+				int segs = p.Level - 3;
+				for (int s = 2; s <= segs; s++)
+				{
+					bool[] b = HitRange(d, f, dd[s - 1], dd[s], mode);
+					if (b.Length == 0) return false;
+					if (CountTrue(b) < p.Thr[s]) return false;
+				}
+				return true;
+			}
+			case 16:
+			case 17:
+			{
+				if (dd[1] <= dd[0]) return false;
+				int fit, wu;
+				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
+				if (!(fit == p.Thr[2] && wu < 2)) return false;
+				bool[] b = HitRange(d, f, dd[1], dd[2], mode);
+				if (b.Length == 0) return false;
+				return Consecutive(b, p.Level == 16) >= p.Thr[3];
+			}
+			case 18:
+			case 19:
+			{
+				if (dd[1] <= dd[0]) return false;
+				int fit, wu;
+				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
+				if (!(fit >= p.Thr[2] && fit <= p.Thr[3] && wu < 2)) return false;
+				bool[] b = HitRange(d, f, dd[1], dd[2], mode);
+				if (b.Length == 0) return false;
+				return Consecutive(b, p.Level == 18) >= p.Thr[4];
+			}
+			default:
+			{
+				// 20 最大连中 / 21 最大连错
+				bool want = p.Level == 20;
+				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
+				if (a.Length == 0) return false;
+				if (MaxRun(a, want) != p.Thr[2]) return false;
+				bool[] b = HitRange(d, f, dd[1], dd[2], mode);
+				if (b.Length == 0) return false;
+				return Consecutive(b, want) >= p.Thr[3];
+			}
+		}
+	}
+}
+
+/// <summary>查询 / 极限 三兄弟的公共流程。</summary>
+internal static class W1Run
+{
+	public const int MXY = 0;   // 查询       CalXy1DataNew
+	public const int M49 = 1;   // 球模查询   CalXy1DataM49
+	public const int DAI = 2;   // 区域查询   CalXy1DataDawei
+
+	public static string ModeName(int mode)
+	{
+		if (mode == M49) return "球模";
+		if (mode == DAI) return "区域";
+		return "逍遥";
+	}
+
+	public static string TitleName(int mode)
+	{
+		if (mode == M49) return "球模查询";
+		if (mode == DAI) return "区域查询";
+		return "查询";
+	}
+
+	public static string ChaXun(XyFuncContext ctx, int mode)
+	{
+		W1D d = W1D.Build(ctx, true);
+		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		if (d.Rows.Count < 3) return "开奖数据不足 3 期，无法进行查询。";
+
+		// 区域：左右界先收到 左+右+1 < 模（MakeXy1ChaXunDawei 313 行）
+		if (mode == DAI)
+		{
+			int mod = d.Mod;
+			while (mod <= (d.P.Left + d.P.Right + 1))
+			{
+				if (d.P.Right > 0) d.P.Right--;
+				else if (d.P.Left > 0) d.P.Left--;
+				else break;
+			}
+		}
+
+		if (d.P.Level < 22 && d.P.Pos < d.P.TermTotal)
+		{
+			return "期数不够：本次级别需要基准期之前 " + d.P.TermTotal + " 期开奖数据，当前基准期是第 "
+				+ (d.P.Pos + 1) + " 期。请把期数范围往后移，或把级别/阈值调小。";
+		}
+
+		int[] cnt = new int[50];
+		StringBuilder formulaText = new StringBuilder();
+		StringBuilder saveText = new StringBuilder();
+		int valid = 0;
+		int shown = 0;
+		HashSet<string> same = new HashSet<string>();
+		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 400000;
+
+		foreach (W1F f in W1Kit.Formulas(d))
+		{
+			if (valid >= cap) break;
+			if (!W1Engine.Judge(d, f, d.P.Pos, mode)) continue;
+			if (d.P.ExcludeSame)
+			{
+				string key = W1Kit.SameKey(d, f, d.P.NoSameTerms);
+				if (!same.Add(key)) continue;
+			}
+			valid++;
+			int value = d.Value(f, d.P.Pos, mode);
+			if (mode == DAI)
+			{
+				int mod = XyClassValue.ModOf(f.Type);
+				if (mod <= 0) mod = d.Mod;
+				int min = value - d.P.Left;
+				int max = value + d.P.Right;
+				for (int v = min; v <= max; v++)
+				{
+					int nv = v;
+					if (nv < 1) nv += mod;
+					else if (nv > mod) nv -= mod;
+					if (nv > 0 && nv <= mod) cnt[nv]++;
+				}
+			}
+			else if (value > 0 && value < 50)
+			{
+				cnt[value]++;
+			}
+			if (d.P.ShowMode < 4 && shown < 2000)
+			{
+				formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
+				shown++;
+			}
+			if (d.P.SaveFormula) saveText.Append(W1Kit.SaveLine(d, f, d.P.Pos)).Append('\n');
+		}
+
+		if (d.P.SaveFormula && saveText.Length > 0) W1Kit.AppendTempFormula(d, saveText.ToString());
+
+		StringBuilder sb = new StringBuilder();
+		if (d.P.ShowMode < 4 && formulaText.Length > 0)
+		{
+			sb.Append(formulaText.ToString());
+			if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，结果框只列出前 ").Append(shown).Append(" 条\n");
+		}
+
+		// 说明条件（CalXy1DataNew 37447 / M49 30893 / Dawei 21598）
+		if (mode == DAI)
+		{
+			sb.Append("本次区域查询(左界").Append(d.P.Left).Append("--右界").Append(d.P.Right).Append(")的条件:\r\n  ");
+		}
+		else if (mode == M49)
+		{
+			sb.Append("本次球模查询条件:\r\n  ");
+		}
+		else
+		{
+			sb.Append("本次查询条件:\r\n  ");
+		}
+		sb.Append(d.P.CondText(d.Ctx, d.ClassName, d.Mod)).Append('\n');
+		if (d.Note.Length > 0) sb.Append("  ").Append(d.Note).Append('\n');
+
+		// 本期/下期出码（[11] 打开时才显示）
+		if (d.P.ShowWager)
+		{
+			sb.Append(' ').Append(W1Kit.WagerText(d, d.P.Pos, d.P.Sort)).Append('\n');
+			if (d.P.Pos + 1 < d.Rows.Count) sb.Append(' ').Append(W1Kit.WagerText(d, d.P.Pos + 1, d.P.Sort)).Append('\n');
+		}
+
+		// 汇总结果
+		string fal = (d.P.Pos + 1).ToString("0000");
+		if (mode == DAI) sb.Append("区域查询结果如下[FALS").Append(fal).Append("]:\r\n");
+		else if (mode == M49) sb.Append("球模查询结果如下[FALS").Append(fal).Append("]:\r\n");
+		else sb.Append("查询结果如下[FALS").Append(fal).Append("]:\r\n");
+
+		int cls = d.P.Type;
+		int modOfCls = XyClassValue.ModOf(cls);
+		if (modOfCls <= 0) modOfCls = d.Mod;
+		sb.Append(W1Kit.StatText(d, cnt, cls, d.P.Pos, d.P.ShowMaCi, d.P.ShowPercent));
+
+		// 收尾：出码位置 + 平均值
+		string chuma = ChumaText(d, cnt, d.P.Pos);
+		string yearQi = d.NianQi(d.P.Pos);
+		if (mode == DAI)
+		{
+			sb.Append(yearQi).Append(",共找到符合条件的公式").Append(valid).Append("条,");
+			if (chuma.Length > 0) sb.Append("出码位置(").Append(chuma).Append(" )");
+			sb.Append("\r\n\r\n");
+		}
+		else
+		{
+			sb.Append(yearQi).Append(",共找到符合条件的公式").Append(valid).Append("条,");
+			if (chuma.Length > 0) sb.Append("出码位置(").Append(chuma).Append(" ),");
+			double avg = modOfCls > 0 ? (double)valid / modOfCls : 0.0;
+			sb.Append("平均值:[").Append(avg.ToString("0.00")).Append("次]\r\n\r\n");
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>JudgeXyChumaPosNew（37646）+ GetChumaText（37688）。</summary>
+	private static string ChumaText(W1D d, int[] cnt, int pos)
+	{
+		if (pos + 1 >= d.Rows.Count) return "";
+		XyVerify.Row nxt = d.Rows[pos + 1];
+		List<int> vals = new List<int>();
+		for (int dir = d.DirMin; dir <= d.DirMax; dir++)
+		{
+			if (nxt.Balls == null || dir < 0 || dir > 6) continue;
+			int v = XyClassValue.Of(d.P.Type, nxt.Balls[dir], nxt.Year);
+			if (v > 0 && v < cnt.Length) vals.Add(cnt[v]);
+		}
+		vals.Sort();
+		StringBuilder sb = new StringBuilder();
+		int old = int.MinValue;
+		for (int i = 0; i < vals.Count; i++)
+		{
+			if (vals[i] == old) continue;
+			old = vals[i];
+			sb.Append(' ').Append(old).Append("次");
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>极限（MakeXy1Jixian 22629 / …M49 22850 / …Dawei 22740）。</summary>
+	public static string JiXian(XyFuncContext ctx, int mode)
+	{
+		W1D d = W1D.Build(ctx, true);
+		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+
+		if (mode == DAI)
+		{
+			int mod = d.Mod;
+			while (mod <= (d.P.Left + d.P.Right + 1))
+			{
+				if (d.P.Right > 0) d.P.Right--;
+				else if (d.P.Left > 0) d.P.Left--;
+				else break;
+			}
+		}
+
+		int span = d.P.History > 0 ? d.P.History : 1;
+		bool spanCapped = false;
+		if (span > 200)
+		{
+			span = 200;
+			spanCapped = true;
+		}
+		int begin = d.P.Pos - span + 1;
+		if (begin < 0) begin = 0;
+		if (d.P.Level < 22 && begin < d.P.TermTotal) begin = d.P.TermTotal;
+		if (begin > d.P.Pos) begin = d.P.Pos;
+
+		List<int> found = new List<int>();
+		int total = 0;
+		int noZero = 0;
+		bool benqi = false;
+		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 0;
+
+		for (int p = begin; p <= d.P.Pos; p++)
+		{
+			bool has = AnyValid(d, p, mode, cap);
+			if (p < d.P.Pos)
+			{
+				total++;
+				if (has) noZero++;
+			}
+			if (has)
+			{
+				if (p == d.P.Pos) benqi = true;
+				found.Add(p);
+			}
+		}
+
+		StringBuilder sb = new StringBuilder();
+		if (mode == DAI) sb.Append("本次区域极限分析条件:\r\n  ");
+		else if (mode == M49) sb.Append("本次球模极限分析条件:\r\n  ");
+		else sb.Append("本次极限分析条件:\r\n  ");
+		sb.Append(d.P.CondText(d.Ctx, d.ClassName, d.Mod)).Append('\n');
+		if (d.Note.Length > 0) sb.Append("  ").Append(d.Note).Append('\n');
+		if (spanCapped) sb.Append("  （期数范围超过 200 期，本次极限只回溯最近 200 期）\n");
+
+		// 年 + 期列表（每行 15 期）
+		int curYear = -1;
+		int countInLine = 0;
+		for (int i = 0; i < found.Count; i++)
+		{
+			int label = found[i] + 1;
+			if (label >= d.Rows.Count) label = found[i];
+			XyVerify.Row r = d.Rows[label];
+			if (r.Year > curYear)
+			{
+				if (countInLine > 0) sb.Append("\r\n");
+				sb.Append(r.Year).Append("年: ").Append(r.Period.ToString("000")).Append("期, ");
+				curYear = r.Year;
+				countInLine = 1;
+			}
+			else
+			{
+				sb.Append(r.Period.ToString("000")).Append("期, ");
+				countInLine++;
+				if (countInLine >= 15)
+				{
+					sb.Append("\r\n        ");
+					countInLine = 0;
+				}
+			}
+		}
+		if (countInLine > 0) sb.Append("\r\n");
+
+		if (total > 0)
+		{
+			sb.Append("前").Append(total).Append("期,命中").Append(noZero).Append("期. 出特率为: ")
+				.Append((100.0 * noZero / total).ToString("0.00")).Append("%\r\n");
+		}
+		else
+		{
+			sb.Append("前").Append(total).Append("期,命中").Append(noZero).Append("期.\r\n");
+		}
+		sb.Append(benqi ? "本期有符合条件的公式.\r\n\r\n" : "本期无符合条件的公式.\r\n\r\n");
+		return sb.ToString();
+	}
+
+	private static bool AnyValid(W1D d, int pos, int mode, int cap)
+	{
+		int n = 0;
+		foreach (W1F f in W1Kit.Formulas(d))
+		{
+			if (cap > 0 && n >= cap) break;
+			n++;
+			if (W1Engine.Judge(d, f, pos, mode)) return true;
+		}
+		return false;
+	}
+}
+
+/// <summary>挑一计算 / 百里计算（CalXy1BaiLiData 25008）。</summary>
+internal static class W1BaiLi
+{
+	public static string Run(XyFuncContext ctx, bool baiLi)
+	{
+		W1D d = W1D.Build(ctx, false);
+		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		if (d.Rows.Count < 3) return "开奖数据不足 3 期，无法定位。";
+		int pos = d.Pos;
+		int sort = d.P.Sort;
+
+		int[] curNo = new int[7];
+		for (int i = 0; i < 7; i++) curNo[i] = d.Ball(pos, sort, i);
+
+		StringBuilder sb = new StringBuilder();
+		sb.Append(d.NianQi(pos)).Append(" 百里定位条件:");
+		sb.Append(" 平码按").Append(sort == 0 ? "大小序" : "落球序").Append("排序");
+		sb.Append(d.P.ExcludeSame ? " 同期属性不重复" : " 同期属性可重复");
+		sb.Append("\r\n");
+		sb.Append(W1Kit.WagerText(d, pos, sort)).Append("\r\n");
+
+		int[][] hui = new int[24][];
+		List<int> used = new List<int>();
+		for (int nPing = 0; nPing < 7; nPing++)
+		{
+			int no = curNo[nPing];
+			int finded = -1;
+			for (int row = pos - 1; row >= 0; row--)
+			{
+				if (d.Ball(row, sort, nPing) != no) continue;
+				if (used.Contains(row)) continue;
+				finded = row;
+				break;
+			}
+			if (finded < 0) continue;
+			used.Add(finded);
+			int found = finded + 1;
+			if (found >= d.Rows.Count) continue;
+			int yearFound = d.Rows[found].Year;
+
+			for (int shuXing = 0; shuXing < 24; shuXing++)
+			{
+				int mod = XyClassValue.ModOf(shuXing);
+				if (mod <= 0) continue;
+				int[] anSpecialNo = new int[mod + 2];
+				StringBuilder line = new StringBuilder();
+				if (shuXing == 0) line.Append(d.QiTextAt(found)).Append(':');
+				else line.Append("                     :");
+				for (int col = 0; col < 7; col++)
+				{
+					int ball = d.Ball(found, sort, col);
+					int v = XyClassValue.Of(shuXing, ball, yearFound);
+					if (v < 1 || v > mod) continue;
+					anSpecialNo[v]++;
+					line.Append(' ').Append(W1Kit.ValueName(shuXing, v, yearFound)).Append("    ");
+				}
+				line.Append("\r\n");
+				if (hui[shuXing] == null) hui[shuXing] = new int[mod + 2];
+				for (int v = 1; v <= mod; v++)
+				{
+					if (anSpecialNo[v] <= 0) continue;
+					if (d.P.ExcludeSame) hui[shuXing][v] += 1;
+					else hui[shuXing][v] += anSpecialNo[v];
+				}
+				if ((shuXing == 0 || d.P.ShowMode < 4) && (baiLi || d.ClassIdx == shuXing))
+				{
+					sb.Append(line.ToString());
+				}
+			}
+		}
+
+		// 各属性汇总
+		for (int shuXing = 0; shuXing < 24; shuXing++)
+		{
+			if (!(baiLi || d.ClassIdx == shuXing)) continue;
+			if (hui[shuXing] == null) continue;
+			string zh = W1Kit.StatText(d, hui[shuXing], shuXing, pos, false, false);
+			if (baiLi)
+			{
+				sb.Append(XyClassValue.NameOf(shuXing)).Append("百里定位属性\r\n").Append(zh);
+			}
+			else
+			{
+				sb.Append(d.NianQi(pos)).Append(XyClassValue.NameOf(shuXing))
+					.Append("挑一定位结果[FALS").Append((pos + 1).ToString("0000")).Append("]\r\n")
+					.Append(zh).Append("\r\n");
+			}
+		}
+
+		if (!baiLi) return sb.ToString();
+
+		// 百里：把各模类的结果换算成号码后综合（XyModeDataToStandNo 25184）
+		int[] stand = new int[50];
+		int yearNext = (pos + 1 < d.Rows.Count) ? d.Rows[pos + 1].Year : d.Rows[pos].Year;
+		for (int shuXing = 0; shuXing < 22; shuXing++)
+		{
+			if (shuXing == 0 || shuXing == 2 || shuXing == 7 || shuXing == 8 || shuXing == 9 || shuXing == 10
+				|| shuXing == 11 || shuXing == 12 || shuXing == 13 || shuXing == 14 || shuXing == 15
+				|| shuXing == 16 || shuXing == 17 || shuXing == 18 || shuXing == 19) continue;
+			if (hui[shuXing] == null) continue;
+			int mod = XyClassValue.ModOf(shuXing);
+			if (mod <= 0) continue;
+			for (int n = 1; n <= 49; n++)
+			{
+				int v = XyClassValue.Of(shuXing, n, yearNext);
+				if (v >= 1 && v <= mod) stand[n] += hui[shuXing][v];
+			}
+		}
+		sb.Append(d.NianQi(pos)).Append("百里定位出码综合结果(模07到模13)[FALS")
+			.Append((pos + 1).ToString("0000")).Append("]:\r\n")
+			.Append(W1Kit.StatText(d, stand, 0, pos, false, false)).Append("\r\n");
+		return sb.ToString();
+	}
+}
+
+/// <summary>杂项数据（ZaXiangV.dat）的生成与三种分析（源自 MakeXy1ZaxingData / ZaxiangFenxi / ZaxiangJixian / LingjingFenxi）。</summary>
+internal static class W1ZxRun
+{
+	/// <summary>MakeXy1ZaxingData（24605）：随机生成互不相同、组间差别足够的号码组。</summary>
+	public static string Generate(XyFuncContext ctx)
+	{
+		int maxNumber = 12;          // [12] 每组有效号码数（原版 10..30）
+		int countNoSame = 3;         // [5] 组间差别数
+		int maxMustCount = 20;       // [20] 组数
+
+		string text = (ctx.ParamAText == null ? "" : ctx.ParamAText).Trim();
+		string[] parts = text.Split(new char[] { ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
+		for (int i = 0; i < parts.Length; i++)
+		{
+			int eq = parts[i].IndexOf('=');
+			if (eq <= 0) continue;
+			string key = parts[i].Substring(0, eq).Trim();
+			string val = parts[i].Substring(eq + 1).Trim();
+			int v;
+			if (!int.TryParse(val, out v)) continue;
+			if (key == "每组") maxNumber = v;
+			else if (key == "差别") countNoSame = v;
+			else if (key == "组数") maxMustCount = v;
+		}
+		// 没写关键字时用 参数A=每组号码数、参数B=组间差别数
+		bool hasSpec = text.IndexOf("每组") >= 0 || text.IndexOf("差别") >= 0 || text.IndexOf("组数") >= 0;
+		if (!hasSpec)
+		{
+			if (ctx.ParamA > 0) maxNumber = ctx.ParamA;
+			if (ctx.ParamB > 0) countNoSame = ctx.ParamB;
+		}
+
+		StringBuilder sb = new StringBuilder();
+		if (maxNumber < 10 || maxNumber > 30 || countNoSame < 2 || countNoSame >= maxNumber)
+		{
+			sb.Append("需要设置每组的有效号码数和组间的号码差别数:\r\n");
+			sb.Append("有效号码数设置在「每组号码数」(参数A),值在10到30之间\r\n");
+			sb.Append("组间的号码差别数设置在「组间差别数」(参数B),值在2到组内号码数之间\r\n");
+			sb.Append("也可以直接在参数A原文里写:每组=12;差别=4;组数=20\r\n");
+			return sb.ToString();
+		}
+
+		List<int[]> list = new List<int[]>();
+		Random rnd = new Random((int)(DateTime.Now.Ticks & 0x7FFFFFFF));
+		int finded = 0;
+		long tries = 0;
+		long maxTries = 200000L + (long)maxMustCount * 20000L;
+		while (finded < maxMustCount && tries < maxTries)
+		{
+			tries++;
+			int[] fields = new int[55];
+			int number = 0;
+			while (number < maxNumber)
+			{
+				int v = rnd.Next(49) + 1;
+				if (fields[v] >= 1) continue;
+				fields[v] = 1;
+				number++;
+			}
+			bool valid = true;
+			for (int i = 0; i < list.Count; i++)
+			{
+				int curNoSame = 0;
+				for (int n = 1; n < 50; n++)
+				{
+					if (fields[n] + list[i][n] == 1) curNoSame++;
+				}
+				if (curNoSame < countNoSame)
+				{
+					valid = false;
+					break;
+				}
+			}
+			if (!valid) continue;
+			finded++;
+			list.Add(fields);
+			W1Zx.Save(list);
+			sb.Append(DateTime.Now.ToString("HH:mm  "))
+				.Append("找到第").Append(list.Count.ToString("000")).Append("组号码:");
+			for (int n = 1; n < 50; n++)
+			{
+				if (fields[n] == 1) sb.Append(n.ToString("00")).Append(',');
+			}
+			sb.Append("\r\n");
+		}
+		sb.Append("共找到并保存了").Append(list.Count).Append("组有效号码\r\n");
+		sb.Append("保存位置: ").Append(W1Zx.FilePath).Append("\r\n");
+		if (finded < maxMustCount) sb.Append("（达到尝试上限，未能凑满要求的组数）\r\n");
+		return sb.ToString();
+	}
+
+	/// <summary>ZaxiangFenxi（24172）/ LingjingFenxi（23949）共用的单步计算。</summary>
+	private static string Analyze(W1D d, List<int[]> items, int pos, bool lingjing, int minLimit, out int nPos)
+	{
+		nPos = -1;
+		int dir = d.P.Dir > 6 ? 6 : d.P.Dir;
+		if (dir < 0) dir = 0;
+		int[] drawn = new int[30];
+		for (int c = 0; c < 30; c++)
+		{
+			int row = pos - c;
+			drawn[c] = (row >= 0 && row < d.Rows.Count) ? d.Ball(row, 1, dir) : 0;
+		}
+		int nextNo = 0;
+		if (pos + 1 < d.Rows.Count && d.Rows[pos + 1].Balls != null) nextNo = d.Rows[pos + 1].Balls[dir];
+
+		int[] anHuiZongYes = new int[50];
+		int[] anHuiZongNo = new int[50];
+		List<int[]> dui = new List<int[]>();
+		List<int[]> cuo = new List<int[]>();
+		StringBuilder strTextYes = new StringBuilder();
+		StringBuilder strTextNo = new StringBuilder();
+		int groupYes = 0;
+		int groupNo = 0;
+
+		StringBuilder sb = new StringBuilder();
+		sb.Append("■").Append(d.NianQi(pos)).Append("的").Append(W1Kit.DirName(d.P.Dir)).Append("方向循环数据分析 ▲\r\n");
+
+		for (int nRow = 0; nRow < items.Count; nRow++)
+		{
+			int[] item = items[nRow];
+			bool[] right = new bool[30];
+			for (int c = 0; c < 30; c++)
+			{
+				int no = drawn[c];
+				right[c] = no > 0 && no < 50 && item[no] > 0;
+			}
+			string name = "【杂项" + nRow.ToString("0000") + " ";
+			int validLine = -1;
+			StringBuilder hitText = new StringBuilder();
+
+			// 应出码：梅花间竹二~五（要求当前为 1）、连不中（要求当前为 0）
+			if (!lingjing)
+			{
+				validLine = -1;
+				if (right[1] != true && right[0] == true)
+				{
+					int mei = 2;
+					for (int p2 = 2; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 2]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 0; hitText.Append(name).Append("梅花间竹二").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[2] != true && (right[0] != right[1] || right[0] != right[2]))
+				{
+					int mei = 3;
+					for (int p2 = 3; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 3]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 1; hitText.Length = 0; hitText.Append(name).Append("梅花间竹三").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[3] != true && (right[0] != right[1] || right[1] != right[2] || right[2] != right[3]))
+				{
+					int mei = 4;
+					for (int p2 = 4; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 4]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 2; hitText.Length = 0; hitText.Append(name).Append("梅花间竹四").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[4] != true && (right[0] != right[1] || right[1] != right[2] || right[2] != right[3] || right[3] != right[4]))
+				{
+					int mei = 5;
+					for (int p2 = 5; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 5]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 3; hitText.Length = 0; hitText.Append(name).Append("梅花间竹五").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && !right[0] && !right[1] && !right[2])
+				{
+					int mei = 3;
+					for (int p2 = 3; p2 < 30; p2++)
+					{
+						if (!right[p2]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 4; hitText.Length = 0; hitText.Append(name).Append("连不中    ").Append(mei.ToString("00")).Append("次】"); }
+				}
+			}
+			else
+			{
+				// 宁静数据只做 连不中 / 连中（LingjingFenxi 的阈值是 nMinLimit）
+				if (!right[0] && !right[1] && !right[2])
+				{
+					int mei = 3;
+					for (int p2 = 3; p2 < 30; p2++)
+					{
+						if (!right[p2]) mei++;
+						else break;
+					}
+					if (mei > minLimit) { validLine = 4; hitText.Append(name).Append("连不中    ").Append(mei.ToString("00")).Append("次】"); }
+				}
+			}
+
+			if (validLine >= 0)
+			{
+				dui.Add(item);
+				groupYes++;
+				for (int n = 1; n < 50; n++)
+				{
+					if (item[n] <= 0) continue;
+					anHuiZongYes[n]++;
+					hitText.Append(n == nextNo ? n.ToString("00") + "★," : n.ToString("00") + ",");
+				}
+				hitText.Append(" \r\n");
+				strTextYes.Append(hitText.ToString());
+				continue;
+			}
+
+			// 不出码判断
+			validLine = -1;
+			hitText.Length = 0;
+			if (!lingjing)
+			{
+				if (right[1] == true && right[0] != true)
+				{
+					int mei = 2;
+					for (int p2 = 2; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 2]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 0; hitText.Append(name).Append("梅花间竹二").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[2] == true && (right[0] != right[1] || right[0] != right[2]))
+				{
+					int mei = 3;
+					for (int p2 = 3; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 3]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 1; hitText.Length = 0; hitText.Append(name).Append("梅花间竹三").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[3] == true && (right[0] != right[1] || right[1] != right[2] || right[2] != right[3]))
+				{
+					int mei = 4;
+					for (int p2 = 4; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 4]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 2; hitText.Length = 0; hitText.Append(name).Append("梅花间竹四").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[4] == true && (right[0] != right[1] || right[1] != right[2] || right[2] != right[3] || right[3] != right[4]))
+				{
+					int mei = 5;
+					for (int p2 = 5; p2 < 30; p2++)
+					{
+						if (right[p2] == right[p2 % 5]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 3; hitText.Length = 0; hitText.Append(name).Append("梅花间竹五").Append(mei.ToString("00")).Append("次】"); }
+				}
+				if (validLine < 0 && right[0] && right[1] && right[2])
+				{
+					int mei = 3;
+					for (int p2 = 3; p2 < 30; p2++)
+					{
+						if (right[p2]) mei++;
+						else break;
+					}
+					if (mei > 12) { validLine = 4; hitText.Length = 0; hitText.Append(name).Append("连中      ").Append(mei.ToString("00")).Append("次】"); }
+				}
+			}
+			else
+			{
+				if (right[0] && right[1] && right[2])
+				{
+					int mei = 3;
+					for (int p2 = 3; p2 < 30; p2++)
+					{
+						if (right[p2]) mei++;
+						else break;
+					}
+					if (mei > minLimit) { validLine = 4; hitText.Append(name).Append("连中      ").Append(mei.ToString("00")).Append("次】"); }
+				}
+			}
+
+			if (validLine >= 0)
+			{
+				cuo.Add(item);
+				groupNo++;
+				for (int n = 1; n < 50; n++)
+				{
+					if (item[n] <= 0) continue;
+					anHuiZongNo[n]++;
+					hitText.Append(n == nextNo ? n.ToString("00") + "★," : n.ToString("00") + ",");
+				}
+				hitText.Append(" \r\n");
+				strTextNo.Append(hitText.ToString());
+			}
+		}
+
+		// 汇总显示应出码 / 不出码
+		if (d.P.ShowMode < 4 && groupYes > 0)
+		{
+			sb.Append(strTextYes.ToString());
+			sb.Append("共").Append(groupYes).Append("组应出码汇总:\r\n");
+			sb.Append(W1Kit.StatText(d, anHuiZongYes, 0, pos, false, false));
+		}
+		if (d.P.ShowMode < 4 && groupNo > 0)
+		{
+			sb.Append(strTextNo.ToString());
+			sb.Append("共").Append(groupNo).Append("组不出码汇总:\r\n");
+			sb.Append(W1Kit.StatText(d, anHuiZongNo, 0, pos, false, false));
+		}
+
+		// 合并结果：不出码取反后与应出码逐条比对，差异 <= 8 的不重复计入
+		if (groupNo > 0)
+		{
+			for (int i = 0; i < cuo.Count; i++)
+			{
+				int[] inv = new int[55];
+				for (int n = 1; n < 50; n++) inv[n] = cuo[i][n] > 0 ? 0 : 1;
+				bool valid = true;
+				for (int k = 0; k < dui.Count; k++)
+				{
+					int diff = 0;
+					for (int n = 1; n < 50; n++)
+					{
+						if ((inv[n] > 0 && dui[k][n] < 1) || (inv[n] < 1 && dui[k][n] > 0)) diff++;
+					}
+					if (diff <= 8)
+					{
+						valid = false;
+						break;
+					}
+				}
+				if (!valid) continue;
+				groupYes++;
+				for (int n = 1; n < 50; n++)
+				{
+					if (inv[n] > 0) anHuiZongYes[n]++;
+				}
+			}
+		}
+
+		sb.Append("本期汇总[").Append(groupYes).Append("组]:\r\n");
+		sb.Append(W1Kit.StatText(d, anHuiZongYes, 0, pos, false, false));
+
+		if (nextNo >= 1 && nextNo <= 49) nPos = anHuiZongYes[nextNo];
+		else nPos = -1;
+		return sb.ToString();
+	}
+
+	public static string FenXi(XyFuncContext ctx)
+	{
+		W1D d = W1D.Build(ctx, false);
+		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		List<int[]> items = W1Zx.Load();
+		if (items.Count < 10)
+		{
+			return "文件[" + W1Zx.FilePath + "]不存在或数据不足.没有可供分析的杂项数据.\r\n请先运行「生成杂项数据」生成杂项库.";
+		}
+		int pos = d.Pos;
+		int minLimit = 3;
+		W1P p = W1P.Parse(ctx, d.ClassIdx);
+		if (p.Thr[1] > 3 && p.Thr[1] < 22) minLimit = p.Thr[1];
+
+		if (!p.HistoryMode)
+		{
+			if (pos < 29) return "杂项分析需要基准期之前 30 期开奖数据（当前基准期是第 " + (pos + 1) + " 期）。";
+			int nPos;
+			return Analyze(d, items, pos, false, minLimit, out nPos);
+		}
+
+		int nTermTotal = p.TermTotal;
+		if (nTermTotal < 1) return "本次级别参数无效（阈值/级别不成立）。";
+		if (p.History < 2) return "历史分析的期数必须大于2";
+		int maxRow = pos;
+		int row = maxRow - p.History + 1;
+		if (row <= 40) row = 41;
+		StringBuilder sb = new StringBuilder();
+		int ciShuTotal = 0;
+		int ciShuZero = 0;
+		int maxFenXi = -1;
+		int minFenXi = -1;
+		StringBuilder mid = new StringBuilder();
+		string begin = W1Kit.QiText(d.Rows, row);
+		string end = "";
+		for (int cur = row; cur <= maxRow; cur++)
+		{
+			if (cur < 29) continue;
+			int nPos;
+			string text = Analyze(d, items, cur, false, minLimit, out nPos);
+			sb.Append(text);
+			string curQi = d.NianQi(cur);
+			if (nPos >= 0)
+			{
+				ciShuTotal++;
+				if (nPos == 0) ciShuZero++;
+				if (maxFenXi < 0) maxFenXi = minFenXi = nPos;
+				else if (nPos > maxFenXi) maxFenXi = nPos;
+				else if (nPos < minFenXi) minFenXi = nPos;
+				mid.Append(curQi).Append(" - 开在 ").Append(nPos).Append("次\r\n");
+				end = curQi;
+			}
+		}
+		if (minFenXi >= 0)
+		{
+			sb.Append("\r\n").Append(begin).Append(" -- ").Append(end).Append("的分析结果如下:\r\n");
+			sb.Append(mid.ToString());
+			sb.Append("最多出在 ").Append(maxFenXi).Append(" 次\r\n");
+			sb.Append("最少出在 ").Append(minFenXi).Append(" 次\r\n\r\n");
+			if (ciShuTotal > 0)
+			{
+				sb.Append("前 ").Append(ciShuTotal).Append("期, 共有 ").Append(ciShuZero).Append("期开出0次, 出特率为:")
+					.Append((100.0 * (ciShuTotal - ciShuZero) / ciShuTotal).ToString("0.00")).Append("%");
+			}
+		}
+		return sb.ToString();
+	}
+
+	public static string NingJing(XyFuncContext ctx)
+	{
+		W1D d = W1D.Build(ctx, false);
+		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		List<int[]> items = W1Zx.Load();
+		if (items.Count < 10) return "没有可供分析的杂项数据[" + W1Zx.FilePath + "],请先生成该数据.";
+		int pos = d.Pos;
+		W1P p = W1P.Parse(ctx, d.ClassIdx);
+		int minLimit = 3;
+		if (p.Thr[1] > 3 && p.Thr[1] < 22) minLimit = p.Thr[1];
+		if (pos < 29) return "宁静数据需要基准期之前 30 期开奖数据（当前基准期是第 " + (pos + 1) + " 期）。";
+		int nPos;
+		return Analyze(d, items, pos, true, minLimit, out nPos);
+	}
+
+	/// <summary>MakeXy1ZaxiangJixianData（24764）：全历史「梅花间竹二~五」极限。</summary>
+	public static string JiXian(XyFuncContext ctx)
+	{
+		W1D d = W1D.Build(ctx, false);
+		if (d.Rows.Count <= 110) return "杂项极限需要至少 111 期开奖数据（当前只有 " + d.Rows.Count + " 期）。";
+		List<int[]> items = W1Zx.Load();
+		if (items.Count < 10) return "没有可供分析的杂项数据,请先生成该数据.";
+		int dir = d.P.Dir > 6 ? 6 : d.P.Dir;
+		if (dir < 0) dir = 0;
+
+		int total = d.Rows.Count;
+		int[] panSpecialNo = new int[total];
+		for (int i = 0; i < total; i++) panSpecialNo[i] = d.Ball(i, 1, dir);
+
+		StringBuilder sb = new StringBuilder();
+		sb.Append("■").Append(W1Kit.DirName(d.P.Dir)).Append("方向的杂项极限:\r\n");
+
+		int maxAll2 = 0;
+		int maxAll3 = 0;
+		int maxAll4 = 0;
+		int maxAll5 = 0;
+		for (int nRow = 0; nRow < items.Count; nRow++)
+		{
+			int[] item = items[nRow];
+			bool[] p2 = new bool[total];
+			for (int line = 0; line < total; line++)
+			{
+				int no = panSpecialNo[line];
+				bool v = no > 0 && no < 50 && item[no] > 0;
+				p2[line] = v;
+			}
+			int maxMeiHua2 = 1;
+			int maxMeiHua3 = 2;
+			int maxMeiHua4 = 3;
+			int maxMeiHua5 = 4;
+			for (int line = 30; line < total; line++)
+			{
+				int mei = 1;
+				if (p2[line] != p2[line - 1])
+				{
+					mei = 2;
+					for (int k = 2; k < 30; k++)
+					{
+						if (p2[line - k] == p2[line - (k % 2)]) mei++;
+						else break;
+					}
+				}
+				if (maxMeiHua2 < mei) maxMeiHua2 = mei;
+
+				mei = 2;
+				if (p2[line] != p2[line - 1] || p2[line] != p2[line - 2])
+				{
+					mei = 3;
+					for (int k = 3; k < 30; k++)
+					{
+						if (p2[line - k] == p2[line - (k % 3)]) mei++;
+						else break;
+					}
+				}
+				if (maxMeiHua3 < mei) maxMeiHua3 = mei;
+
+				mei = 3;
+				if (p2[line] != p2[line - 1] || p2[line] != p2[line - 2] || p2[line] != p2[line - 3])
+				{
+					mei = 4;
+					for (int k = 4; k < 30; k++)
+					{
+						if (p2[line - k] == p2[line - (k % 4)]) mei++;
+						else break;
+					}
+				}
+				if (maxMeiHua4 < mei) maxMeiHua4 = mei;
+
+				mei = 4;
+				if (p2[line] != p2[line - 1] || p2[line] != p2[line - 2] || p2[line] != p2[line - 3] || p2[line] != p2[line - 4])
+				{
+					mei = 5;
+					for (int k = 5; k < 30; k++)
+					{
+						if (p2[line - k] == p2[line - (k % 5)]) mei++;
+						else break;
+					}
+				}
+				if (maxMeiHua5 < mei) maxMeiHua5 = mei;
+			}
+			if (maxAll2 < maxMeiHua2) maxAll2 = maxMeiHua2;
+			if (maxAll3 < maxMeiHua3) maxAll3 = maxMeiHua3;
+			if (maxAll4 < maxMeiHua4) maxAll4 = maxMeiHua4;
+			if (maxAll5 < maxMeiHua5) maxAll5 = maxMeiHua5;
+
+			sb.Append("[杂项").Append(nRow.ToString("000")).Append(']');
+			for (int n = 1; n < 50; n++)
+			{
+				if (item[n] > 0) sb.Append(' ').Append(n.ToString("00"));
+			}
+			sb.Append(" 梅花间竹二:").Append(maxMeiHua2.ToString("00")).Append(' ');
+			sb.Append("梅花间竹三:").Append(maxMeiHua3.ToString("00")).Append(' ');
+			sb.Append("梅花间竹四:").Append(maxMeiHua4.ToString("00")).Append(' ');
+			sb.Append("梅花间竹五:").Append(maxMeiHua5.ToString("00")).Append(' ');
+			sb.Append(" \r\n");
+		}
+		sb.Append("▲梅花间竹汇总:");
+		sb.Append("梅花间竹二:").Append(maxAll2).Append(' ');
+		sb.Append("梅花间竹三:").Append(maxAll3).Append(' ');
+		sb.Append("梅花间竹四:").Append(maxAll4).Append(' ');
+		sb.Append("梅花间竹五:").Append(maxAll5).Append(' ');
+		sb.Append(" \r\n");
+		return sb.ToString();
+	}
+}
+
+/// <summary>级别挑选（MakeXy1JibieTiaoxuan 48693 / CalXy1JibieTiqoxuan 48777 …Qm 50119 …Qy 51484）。</summary>
+internal static class W1JiBieRun
+{
+	public static string Run(XyFuncContext ctx, int mode, bool fromFile)
+	{
+		W1D d = W1D.Build(ctx, false);
+		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+
+		string note = "";
+		List<W1F> list = new List<W1F>();
+		if (fromFile)
+		{
+			string file = "";
+			string text = (ctx.ParamAText == null ? "" : ctx.ParamAText).Trim();
+			string[] parts = text.Split(new char[] { ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
+			for (int i = 0; i < parts.Length; i++)
+			{
+				int eq = parts[i].IndexOf('=');
+				if (eq > 0 && parts[i].Substring(0, eq).Trim() == "文件") file = parts[i].Substring(eq + 1).Trim();
+			}
+			list = W1Kit.LoadLibFormulas(d, file, out note);
+		}
+		else
+		{
+			d = W1D.Build(ctx, true);
+			for (int i = 0; i < d.Gongshi.Count; i++) list.Add(d.Gongshi[i]);
+			note = d.Note;
+			if (list.Count == 0)
+			{
+				d = W1D.Build(ctx, false);
+				list = W1Kit.LoadLibFormulas(d, "", out note);
+			}
+		}
+
+		if (mode == W1Run.DAI)
+		{
+			int mod = d.Mod;
+			while (mod <= (d.P.Left + d.P.Right + 1))
+			{
+				if (d.P.Right > 0) d.P.Right--;
+				else if (d.P.Left > 0) d.P.Left--;
+				else break;
+			}
+		}
+		if (d.P.Level < 22 && d.P.Pos < d.P.TermTotal)
+		{
+			return "期数不够：本次级别需要基准期之前 " + d.P.TermTotal + " 期开奖数据，当前基准期是第 "
+				+ (d.P.Pos + 1) + " 期。";
+		}
+		if (list.Count == 0)
+		{
+			return "没有可挑选的公式。\r\n" + note + "\r\n请在输入框里贴公式行，或先运行「查询」把公式存到临时公式库（参数A原文加「保存公式」）。";
+		}
+
+		int[] anSpecialNo = new int[50];
+		int total = 0;
+		StringBuilder formulaText = new StringBuilder();
+		HashSet<string> same = new HashSet<string>();
+		List<W1F> keep = new List<W1F>();
+		for (int i = 0; i < list.Count; i++)
+		{
+			W1F f = list[i];
+			if (!W1Engine.Judge(d, f, d.P.Pos, mode)) continue;
+			if (d.P.ExcludeSame)
+			{
+				string key = W1Kit.SameKey(d, f, d.P.NoSameTerms);
+				if (!same.Add(key)) continue;
+			}
+			total++;
+			keep.Add(f);
+			int value = d.Value(f, d.P.Pos, mode);
+			if (mode == W1Run.DAI)
+			{
+				int mod = XyClassValue.ModOf(f.Type);
+				if (mod <= 0) mod = d.Mod;
+				int min = value - d.P.Left;
+				int max = value + d.P.Right;
+				for (int v = min; v <= max; v++)
+				{
+					int nv = v;
+					if (nv < 1) nv += mod;
+					else if (nv > mod) nv -= mod;
+					if (nv > 0 && nv <= mod) anSpecialNo[nv]++;
+				}
+			}
+			else if (value > 0 && value < 50) anSpecialNo[value]++;
+			if (d.P.ShowMode < 4 && total <= 2000)
+			{
+				formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
+			}
+		}
+
+		StringBuilder sb = new StringBuilder();
+		sb.Append("本次").Append(W1Run.ModeName(mode)).Append("查询条件:").Append(d.P.ClassNameText()).Append("\r\n");
+		if (note.Length > 0) sb.Append(note).Append("\r\n");
+		if (d.P.ShowMode < 4)
+		{
+			sb.Append(formulaText.ToString());
+			if (total > 2000) sb.Append("……共 ").Append(total).Append(" 条公式，只列出前 2000 条\r\n");
+		}
+		string fal = (d.P.Pos + 1).ToString("0000");
+		sb.Append(d.NianQi(d.P.Pos)).Append(",级别挑选结果(").Append(total).Append("条):\r\n");
+		sb.Append(W1Kit.WagerText(d, d.P.Pos, d.P.Sort)).Append("\r\n");
+		if (d.P.Pos + 1 < d.Rows.Count) sb.Append(W1Kit.WagerText(d, d.P.Pos + 1, d.P.Sort)).Append("\r\n");
+		sb.Append("[FALS").Append(fal).Append("]\r\n");
+		int cls = d.P.Type;
+		sb.Append(W1Kit.StatText(d, anSpecialNo, cls, d.P.Pos, d.P.ShowMaCi, d.P.ShowPercent)).Append("\r\n");
+		return sb.ToString();
+	}
+}
+
+// ───────────────────────────── 17 个功能 ─────────────────────────────
+
+/// <summary>查询（MakeXy1ChaXun 19343）。</summary>
+public sealed class XyW1ChaXun : IXyFunc
+{
+	public string Name { get { return "查询"; } }
+	public string Run(XyFuncContext ctx) { return W1Run.ChaXun(ctx, W1Run.MXY); }
+}
+
+/// <summary>球模查询（MakeXy1ChaXunM49 29155）。</summary>
+public sealed class XyW1ChaXunM49 : IXyFunc
+{
+	public string Name { get { return "球模查询"; } }
+	public string Run(XyFuncContext ctx) { return W1Run.ChaXun(ctx, W1Run.M49); }
+}
+
+/// <summary>区域查询（MakeXy1ChaXunDawei 19552）。</summary>
+public sealed class XyW1ChaXunDawei : IXyFunc
+{
+	public string Name { get { return "区域查询"; } }
+	public string Run(XyFuncContext ctx) { return W1Run.ChaXun(ctx, W1Run.DAI); }
+}
+
+/// <summary>极限（MakeXy1Jixian 22629）。</summary>
+public sealed class XyW1JiXian : IXyFunc
+{
+	public string Name { get { return "极限"; } }
+	public string Run(XyFuncContext ctx) { return W1Run.JiXian(ctx, W1Run.MXY); }
+}
+
+/// <summary>球模极限（MakeXy1JixianM49 22850）。</summary>
+public sealed class XyW1JiXianM49 : IXyFunc
+{
+	public string Name { get { return "球模极限"; } }
+	public string Run(XyFuncContext ctx) { return W1Run.JiXian(ctx, W1Run.M49); }
+}
+
+/// <summary>区域极限（MakeXy1JixianDawei 22740）。</summary>
+public sealed class XyW1JiXianDawei : IXyFunc
+{
+	public string Name { get { return "区域极限"; } }
+	public string Run(XyFuncContext ctx) { return W1Run.JiXian(ctx, W1Run.DAI); }
+}
+
+/// <summary>挑一计算（MakeXy1BaiLiChaXun(0) 24967 → CalXy1BaiLiData 25008）。</summary>
+public sealed class XyW1TiaoYi : IXyFunc
+{
+	public string Name { get { return "挑一计算"; } }
+	public string Run(XyFuncContext ctx) { return W1BaiLi.Run(ctx, false); }
+}
+
+/// <summary>百里计算（MakeXy1BaiLiChaXun(1) 24967 → CalXy1BaiLiData 25008）。</summary>
+public sealed class XyW1BaiLi : IXyFunc
+{
+	public string Name { get { return "百里计算"; } }
+	public string Run(XyFuncContext ctx) { return W1BaiLi.Run(ctx, true); }
+}
+
+/// <summary>生成杂项数据（MakeXy1ZaxingData 24605，写 ZaXiangV.dat）。</summary>
+public sealed class XyW1ZaXiangGen : IXyFunc
+{
+	public string Name { get { return "生成杂项数据"; } }
+	public string Run(XyFuncContext ctx) { return W1ZxRun.Generate(ctx); }
+}
+
+/// <summary>杂项分析（MakeXy1ZaxiangFenxiData 23840 + ZaxiangFenxi 24172）。</summary>
+public sealed class XyW1ZaXiangFenXi : IXyFunc
+{
+	public string Name { get { return "杂项分析"; } }
+	public string Run(XyFuncContext ctx) { return W1ZxRun.FenXi(ctx); }
+}
+
+/// <summary>杂项极限（MakeXy1ZaxiangJixianData 24764）。</summary>
+public sealed class XyW1ZaXiangJiXian : IXyFunc
+{
+	public string Name { get { return "杂项极限"; } }
+	public string Run(XyFuncContext ctx) { return W1ZxRun.JiXian(ctx); }
+}
+
+/// <summary>宁静数据（MakeXy1LingjingFenxiData 31873 + LingjingFenxi 23949）。</summary>
+public sealed class XyW1NingJing : IXyFunc
+{
+	public string Name { get { return "宁静数据"; } }
+	public string Run(XyFuncContext ctx) { return W1ZxRun.NingJing(ctx); }
+}
+
+/// <summary>级别挑选（MakeXy1JibieTiaoxuan 48693 / CalXy1JibieTiqoxuan 48777）。</summary>
+public sealed class XyW1JiBie : IXyFunc
+{
+	public string Name { get { return "级别挑选"; } }
+	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.MXY, false); }
+}
+
+/// <summary>球模级别挑选（CalXy1JibieTiqoxuanQm 50119）。</summary>
+public sealed class XyW1JiBieM49 : IXyFunc
+{
+	public string Name { get { return "球模级别挑选"; } }
+	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.M49, false); }
+}
+
+/// <summary>区域级别挑选（CalXy1JibieTiqoxuanQy 51484）。</summary>
+public sealed class XyW1JiBieDawei : IXyFunc
+{
+	public string Name { get { return "区域级别挑选"; } }
+	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.DAI, false); }
+}
+
+/// <summary>文件级别挑选（MakeXy1JibieTiaoxuan 的文件入口；临时公式库 = App 数据目录 XY\临时公式）。</summary>
+public sealed class XyW1JiBieFile : IXyFunc
+{
+	public string Name { get { return "文件级别挑选"; } }
+	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.MXY, true); }
+}
+
+/// <summary>清临时库（CleanXyTempDir 21991）。</summary>
+public sealed class XyW1QingLinShiKu : IXyFunc
+{
+	public string Name { get { return "清临时库"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		string dir = W1Kit.TempDir;
+		int n = W1Kit.CleanTempDir();
+		StringBuilder sb = new StringBuilder();
+		sb.Append("清临时库\r\n");
+		sb.Append("临时公式目录: ").Append(dir).Append("\r\n");
+		if (n < 0) sb.Append("该目录不存在，没有需要清理的临时公式。\r\n");
+		else sb.Append("已删除 ").Append(n).Append(" 个文件/子目录，临时公式库已清空。\r\n");
+		sb.Append("（查询时在参数A原文里写「保存公式」会把公式写进这个目录；级别挑选的「文件级别挑选」默认也从这里读。）\r\n");
+		return sb.ToString();
+	}
+}

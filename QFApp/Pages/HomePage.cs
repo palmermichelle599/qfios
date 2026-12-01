@@ -52,6 +52,7 @@ public class HomePage : ContentPage
 			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组"));
 		}));
 		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { Open("random"); }));
+		root.Children.Add(Row("🛠", "方案运算", "窗口7 · 按 .fan 逐步执行 / 目录连算", delegate { Open("fangan"); }));
 		root.Children.Add(Row("📜", "Lua 脚本", "窗口9 · 编写运行 Lua 脚本", delegate { NotReady("Lua 脚本"); }, "即将开放"));
 
 		// 数据与设置
