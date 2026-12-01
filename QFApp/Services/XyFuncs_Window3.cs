@@ -302,6 +302,7 @@ internal static class XyGongshiIo
 		if (IsZyk(path))
 		{
 			byte[] bytes = File.ReadAllBytes(path);
+			List<XyRec> raw = new List<XyRec>();
 			for (int off = 0; off + RecBytes <= bytes.Length; off += RecBytes)
 			{
 				XyRec r = FromBytes(bytes, off);
@@ -310,6 +311,43 @@ internal static class XyGongshiIo
 					bad++;
 					continue;
 				}
+				raw.Add(r);
+			}
+
+			// 判定是不是「桌面版」库：本工程参数下标最大 234（235 个名字），
+			// 桌面版自定参数编号可到 800+，出现越界下标就只能是桌面版。
+			int maxLocal = MxyEngine.Names.Length - 1;
+			bool foreign = false;
+			foreach (XyRec r0 in raw)
+			{
+				for (int i = 0; i < r0.Count; i++)
+				{
+					if (Math.Abs(r0.Items[i]) > maxLocal) { foreign = true; break; }
+				}
+				if (foreign) break;
+			}
+
+			if (!foreign)
+			{
+				list.AddRange(raw);
+				return list;
+			}
+
+			// 桌面版：按参数名把编号换成本工程编号，映射不上的整条如实丢弃并计数
+			XykParamMap map = XykParamMap.Default;
+			int no = 0;
+			foreach (XyRec r in raw)
+			{
+				no++;
+				int[] items = new int[r.Count];
+				for (int i = 0; i < r.Count; i++) items[i] = r.Items[i];
+				XykMapResult mr = map.MapToLocal(no, items);
+				if (mr == null || !mr.Complete)
+				{
+					bad++;
+					continue;
+				}
+				for (int i = 0; i < r.Count && i < mr.Items.Length; i++) r.Items[i] = mr.Items[i];
 				list.Add(r);
 			}
 			return list;
