@@ -93,25 +93,20 @@ public class HomePage : ContentPage
 
 		VerticalStackLayout col = new VerticalStackLayout { Spacing = 8 };
 
-		// 彩种切换按钮
-		HorizontalStackLayout bar = new HorizontalStackLayout { Spacing = 8 };
-		for (int i = 0; i < DrawRepo.Types.Length; i++)
+		// 彩种：平时只显示当前一个，点一下才切换
+		Button switchBtn = new Button
 		{
-			int captured = i;
-			Button b = new Button
-			{
-				Text = DrawRepo.Types[i].Name,
-				FontSize = 12,
-				CornerRadius = 8,
-				HeightRequest = 30,
-				Padding = new Thickness(12, 0),
-				BackgroundColor = i == DrawRepo.Current ? Theme.Gold : Color.FromArgb("#2E9E7E"),
-				TextColor = Colors.White
-			};
-			b.Clicked += delegate { _ = SwitchType(captured); };
-			bar.Children.Add(b);
-		}
-		col.Children.Add(bar);
+			Text = DrawRepo.Cur.Name + "  ⇄",
+			FontSize = 12,
+			CornerRadius = 8,
+			HeightRequest = 30,
+			Padding = new Thickness(12, 0),
+			BackgroundColor = Color.FromArgb("#2E9E7E"),
+			TextColor = Colors.White,
+			HorizontalOptions = LayoutOptions.Start
+		};
+		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Length); };
+		col.Children.Add(switchBtn);
 
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");
 		col.Children.Add(_drawTitle);
@@ -204,25 +199,24 @@ public class HomePage : ContentPage
 			DrawRepo.Cur.Name, latest.Label, latest.Total);
 
 		_drawSlots.Children.Clear();
-		int show = Math.Min(6, rows.Count);
-		for (int k = 0; k < show; k++)
+		// 只显示最新一期
+		Draw d1 = rows[rows.Count - 1];
+		HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 5 };
+		line.Children.Add(new Label
 		{
-			Draw d = rows[rows.Count - 1 - k];
-			HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 5 };
-			line.Children.Add(new Label
-			{
-				Text = d.Period.ToString("000") + "期",
-				FontSize = 11,
-				TextColor = Color.FromArgb("#CFE7DE"),
-				WidthRequest = 50,
-				VerticalOptions = LayoutOptions.Center
-			});
-			for (int i = 0; i < 7; i++)
-			{
-				line.Children.Add(SmallBall(d.Balls[i], i == 6));
-			}
-			_drawSlots.Children.Add(line);
+			Text = d1.Period.ToString("000") + "期",
+			FontSize = 11,
+			TextColor = Color.FromArgb("#CFE7DE"),
+			WidthRequest = 50,
+			VerticalOptions = LayoutOptions.Center
+		});
+		for (int i = 0; i < 7; i++)
+		{
+			line.Children.Add(SmallBall(d1.Balls[i], i == 6));
 		}
+		_drawSlots.Children.Add(line);
+		_drawTitle.Text = string.Format("{0} · 最新 {1} · 总分 {2}",
+			DrawRepo.Cur.Name, d1.Label, d1.Total);
 	}
 
 	/// <summary>开奖记录里用的紧凑号码球。</summary>
