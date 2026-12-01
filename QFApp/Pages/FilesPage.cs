@@ -1,0 +1,198 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Graphics;
+using QFApp.Services;
+
+namespace QFApp.Pages;
+
+/// <summary>
+/// 文件 —— 版式照清风逍遥：
+///   文件            [📁+] [📄+] [⤓]
+///   ↑  清风逍遥 / 方案组 / 各类 / 0循环操作   ⟳
+///   [📄] 文件名.fan
+///        2.4 KB
+/// </summary>
+public class FilesPage : ContentPage
+{
+	private static readonly Color PageColor = Color.FromArgb("#F5F6F8");
+	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
+	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
+
+	private readonly Label _crumb = new Label { FontSize = 12, TextColor = Color.FromArgb("#2F6BFF"), VerticalOptions = LayoutOptions.Center };
+	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 0 };
+	private string _rel = "";
+
+	public FilesPage()
+	{
+		Title = "文件";
+		BackgroundColor = PageColor;
+
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 0 };
+
+		Grid top = new Grid
+		{
+			Padding = new Thickness(12, 10),
+			BackgroundColor = Colors.White,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		top.Add(new Label { Text = "文件", FontSize = 18, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		Button addDir = new Button { Text = "📁＋", FontSize = 13, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		addDir.Clicked += delegate { _ = DisplayAlert("新建文件夹", "目录固定为 XY/方案组。", "好"); };
+		top.Add(addDir, 1, 0);
+		Button addFile = new Button { Text = "📄＋", FontSize = 13, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		addFile.Clicked += delegate { _ = DisplayAlert("新建文件", "把 .fan 放进 XY/方案组 即可。", "好"); };
+		top.Add(addFile, 2, 0);
+		Button down = new Button { Text = "⤓", FontSize = 16, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		down.Clicked += delegate { _ = RefreshAsync(); };
+		top.Add(down, 3, 0);
+		root.Children.Add(top);
+
+		Grid crumbBar = new Grid
+		{
+			Padding = new Thickness(12, 8),
+			BackgroundColor = Colors.White,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		Button up = new Button { Text = "↑", FontSize = 16, WidthRequest = 36, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		up.Clicked += delegate { GoUp(); };
+		crumbBar.Add(up, 0, 0);
+		crumbBar.Add(_crumb, 1, 0);
+		Button reload = new Button { Text = "⟳", FontSize = 15, WidthRequest = 36, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		reload.Clicked += delegate { _ = RefreshAsync(); };
+		crumbBar.Add(reload, 2, 0);
+		root.Children.Add(crumbBar);
+
+		root.Children.Add(new ScrollView { Content = _list });
+		Content = root;
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		Refresh();
+	}
+
+	private async System.Threading.Tasks.Task RefreshAsync()
+	{
+		await System.Threading.Tasks.Task.Yield();
+		Refresh();
+	}
+
+	private string BaseDir
+	{
+		get
+		{
+			try
+			{
+				XyDirs.Ensure();
+				return XyDirs.PlanDir;
+			}
+			catch
+			{
+				return "";
+			}
+		}
+	}
+
+	private void GoUp()
+	{
+		if (string.IsNullOrEmpty(_rel)) return;
+		int i = _rel.LastIndexOf(System.IO.Path.DirectorySeparatorChar);
+		_rel = i > 0 ? _rel.Substring(0, i) : "";
+		Refresh();
+	}
+
+	private void Refresh()
+	{
+		_list.Children.Clear();
+		string baseDir = BaseDir;
+		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
+
+		_crumb.Text = "清风逍遥 / 方案组" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
+
+		if (!Directory.Exists(dir))
+		{
+			_list.Children.Add(new Label { Text = "目录不存在。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+			return;
+		}
+
+		string[] dirs;
+		string[] files;
+		try
+		{
+			dirs = Directory.GetDirectories(dir);
+			files = Directory.GetFiles(dir, "*.fan");
+		}
+		catch (Exception ex)
+		{
+			_list.Children.Add(new Label { Text = "读取失败：" + ex.Message, FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+			return;
+		}
+
+		Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+		Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+		foreach (string d in dirs)
+		{
+			string name = System.IO.Path.GetFileName(d);
+			string rel = string.IsNullOrEmpty(_rel) ? name : System.IO.Path.Combine(_rel, name);
+			_list.Children.Add(Row("📁", name, "", delegate { _rel = rel; Refresh(); }));
+		}
+		foreach (string f in files)
+		{
+			FileInfo fi = new FileInfo(f);
+			string size = fi.Length >= 1024 ? (fi.Length / 1024.0).ToString("0.0") + " KB" : fi.Length + " B";
+			_list.Children.Add(Row("📄", System.IO.Path.GetFileName(f), size, null));
+		}
+
+		if (dirs.Length == 0 && files.Length == 0)
+		{
+			_list.Children.Add(new Label { Text = "这个目录是空的。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+		}
+	}
+
+	private View Row(string icon, string name, string size, Action onTap)
+	{
+		Grid row = new Grid
+		{
+			Padding = new Thickness(14, 10),
+			BackgroundColor = Colors.White,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = 34 },
+				new ColumnDefinition { Width = GridLength.Star }
+			}
+		};
+		row.Add(new Label { Text = icon, FontSize = 17, TextColor = Color.FromArgb("#7C93A8"), VerticalOptions = LayoutOptions.Center }, 0, 0);
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 2 };
+		v.Children.Add(new Label { Text = name, FontSize = 13, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation });
+		if (!string.IsNullOrEmpty(size)) v.Children.Add(new Label { Text = size, FontSize = 10, TextColor = SubColor });
+		row.Add(v, 1, 0);
+
+		if (onTap != null)
+		{
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate { onTap(); };
+			row.GestureRecognizers.Add(tap);
+		}
+		VerticalStackLayout wrap = new VerticalStackLayout { Spacing = 1 };
+		wrap.Children.Add(row);
+		wrap.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		return wrap;
+	}
+}
