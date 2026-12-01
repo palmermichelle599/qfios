@@ -44,6 +44,22 @@ public class PlanPage : ContentPage
 	private readonly Picker _opTongwei = new Picker { Title = "同位" };
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
 	private readonly CheckBox _opDetail = new CheckBox { IsChecked = true };
+	private Button _execBtn;
+	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private bool _running;
+	private System.Threading.CancellationTokenSource _cts;
+
+	private void StopRun()
+	{
+		try { _cts?.Cancel(); } catch { }
+		_running = false;
+		if (_execBtn != null) _execBtn.Text = "执行";
+		_busy.IsRunning = false;
+		_busy.IsVisible = false;
+		_progress.IsVisible = false;
+		_result.Text = "已停止。";
+	}
 	private Label _emptyHint;
 	private string _currentPath;
 	private FanFile _current;
@@ -155,8 +171,14 @@ public class PlanPage : ContentPage
 		detail.Children.Add(new Label { Text = "详细内容", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
 		op3.Add(detail, 0, 0);
 		Button exec = new Button { Text = "执行", BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, CornerRadius = 10, HeightRequest = 38, WidthRequest = 90, VerticalOptions = LayoutOptions.Center };
+		_execBtn = exec;
 		exec.Clicked += delegate
 		{
+			if (_running)
+			{
+				StopRun();
+				return;
+			}
 			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
 			_ = RunAsync(f, _opTerms.Text);
 		};
@@ -165,6 +187,9 @@ public class PlanPage : ContentPage
 		clear.Clicked += delegate { _result.Text = ""; };
 		op3.Add(clear, 2, 0);
 		_ops.Children.Add(op3);
+
+		_progress.IsVisible = false;
+		_ops.Children.Add(_progress);
 
 		_emptyHint = new Label
 		{
@@ -267,9 +292,21 @@ public class PlanPage : ContentPage
 			byte[] data = File.ReadAllBytes(path);
 			_current = FanFile.Load(data);
 			_currentPath = path;
-			_flow.Text = "方案：" + System.IO.Path.GetFileName(path) + "\n\n" + _current.Translate();
+
+			// 步骤树：照原版「- 公式查询类.查询 // 直送数据中心 上交给父步骤」
+			StringBuilder sb = new StringBuilder();
+			foreach (FanFile.Step st in _current.Steps)
+			{
+				sb.Append("- ").Append(st.ClassName).Append('.').Append(st.ActionName);
+				bool hasParam = false;
+				foreach (int v in st.Params) { if (v != 0) { hasParam = true; break; } }
+				if (hasParam) sb.Append(" (有详细参数)");
+				sb.Append('\n');
+			}
+			_flow.Text = sb.Length == 0 ? "这个方案没有步骤。" : sb.ToString();
 			_flow.HorizontalOptions = LayoutOptions.Fill;
 			_flow.VerticalOptions = LayoutOptions.Start;
+			_flow.HorizontalTextAlignment = TextAlignment.Start;
 		}
 		catch (Exception ex)
 		{
@@ -279,34 +316,74 @@ public class PlanPage : ContentPage
 
 	private async System.Threading.Tasks.Task RunAsync(string func, string termsText)
 	{
-		if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
-		int terms;
-		if (!int.TryParse((termsText ?? "").Trim(), out terms) || terms < 1) terms = 10;
-
-		int total = DrawStore.Rows.Count;
-		List<XyVerify.Row> rows = new List<XyVerify.Row>(total);
-		foreach (Draw d in DrawStore.Rows)
-		{
-			int y;
-			int.TryParse(d.Date.Substring(0, 4), out y);
-			rows.Add(new XyVerify.Row { Year = y, Period = d.Period, Balls = d.Balls });
-		}
-
-		XyFuncContext ctx = new XyFuncContext
-		{
-			Input = _currentPath ?? "",
-			Rows = rows,
-			EndIndex = Math.Max(0, total - 1),
-			Terms = terms,
-			Dir = 6,
-			ParamAText = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""),
-		};
+		if (_running) return;
+		_running = true;
+		_cts = new System.Threading.CancellationTokenSource();
+		if (_execBtn != null) _execBtn.Text = "停止";
+		_busy.IsVisible = true;
+		_busy.IsRunning = true;
+		_progress.IsVisible = true;
+		_progress.Progress = 0.05;
+		if (_emptyHint != null) _emptyHint.IsVisible = false;
+		_result.Text = "计算中…（可点「停止」）";
 
 		Stopwatch sw = Stopwatch.StartNew();
-		string outp;
-		try { outp = XyFuncRegistry.Run(func, ctx); }
-		catch (Exception ex) { outp = "执行出错：" + ex.Message; }
-		sw.Stop();
+		string outp = "";
+		try
+		{
+			if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
+			_progress.Progress = 0.2;
+			await System.Threading.Tasks.Task.Yield();
+
+			int terms;
+			if (!int.TryParse((termsText ?? "").Trim(), out terms) || terms < 1) terms = 10;
+
+			int total = DrawStore.Rows.Count;
+			List<XyVerify.Row> rows = new List<XyVerify.Row>(total);
+			foreach (Draw d in DrawStore.Rows)
+			{
+				int y;
+				int.TryParse(d.Date.Substring(0, 4), out y);
+				rows.Add(new XyVerify.Row { Year = y, Period = d.Period, Balls = d.Balls });
+			}
+			_progress.Progress = 0.4;
+
+			XyFuncContext ctx = new XyFuncContext
+			{
+				Input = _currentPath ?? "",
+				Rows = rows,
+				EndIndex = Math.Max(0, total - 1),
+				Terms = terms,
+				Dir = 6,
+				ParamAText = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""),
+			};
+
+			System.Threading.CancellationToken token = _cts.Token;
+			outp = await System.Threading.Tasks.Task.Run(delegate
+			{
+				if (token.IsCancellationRequested) return "已停止。";
+				string r = XyFuncRegistry.Run(func, ctx);
+				return r;
+			});
+			_progress.Progress = 1.0;
+		}
+		catch (OperationCanceledException)
+		{
+			outp = "已停止。";
+		}
+		catch (Exception ex)
+		{
+			outp = "执行出错：" + ex.Message;
+		}
+		finally
+		{
+			sw.Stop();
+			_running = false;
+			if (_execBtn != null) _execBtn.Text = "执行";
+			_busy.IsRunning = false;
+			_busy.IsVisible = false;
+			_progress.IsVisible = false;
+		}
 		_result.Text = "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + outp;
 	}
 

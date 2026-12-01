@@ -39,6 +39,8 @@ public class WorkbenchPage : ContentPage
 	private static bool s_sortSize = false;   // false=落球序，true=大小序
 	private static int s_level = 0;
 	private static int s_displayMode = 0;
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Entry _termsN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 80 };
 	private readonly Entry _groupSize = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
 	private readonly Entry _minCount = new Entry { Text = "3", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
@@ -355,6 +357,8 @@ public class WorkbenchPage : ContentPage
 		outHead.Add(more, 2, 0);
 
 		outIn.Children.Add(outHead);
+		outIn.Children.Add(_busy);
+		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
 		_outHost = outBox;
@@ -718,6 +722,7 @@ public class WorkbenchPage : ContentPage
 		List<FormulaParser.Formula> formulas = ResolveFormulas(out note);
 
 		_out.Text = "计算中…";
+		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		Task<string> work = Task.Run(delegate
 		{
 			switch (_mode)
@@ -742,9 +747,11 @@ public class WorkbenchPage : ContentPage
 		Task done = await Task.WhenAny(work, Task.Delay(90000));
 		if (done != (Task)work)
 		{
+			_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 			_out.Text = "计算超过 90 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。";
 			return;
 		}
+		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_out.Text = work.Result;
 	}
 

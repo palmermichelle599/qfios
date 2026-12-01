@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -36,6 +36,8 @@ public class StatsPage : ContentPage
 	private readonly Entry _paramA = new Entry { Text = "", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Entry _paramB = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Border _pickPanel;
 	private Border _formPanel;
@@ -148,6 +150,8 @@ public class StatsPage : ContentPage
 		outEx.Clicked += delegate { _formPanel.IsVisible = !_formPanel.IsVisible; _pickPanel.IsVisible = _formPanel.IsVisible; };
 		outMore.Clicked += delegate { _ = ShowResultMenu(); };
 		outIn.Children.Add(outHead);
+		outIn.Children.Add(_busy);
+		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
@@ -297,6 +301,7 @@ public class StatsPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
+		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		string func = _func.SelectedIndex >= 0 ? _func.Items[_func.SelectedIndex] : "";
 		if (string.IsNullOrEmpty(func)) { await DisplayAlert("提示", "先选功能。", "好"); return; }
 		await RunNamedAsync(func);
@@ -304,6 +309,7 @@ public class StatsPage : ContentPage
 
 	private async System.Threading.Tasks.Task RunNamedAsync(string func)
 	{
+		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0) { await DisplayAlert("提示", "开奖记录还没载入。", "好"); return; }
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
@@ -339,6 +345,7 @@ public class StatsPage : ContentPage
 		}
 		catch (Exception ex) { outp = "执行出错：" + ex.Message; }
 		sw.Stop();
+		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = func + " · 耗时 " + sw.ElapsedMilliseconds + " 毫秒";
 		_out.Text = outp;
 	}

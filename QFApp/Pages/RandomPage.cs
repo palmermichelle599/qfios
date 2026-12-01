@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -54,6 +54,8 @@ public class RandomPage : ContentPage
 	private readonly Entry _right = new Entry { Text = "4", Keyboard = Keyboard.Numeric, WidthRequest = 42 };
 	private readonly Picker _func = new Picker { Title = "功能选择" };
 	private readonly Label _out = new Label { FontSize = 11, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Grid _formRow;
 
@@ -190,6 +192,8 @@ public class RandomPage : ContentPage
 		oMore.Clicked += delegate { _ = ShowResultMenu(); };
 		oh.Add(oMore, 2, 0);
 		outIn.Children.Add(oh);
+		outIn.Children.Add(_busy);
+		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(new ScrollView { Content = _out, HeightRequest = 330 });
 		outBox.Content = outIn;
@@ -304,6 +308,7 @@ public class RandomPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
+		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
@@ -341,6 +346,7 @@ public class RandomPage : ContentPage
 		catch (Exception ex) { outp = "执行出错：" + ex.Message; }
 		sw.Stop();
 		if (string.IsNullOrEmpty(outp)) outp = "该功能没有输出。";
+		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = func + " · 耗时 " + sw.ElapsedMilliseconds + " 毫秒";
 		_out.Text = outp;
 	}

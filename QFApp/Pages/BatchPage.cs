@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -43,6 +43,8 @@ public class BatchPage : ContentPage
 	private readonly Entry _group = new Entry { Text = "1", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
 	private readonly Entry _op = new Entry { Text = "0", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Border _formBox;
 
@@ -172,6 +174,8 @@ public class BatchPage : ContentPage
 		om.Clicked += delegate { _ = ShowResultMenu(); };
 		outHead.Add(om, 2, 0);
 		outIn.Children.Add(outHead);
+		outIn.Children.Add(_busy);
+		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
@@ -279,6 +283,7 @@ public class BatchPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
+		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0) { await DisplayAlert("提示", "开奖记录还没载入。", "好"); return; }
 		int bad;
 		List<FormulaParser.Formula> list = FormulaParser.Parse(_input.Text ?? "", out bad);
@@ -324,6 +329,7 @@ public class BatchPage : ContentPage
 			outp = "执行出错：" + ex.Message;
 		}
 		sw.Stop();
+		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = "共 " + list.Count + " 条公式，耗时 " + sw.ElapsedMilliseconds + " 毫秒";
 		_out.Text = outp;
 	}

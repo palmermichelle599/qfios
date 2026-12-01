@@ -42,6 +42,8 @@ public class VerifyPage : ContentPage
 	private readonly Entry _paramB = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _func = new Picker { Title = "功能选择", WidthRequest = 130 };
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Grid _resultBox;
 	private Border _formBox;
@@ -178,6 +180,8 @@ public class VerifyPage : ContentPage
 		om.Clicked += delegate { _ = ShowResultMenu(); };
 		outHead.Add(om, 2, 0);
 		outIn.Children.Add(outHead);
+		outIn.Children.Add(_busy);
+		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
@@ -264,6 +268,7 @@ public class VerifyPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
+		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0)
 		{
 			await DisplayAlert("提示", "开奖记录还没载入。", "好");
@@ -339,6 +344,7 @@ public class VerifyPage : ContentPage
 		}
 		sw.Stop();
 
+		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = "共验证 " + list.Count + " 条公式，耗时 " + sw.ElapsedMilliseconds + " 毫秒";
 		_out.Text = sb.ToString();
 	}
@@ -363,6 +369,7 @@ public class VerifyPage : ContentPage
 			else if (pick == "清除结果")
 			{
 				_out.Text = "";
+		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 				_hint.Text = "";
 			}
 		}
