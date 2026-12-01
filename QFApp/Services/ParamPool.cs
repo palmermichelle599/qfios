@@ -75,13 +75,19 @@ public static class ParamPool
 		}
 	}
 
-	/// <summary>恢复默认：只勾前 6 类（48 个，和原版截图一致）。</summary>
+	/// <summary>恢复默认：按分组顺序勾满 48 个参数（和原版截图「已选 48 个」一致）。</summary>
 	public static void Reset()
 	{
 		Selected.Clear();
-		for (int i = 0; i < Groups.Count && i < 6; i++)
+		const int DefaultCount = 48;
+		foreach (Group g in Groups)
 		{
-			foreach (int id in Groups[i].Ids) Selected.Add(id);
+			foreach (int id in g.Ids)
+			{
+				if (Selected.Count >= DefaultCount) return;
+				Selected.Add(id);
+			}
+			if (Selected.Count >= DefaultCount) return;
 		}
 	}
 
