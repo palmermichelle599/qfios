@@ -8,6 +8,6 @@ public class App : Application
 {
 	protected override Window CreateWindow(IActivationState activationState)
 	{
-		return new Window((Microsoft.Maui.Controls.Page)new MainTabs());
+		return new Window((Microsoft.Maui.Controls.Page)new QFApp.Pages.SplashPage());
 	}
 }
