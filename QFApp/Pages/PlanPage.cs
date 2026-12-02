@@ -252,6 +252,13 @@ public class PlanPage : ContentPage
 		if (index == 2) _flow.Text = _current == null ? "还没有加载方案。" : ("方案：" + System.IO.Path.GetFileName(_currentPath) + "\n步骤数：" + _current.Steps.Count);
 	}
 
+	private async System.Threading.Tasks.Task ReimportAsync()
+	{
+		int n = await XyDirs.ReimportAsync();
+		LoadList();
+		await DisplayAlert("重新导入", "方案组现在有 " + n + " 个 .fan", "好");
+	}
+
 	private async System.Threading.Tasks.Task ImportAsync()
 	{
 		string msg = await XyDirs.ImportFanAsync();
@@ -266,7 +273,17 @@ public class PlanPage : ContentPage
 		List<string> plans = XyDirs.ListPlans();
 		if (plans.Count == 0)
 		{
-			_list.Children.Add(new Label { Text = "方案组里没有 .fan 文件。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(12) });
+			VerticalStackLayout empty = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12) };
+			empty.Children.Add(new Label { Text = "方案组里没有 .fan 文件。", FontSize = 12, TextColor = SubColor });
+			empty.Children.Add(new Label { Text = "状态：" + (XyDirs.LastImportInfo ?? ""), FontSize = 11, TextColor = SubColor });
+			empty.Children.Add(new Label { Text = XyDirs.PlanDir, FontSize = 10, TextColor = SubColor });
+			Button again = new Button { Text = "重新导入自带方案", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
+			again.Clicked += delegate { _ = ReimportAsync(); };
+			empty.Children.Add(again);
+			Button imp = new Button { Text = "从文件导入 .fan", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+			imp.Clicked += delegate { _ = ImportAsync(); };
+			empty.Children.Add(imp);
+			_list.Children.Add(empty);
 			return;
 		}
 		foreach (string p in plans)

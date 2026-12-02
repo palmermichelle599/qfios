@@ -53,24 +53,46 @@ public static class XyDirs
 			if (_ready) return;
 			_ready = true;
 
-			// 已经导入过就不重复拷
+			// 已经导入过（且确实有文件）就不重复拷
 			string marker = Path.Combine(PlanDir, ".imported");
-			if (File.Exists(marker)) return;
-			if (Directory.GetFiles(PlanDir, "*.fan", SearchOption.AllDirectories).Length > 0)
+			int have = 0;
+			try { have = Directory.GetFiles(PlanDir, "*.fan", SearchOption.AllDirectories).Length; } catch { }
+			if (have > 0)
 			{
-				try { File.WriteAllText(marker, "ok"); } catch { }
+				try { File.WriteAllText(marker, "ok " + have); } catch { }
+				LastImportInfo = "方案组已有 " + have + " 个 .fan";
 				return;
 			}
 
 			try
 			{
 				int n = ImportBundledPlans();
-				try { File.WriteAllText(marker, "imported " + n); } catch { }
+				LastImportInfo = "导入自带方案 " + n + " 个";
+				if (n > 0) { try { File.WriteAllText(marker, "imported " + n); } catch { } }
+				else { _ready = false; }   // 一个都没导成就允许下次再试
 			}
-			catch
+			catch (Exception ex)
 			{
+				LastImportInfo = "导入失败：" + ex.Message;
+				_ready = false;
 			}
 		}
+	}
+
+	/// <summary>最近一次导入的情况（界面用于排查「为什么没有 fan」）。</summary>
+	public static string LastImportInfo = "";
+
+	/// <summary>强制重新导入包内方案（界面上手动触发）。</summary>
+	public static Task<int> ReimportAsync()
+	{
+		return Task.Run(delegate
+		{
+			try { File.Delete(Path.Combine(PlanDir, ".imported")); } catch { }
+			_ready = false;
+			Ensure();
+			try { return Directory.GetFiles(PlanDir, "*.fan", SearchOption.AllDirectories).Length; }
+			catch { return 0; }
+		});
 	}
 
 	/// <summary>列出方案组里的 .fan（递归）。</summary>
@@ -216,7 +238,8 @@ public static class XyDirs
 	{
 		try
 		{
-			using Stream s = FileSystem.OpenAppPackageFileAsync(name).GetAwaiter().GetResult();
+			// iOS 上同步阻塞取包内资源可能死锁，这里用 Task.Run 包一层
+			using Stream s = Task.Run(delegate { return FileSystem.OpenAppPackageFileAsync(name); }).GetAwaiter().GetResult();
 			using MemoryStream ms = new MemoryStream();
 			s.CopyTo(ms);
 			return ms.ToArray();
