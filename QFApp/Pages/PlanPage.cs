@@ -128,7 +128,7 @@ public class PlanPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(WindowNav.Switcher(this, 6));
+		
 
 		// 方案流程面板
 		Border flowBox = new Border
@@ -319,7 +319,7 @@ public class PlanPage : ContentPage
 		root.Children.Add(_infoPanel);
 		root.Children.Add(_ops);   // 「运算」页签（信息后面第四个）
 
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, 6, new ScrollView { Content = root });
 
 		// 运算页的选项
 		_opDir.Items.Add("特别号");

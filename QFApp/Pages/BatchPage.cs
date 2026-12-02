@@ -56,7 +56,7 @@ public class BatchPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(WindowNav.Switcher(this, 2));
+		
 
 		// 公式输入框
 		Border inBox = new Border
@@ -189,7 +189,7 @@ public class BatchPage : ContentPage
 		root.Children.Add(outBox);
 
 		_root = root;
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, 2, new ScrollView { Content = root });
 
 		_func.Items.Add("批量");
 		_func.Items.Add("球模批量");

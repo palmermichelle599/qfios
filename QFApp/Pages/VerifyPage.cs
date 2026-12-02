@@ -58,7 +58,7 @@ public class VerifyPage : ContentPage
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 
 		// 顶部窗口切换（点开列表，当前窗口打勾）
-		root.Children.Add(WindowNav.Switcher(this, 1));
+		
 
 		// 公式输入框
 		Border inBox = new Border
@@ -181,7 +181,7 @@ public class VerifyPage : ContentPage
 		root.Children.Add(outBox);
 
 		_root = root;
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, 1, new ScrollView { Content = root });
 
 		// 初始化
 		_func.Items.Add("验证");

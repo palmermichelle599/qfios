@@ -50,7 +50,7 @@ public class StatsPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(WindowNav.Switcher(this, 3));
+		
 
 		// 属性输入框
 		Border inBox = Card();
@@ -162,7 +162,7 @@ public class StatsPage : ContentPage
 		root.Children.Add(outBox);
 
 		_root = root;
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, 3, new ScrollView { Content = root });
 
 		_dir.Items.Add("特别号");
 		for (int i = 1; i <= 6; i++) _dir.Items.Add("平码" + "一二三四五六"[i - 1]);

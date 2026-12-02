@@ -58,6 +58,24 @@ internal static class WindowNav
 		await page.Navigation.PushAsync(target);
 	}
 
+	/// <summary>固定顶部：窗口切换条一直显示，下面才是可滚动内容。</summary>
+	public static View Pin(Page page, int cur, View body)
+	{
+		Grid g = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition { Height = GridLength.Auto },
+				new RowDefinition { Height = GridLength.Star }
+			}
+		};
+		View bar = Switcher(page, cur);
+		bar.Margin = new Thickness(12, 6, 12, 0);
+		g.Add(bar, 0, 0);
+		g.Add(body, 0, 1);
+		return g;
+	}
+
 	/// <summary>建一个「当前窗口 ▾」按钮，点开就是窗口列表。</summary>
 	public static View Switcher(Page page, int cur)
 	{

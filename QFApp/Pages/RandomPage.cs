@@ -67,7 +67,7 @@ public class RandomPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(WindowNav.Switcher(this, 7));
+		
 
 		// 球序 / 方向 / 期次
 		Grid r1 = new Grid { ColumnSpacing = 6 };
@@ -203,7 +203,7 @@ public class RandomPage : ContentPage
 		root.Children.Add(outBox);
 
 		_root = root;
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, 7, new ScrollView { Content = root });
 
 		_sort.Items.Add("落球序");
 		_sort.Items.Add("大小序");

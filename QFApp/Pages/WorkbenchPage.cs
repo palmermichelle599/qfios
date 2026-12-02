@@ -175,7 +175,7 @@ public class WorkbenchPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(16, 8, 16, 24) };
-		root.Children.Add(WindowNav.Switcher(this, Array.IndexOf(WindowNav.Modes, _mode)));
+		
 		root.Children.Add(new Label { Text = DescOf(mode), FontSize = 12, TextColor = SubColor });
 		root.Children.Add(_info);
 
@@ -378,7 +378,7 @@ public class WorkbenchPage : ContentPage
 		_outHost = outBox;
 		root.Children.Add(outBox);
 
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, Array.IndexOf(WindowNav.Modes, _mode), new ScrollView { Content = root });
 		SyncFunc();
 	}
 

@@ -49,7 +49,7 @@ public class LuaPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(WindowNav.Switcher(this, 8));
+		
 
 		// 脚本输入框
 		Border inBox = new Border
@@ -136,7 +136,7 @@ public class LuaPage : ContentPage
 		root.Children.Add(outBox);
 
 		_root = root;
-		Content = new ScrollView { Content = root };
+		Content = WindowNav.Pin(this, 8, new ScrollView { Content = root });
 
 		_func.Items.Add("执行脚本");
 		_func.Items.Add("仅检查语法");
