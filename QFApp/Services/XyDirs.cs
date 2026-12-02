@@ -46,6 +46,14 @@ public static class XyDirs
 	public static string LibDir { get { return Path.Combine(Root, "公式库"); } }
 	public static string FenDir { get { return Path.Combine(Root, "分公式"); } }
 	public static string FixedDir { get { return Path.Combine(Root, "固定号码"); } }
+	// 桌面版 XY 下还有这些目录；文件 App / Filza 里看起来要和桌面版一致
+	public static string ParamDir { get { return Path.Combine(Root, "参数选择"); } }
+	public static string DrawDir { get { return Path.Combine(Root, "开奖数据"); } }
+	public static string ScriptDir { get { return Path.Combine(Root, "方案脚本"); } }
+	public static string FileGroupDir { get { return Path.Combine(Root, "文件分组"); } }
+	public static string DataDir { get { return Path.Combine(Root, "数据"); } }
+	public static string TempDir { get { return Path.Combine(Root, "临时公式"); } }
+	public static string ResultDir { get { return Path.Combine(Root, "方案结果"); } }
 
 	/// <summary>建目录 + 首次导入包内方案（幂等）。</summary>
 	public static void Ensure()
@@ -73,7 +81,7 @@ public static class XyDirs
 				string docs = Path.GetDirectoryName(Root);
 				if (!string.IsNullOrEmpty(docs) && !string.Equals(docs, Root, StringComparison.OrdinalIgnoreCase))
 				{
-					string[] legacy = { "方案组", "公式库", "分公式", "固定号码", "参数选择", "方案脚本" };
+					string[] legacy = { "方案组", "公式库", "分公式", "固定号码", "参数选择", "方案脚本", "开奖数据", "文件分组", "数据", "临时公式", "方案结果" };
 					for (int i = 0; i < legacy.Length; i++)
 					{
 						string from = Path.Combine(docs, legacy[i]);
@@ -92,6 +100,13 @@ public static class XyDirs
 				Directory.CreateDirectory(LibDir);
 				Directory.CreateDirectory(FenDir);
 				Directory.CreateDirectory(FixedDir);
+				Directory.CreateDirectory(ParamDir);
+				Directory.CreateDirectory(DrawDir);
+				Directory.CreateDirectory(ScriptDir);
+				Directory.CreateDirectory(FileGroupDir);
+				Directory.CreateDirectory(DataDir);
+				Directory.CreateDirectory(TempDir);
+				Directory.CreateDirectory(ResultDir);
 			}
 			catch
 			{
