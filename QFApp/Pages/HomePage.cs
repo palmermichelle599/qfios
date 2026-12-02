@@ -290,6 +290,19 @@ public class HomePage : ContentPage
 		});
 		for (int i = 0; i < 7; i++)
 		{
+			if (i == 6)
+			{
+				// 特别号前加个 +，一眼看出是特码
+				line.Children.Add(new Label
+				{
+					Text = "+",
+					FontSize = 14,
+					FontAttributes = FontAttributes.Bold,
+					TextColor = Color.FromArgb("#F6E6B4"),
+					VerticalOptions = LayoutOptions.Center,
+					Margin = new Thickness(2, 0, 2, 0)
+				});
+			}
 			line.Children.Add(SmallBall(d1.Balls[i], i == 6));
 		}
 		_drawSlots.Children.Add(line);
