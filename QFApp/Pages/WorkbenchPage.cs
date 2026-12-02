@@ -79,12 +79,8 @@ public class WorkbenchPage : ContentPage
 	{
 		_mode = mode;
 		Title = TitleOf(mode);
-		_terms.Items.Add("一项");
-		_terms.Items.Add("二项");
-		_terms.Items.Add("三项");
-		_terms.Items.Add("四项");
-		_terms.Items.Add("五项");
-		_terms.Items.Add("六项");
+		// 项数：原版 1~36 项（不是只有六项）
+		for (int i = 1; i <= 36; i++) _terms.Items.Add(CnNum(i) + "项");
 		_terms.SelectedIndex = 5;   // 原版默认六项
 
 		// 属性类型：显示成「肖位类[模12]」这种原版写法
@@ -436,12 +432,23 @@ public class WorkbenchPage : ContentPage
 		return s;
 	}
 
+	/// <summary>1~36 的中文数字（一项…三十六项）。</summary>
+	private static string CnNum(int n)
+	{
+		string[] d = { "", "一", "二", "三", "四", "五", "六", "七", "八", "九" };
+		if (n <= 0) return n.ToString();
+		if (n < 10) return d[n];
+		if (n == 10) return "十";
+		if (n < 20) return "十" + d[n - 10];
+		int t = n / 10, o = n % 10;
+		return d[t] + "十" + (o > 0 ? d[o] : "");
+	}
+
 	private static string TitleOf(string mode)
 	{
 		switch (mode)
 		{
-			case "query": return "公式查询";
-			case "verify": return "公式验证";
+			case "query": return "公式查询";			case "verify": return "公式验证";
 			case "batch": return "批量计算";
 			case "stats": return "号码统计";
 			case "synth": return "结果综合";
