@@ -16,6 +16,8 @@ public static class ResultFormat
 
 		// 〖0次〗 中间加「词连接符」，iOS 就不会在 〖 和 0 之间换行
 		text = text.Replace("〖", "〖\u2060").Replace("次〗", "\u2060次〗");
+		// 只有特码才加五角星：平码的 ☆ 去掉
+		text = text.Replace("☆", "");
 
 		StringBuilder sb = new StringBuilder(text.Length + 64);
 		foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
