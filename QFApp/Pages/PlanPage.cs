@@ -313,7 +313,7 @@ public class PlanPage : ContentPage
 			Margin = new Thickness(0, 30, 0, 0)
 		};
 		_ops.Children.Add(_emptyHint);
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 300 });
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 460 });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);

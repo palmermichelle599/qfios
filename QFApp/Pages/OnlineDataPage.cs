@@ -93,7 +93,7 @@ public class OnlineDataPage : ContentPage
 
 		root.Children.Add(new Label { Text = "🔍 结果", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
 		root.Children.Add(_hint);
-		root.Children.Add(new ScrollView { Content = _out, HeightRequest = 320 });
+		root.Children.Add(new ScrollView { Content = _out, HeightRequest = 400 });
 		Content = new ScrollView { Content = root };
 	}
 

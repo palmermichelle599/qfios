@@ -197,7 +197,7 @@ public class RandomPage : ContentPage
 		outIn.Children.Add(_busy);
 		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_hint);
-		outIn.Children.Add(new ScrollView { Content = _out, HeightRequest = 330 });
+		outIn.Children.Add(new ScrollView { Content = _out, HeightRequest = 440 });
 		outBox.Content = outIn;
 		_outBox = outBox;
 		root.Children.Add(outBox);
