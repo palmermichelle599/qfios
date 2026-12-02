@@ -302,7 +302,7 @@ public class HomePage : ContentPage
 	{
 		Border b = new Border
 		{
-			BackgroundColor = special ? Theme.Gold : BallColor(n),
+			BackgroundColor = BallColor(n),
 			Stroke = Color.FromArgb("#FFFFFF"),
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 13 },
@@ -325,7 +325,7 @@ public class HomePage : ContentPage
 	{
 		Border b = new Border
 		{
-			BackgroundColor = special ? Theme.Gold : BallColor(n),
+			BackgroundColor = BallColor(n),
 			Stroke = special ? Color.FromArgb("#F6E6B4") : Color.FromArgb("#FFFFFF"),
 			StrokeThickness = 2,
 			StrokeShape = new RoundRectangle { CornerRadius = 18 },
