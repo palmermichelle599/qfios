@@ -43,7 +43,7 @@ public class VerifyPage : ContentPage
 	private readonly Entry _paramA = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Entry _paramB = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _func = new Picker { Title = "功能选择", WidthRequest = 130 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
@@ -352,7 +352,7 @@ public class VerifyPage : ContentPage
 
 		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = "共验证 " + list.Count + " 条公式，耗时 " + sw.ElapsedMilliseconds + " 毫秒";
-		_out.Text = sb.ToString();
+		ResultPanel.Set(_out, sb.ToString());
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()

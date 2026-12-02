@@ -27,7 +27,7 @@ public class OnlineDataPage : ContentPage
 	private readonly Entry _to = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 56 };
 	private readonly Entry _add = new Entry { Text = "1", Keyboard = Keyboard.Numeric, WidthRequest = 56 };
 	private readonly Entry _mod = new Entry { Text = "49", Keyboard = Keyboard.Numeric, WidthRequest = 56 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _hint = new Label { FontSize = 12, TextColor = SubColor };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly Button _read;
@@ -163,7 +163,7 @@ public class OnlineDataPage : ContentPage
 		}
 		sb.Append("\n号码序：\n");
 		for (int n = 1; n <= 49; n++) if (cnt[n] > 0) sb.Append(n.ToString("00")).Append(':').Append(cnt[n]).Append(' ');
-		_out.Text = sb.ToString();
+		ResultPanel.Set(_out, sb.ToString());
 		_hint.Text = "统计完成";
 	}
 

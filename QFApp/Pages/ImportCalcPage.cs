@@ -27,7 +27,7 @@ public class ImportCalcPage : ContentPage
 		FontSize = 12,
 		BackgroundColor = Colors.White
 	};
-	private readonly Label _out = new Label { FontSize = 13, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 13, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
 
 	public ImportCalcPage(DrawInput draw)
@@ -141,6 +141,6 @@ public class ImportCalcPage : ContentPage
 				+ "期 落球第6个平码 = " + target.ToString("00") + " → 〖" + sel[target] + "次〗");
 		}
 
-		_out.Text = sb.ToString();
+		ResultPanel.Set(_out, sb.ToString());
 	}
 }

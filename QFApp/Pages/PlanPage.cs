@@ -36,7 +36,7 @@ public class PlanPage : ContentPage
 	};
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 0 };
 	private readonly VerticalStackLayout _ops = new VerticalStackLayout { Spacing = 8 };
-	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[4];
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
@@ -248,6 +248,57 @@ public class PlanPage : ContentPage
 		clear.Clicked += delegate { _result.Text = ""; };
 		op3.Add(clear, 2, 0);
 		_ops.Children.Add(op3);
+
+		HorizontalStackLayout shareRow = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End };
+		Button copyRes = new Button
+		{
+			Text = "📋 复制结果",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = Color.FromArgb("#1F2A36")
+		};
+		copyRes.Clicked += async delegate
+		{
+			try
+			{
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(ResultPanel.RawText(_result));
+				await DisplayAlert("已复制", "方案结果已复制。", "好");
+			}
+			catch (Exception ex)
+			{
+				await DisplayAlert("复制失败", ex.Message, "好");
+			}
+		};
+		shareRow.Children.Add(copyRes);
+		Button shareRes = new Button
+		{
+			Text = "📤 分享",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		shareRes.Clicked += async delegate
+		{
+			try
+			{
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+					new Microsoft.Maui.ApplicationModel.DataTransfer.ShareTextRequest
+					{
+						Text = ResultPanel.RawText(_result),
+						Title = "方案结果"
+					});
+			}
+			catch (Exception ex)
+			{
+				await DisplayAlert("分享失败", ex.Message, "好");
+			}
+		};
+		shareRow.Children.Add(shareRes);
+		_ops.Children.Add(shareRow);
 
 		_progress.IsVisible = false;
 		_ops.Children.Add(_progress);
@@ -1182,7 +1233,7 @@ public class PlanPage : ContentPage
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
 		}
-		_result.Text = "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + outp;
+		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + ResultFormat.Tidy(outp));
 	}
 
 	private static string StepNote(FanFile.Step st)

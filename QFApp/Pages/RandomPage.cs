@@ -55,7 +55,7 @@ public class RandomPage : ContentPage
 	private readonly Entry _left = new Entry { Text = "4", Keyboard = Keyboard.Numeric, WidthRequest = 42 };
 	private readonly Entry _right = new Entry { Text = "4", Keyboard = Keyboard.Numeric, WidthRequest = 42 };
 	private readonly Picker _func = new Picker { Title = "功能选择" };
-	private readonly Label _out = new Label { FontSize = 11, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 11, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
@@ -352,7 +352,7 @@ public class RandomPage : ContentPage
 		if (string.IsNullOrEmpty(outp)) outp = "该功能没有输出。";
 		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = func + " · 耗时 " + sw.ElapsedMilliseconds + " 毫秒";
-		_out.Text = outp;
+		ResultPanel.Set(_out, outp);
 	}
 
 	private async System.Threading.Tasks.Task SaveAsync()

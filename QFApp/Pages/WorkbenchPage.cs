@@ -70,7 +70,7 @@ public class WorkbenchPage : ContentPage
 	private static int s_mod = 49;
 	private static int s_dir = 6;   // 计算方向：0..5 平码一~六，6 特别号
 	private readonly Picker _dir = new Picker { Title = "计算方向", WidthRequest = 110 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
 	/// <summary>从公式库导入的公式（窗口1 用；非空时查询只算这些，不再用参数池）。</summary>
 	private string _imported = "";
@@ -555,7 +555,7 @@ public class WorkbenchPage : ContentPage
 				await SaveToLibAsync();
 				break;
 			case "清除结果":
-				_out.Text = "";
+				ResultPanel.Set(_out, "");
 				break;
 		}
 	}
@@ -745,13 +745,13 @@ public class WorkbenchPage : ContentPage
 		// 一定要丢到后台线程：查询组合量可达千万级，跑在 UI 线程上就是「卡死」。
 		if (XyFuncRegistry.Has(funcPickerName))
 		{
-			_out.Text = "计算中…";
+			ResultPanel.Set(_out, "计算中…");
 			ShowBusy(true);
 			BeginProgress();
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
-				_out.Text = outp;
+				ResultPanel.Set(_out, ResultFormat.Tidy(outp));
 			}
 			finally
 			{
@@ -765,7 +765,7 @@ public class WorkbenchPage : ContentPage
 		string textOut = TryTextFunc(funcPickerName, b);
 		if (textOut != null)
 		{
-			_out.Text = textOut;
+			ResultPanel.Set(_out, ResultFormat.Tidy(textOut));
 			return;
 		}
 
@@ -780,7 +780,7 @@ public class WorkbenchPage : ContentPage
 		string note;
 		List<FormulaParser.Formula> formulas = ResolveFormulas(out note);
 
-		_out.Text = "计算中…";
+		ResultPanel.Set(_out, "计算中…");
 		ShowBusy(true);
 		BeginProgress();
 		Task<string> work = Task.Run(delegate
@@ -809,12 +809,12 @@ public class WorkbenchPage : ContentPage
 		{
 			EndProgress();
 			ShowBusy(false);
-			_out.Text = "计算超过 180 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。";
+			ResultPanel.Set(_out, "计算超过 180 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。");
 			return;
 		}
 		EndProgress();
 		ShowBusy(false);
-		_out.Text = work.Result;
+		ResultPanel.Set(_out, ResultFormat.Tidy(work.Result));
 	}
 
 	/// <summary>计算转圈 + 进度条开关。</summary>

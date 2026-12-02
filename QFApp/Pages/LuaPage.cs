@@ -37,7 +37,7 @@ public class LuaPage : ContentPage
 	};
 	private readonly Label _lines = new Label { Text = "0行", FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Picker _func = new Picker { Title = "功能选择", WidthRequest = 150 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
@@ -267,7 +267,7 @@ public class LuaPage : ContentPage
 		}
 
 		_hint.Text = "执行 " + run + " 条，跳过 " + skip + " 条，出错 " + fail + " 条";
-		_out.Text = sb.Length == 0 ? "脚本没有产生输出。" : sb.ToString();
+		ResultPanel.Set(_out, sb.Length == 0 ? "脚本没有产生输出。" : sb.ToString());
 	}
 
 	private static string Between(string s, string a, string b)

@@ -45,7 +45,7 @@ public class GroupPage : ContentPage
 	private readonly CheckBox _raw = new CheckBox();
 	private readonly CheckBox _extract = new CheckBox { IsChecked = true };
 	private readonly CheckBox _summary = new CheckBox();
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
@@ -329,7 +329,7 @@ public class GroupPage : ContentPage
 		sw.Stop();
 		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = func + " · 耗时 " + sw.ElapsedMilliseconds + " 毫秒";
-		_out.Text = outp;
+		ResultPanel.Set(_out, ResultFormat.Tidy(outp));
 	}
 
 	private async System.Threading.Tasks.Task ShowInputMenu()

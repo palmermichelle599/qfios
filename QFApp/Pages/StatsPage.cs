@@ -37,7 +37,7 @@ public class StatsPage : ContentPage
 	private readonly Picker _func = new Picker { Title = "功能选择", WidthRequest = 150 };
 	private readonly Entry _paramA = new Entry { Text = "", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Entry _paramB = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
@@ -363,7 +363,7 @@ public class StatsPage : ContentPage
 		sw.Stop();
 		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = func + " · 耗时 " + sw.ElapsedMilliseconds + " 毫秒";
-		_out.Text = outp;
+		ResultPanel.Set(_out, ResultFormat.Tidy(outp));
 	}
 
 	private async System.Threading.Tasks.Task ShowInputMenu()

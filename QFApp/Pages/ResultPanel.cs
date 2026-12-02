@@ -26,7 +26,57 @@ internal static class ResultPanel
 	private static readonly Dictionary<Label, string> Raw = new Dictionary<Label, string>();
 	private static readonly Dictionary<Label, string> LastRendered = new Dictionary<Label, string>();
 
-	/// <summary>菜单打开时刷新原始文本（页面刚算完会改写 Text）。</summary>
+	/// <summary>取回结果原文（Label 用 FormattedText 上色后 Text 可能为空）。</summary>
+	public static string RawText(Label body)
+	{
+		return body == null ? "" : RawOf(body);
+	}
+
+	/// <summary>把结果文本放进 Label：★ 红色、☆ 蓝色（五角星也带颜色）。</summary>
+	public static void Set(Label body, string text)
+	{
+		if (body == null) return;
+		string t = text ?? "";
+		Raw[body] = t;
+		LastRendered[body] = t;
+		body.FormattedText = BuildColored(t);
+	}
+
+	/// <summary>按 ★/☆ 切段，星号用彩色 Span，其余保持正文色。</summary>
+	private static FormattedString BuildColored(string text)
+	{
+		FormattedString fs = new FormattedString();
+		if (string.IsNullOrEmpty(text)) return fs;
+		StringBuilder buf = new StringBuilder();
+		Color normal = Color.FromArgb("#1F2A36");
+		Color starFull = Color.FromArgb("#E5484D");   // ★ 开出的特码：红
+		Color starHollow = Color.FromArgb("#2F6BFF"); // ☆ 开出的平码：蓝
+		foreach (char ch in text)
+		{
+			if (ch == '★' || ch == '☆')
+			{
+				if (buf.Length > 0)
+				{
+					fs.Spans.Add(new Span { Text = buf.ToString(), TextColor = normal, FontSize = 13 });
+					buf.Length = 0;
+				}
+				fs.Spans.Add(new Span
+				{
+					Text = ch.ToString(),
+					TextColor = ch == '★' ? starFull : starHollow,
+					FontAttributes = FontAttributes.Bold,
+					FontSize = 15,
+					LineHeight = 1.35
+				});
+			}
+			else
+			{
+				buf.Append(ch);
+			}
+		}
+		if (buf.Length > 0) fs.Spans.Add(new Span { Text = buf.ToString(), TextColor = normal, FontSize = 13 });
+		return fs;
+	}
 	private static string RawOf(Label body)
 	{
 		string cur = body == null ? "" : (body.Text ?? "");
@@ -175,12 +225,23 @@ internal static class ResultPanel
 			case "复制全部":
 				try
 				{
-					await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(body.Text ?? "");
+					await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(RawOf(body));
 					await page.DisplayAlert("已复制", "结果已复制到剪贴板。", "好");
 				}
 				catch (Exception ex)
 				{
 					await page.DisplayAlert("复制失败", ex.Message, "好");
+				}
+				break;
+			case "分享到…":
+				try
+				{
+					await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+						new Microsoft.Maui.ApplicationModel.DataTransfer.ShareTextRequest { Text = RawOf(body), Title = title ?? "分享结果" });
+				}
+				catch (Exception ex)
+				{
+					await page.DisplayAlert("分享失败", ex.Message, "好");
 				}
 				break;
 			case "另存为":

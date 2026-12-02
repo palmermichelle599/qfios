@@ -44,7 +44,7 @@ public class BatchPage : ContentPage
 	private readonly Entry _excludeN = new Entry { Text = "5", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
 	private readonly Entry _group = new Entry { Text = "1", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
 	private readonly Entry _op = new Entry { Text = "0", Keyboard = Keyboard.Numeric, WidthRequest = 50 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
@@ -340,7 +340,7 @@ public class BatchPage : ContentPage
 		sw.Stop();
 		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = "共 " + list.Count + " 条公式，耗时 " + sw.ElapsedMilliseconds + " 毫秒";
-		_out.Text = outp;
+		ResultPanel.Set(_out, ResultFormat.Tidy(outp));
 	}
 
 	private string BuildTokens()

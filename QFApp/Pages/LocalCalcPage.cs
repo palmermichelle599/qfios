@@ -39,7 +39,7 @@ public class LocalCalcPage : ContentPage
 	{
 		FontSize = 14,
 		TextColor = TitleColor,
-		FontFamily = "Menlo",
+		FontFamily = "Menlo", LineHeight = 1.35,
 		LineBreakMode = LineBreakMode.WordWrap
 	};
 	private readonly Label _hint = new Label { FontSize = 12, TextColor = SubColor };
