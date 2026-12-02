@@ -72,6 +72,8 @@ public class WorkbenchPage : ContentPage
 	private readonly Picker _dir = new Picker { Title = "计算方向", WidthRequest = 110 };
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
+	/// <summary>从公式库导入的公式（窗口1 用；非空时查询只算这些，不再用参数池）。</summary>
+	private string _imported = "";
 
 	public WorkbenchPage(string mode)
 	{
@@ -242,7 +244,22 @@ public class WorkbenchPage : ContentPage
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
 		r3.Add(Field("查询期", _period), 0, 0);
-		r3.Add(Field("参数", _pickParams), 1, 0);
+		HorizontalStackLayout paramRow = new HorizontalStackLayout { Spacing = 4 };
+		paramRow.Children.Add(_pickParams);
+		Button impBtn = new Button
+		{
+			Text = "📥导入",
+			FontSize = 12,
+			WidthRequest = 66,
+			HeightRequest = 34,
+			Padding = new Thickness(0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF4FF"),
+			TextColor = Color.FromArgb("#1E4FD8")
+		};
+		impBtn.Clicked += delegate { _ = ImportFormulasAsync(); };
+		paramRow.Children.Add(impBtn);
+		r3.Add(Field("参数", paramRow), 1, 0);
 		r3.Add(Field("项数", _terms), 2, 0);
 		form.Children.Add(r3);
 
@@ -667,7 +684,7 @@ public class WorkbenchPage : ContentPage
 
 	private List<FormulaParser.Formula> ResolveFormulas(out string note)
 	{
-		string text = "";
+		string text = _imported ?? "";
 		if (!string.IsNullOrEmpty(text) && text.Trim().Length > 0)
 		{
 			int bad;
@@ -694,6 +711,23 @@ public class WorkbenchPage : ContentPage
 		}
 		note = "参数池 " + terms + " 项组合 " + pool.Count + " 条（" + ParamPool.Count + " 个参数）";
 		return pool;
+	}
+
+	/// <summary>窗口1 的「导入公式」：从公式库读一批公式，本次查询只算这些。</summary>
+	private async Task ImportFormulasAsync()
+	{
+		string pick = await DisplayActionSheetAsync("导入公式", "取消", null, "从公式库导入", "清除导入");
+		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+		if (pick == "清除导入")
+		{
+			_imported = "";
+			_funcNote.Text = "已清除导入：查询改用参数池组合";
+			return;
+		}
+		string text = await LibraryPicker.PickTextAsync(this, "导入公式库（公式查询）");
+		if (string.IsNullOrWhiteSpace(text)) return;
+		_imported = text;
+		_funcNote.Text = "已导入 " + FormulaLibrary.CountLines(text) + " 条公式：本次查询只算这些（参数池不生效）";
 	}
 
 	private async Task ComputeAsync()
@@ -905,7 +939,7 @@ public class WorkbenchPage : ContentPage
 
 		XyFuncContext ctx = new XyFuncContext
 		{
-			Input = "",
+			Input = _imported ?? "",
 			Rows = rows,
 			EndIndex = Math.Max(0, Math.Min(to, rows.Count - 1)),
 			Terms = Math.Max(0, to - from + 1),

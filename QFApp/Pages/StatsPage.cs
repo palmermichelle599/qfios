@@ -55,9 +55,10 @@ public class StatsPage : ContentPage
 		// 属性输入框
 		Border inBox = Card();
 		VerticalStackLayout inIn = new VerticalStackLayout { Spacing = 6 };
-		Grid inHead = Head("📄 属性输入框", out Button inEx, out Button inMore);
+		Grid inHead = Head("📄 属性输入框", out Button inImp, out Button inEx, out Button inMore);
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 200 ? 110 : 320; };
 		inMore.Clicked += delegate { _ = ShowInputMenu(); };
+		inImp.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "导入（号码统计）"); };
 		inIn.Children.Add(inHead);
 		inIn.Children.Add(_input);
 		inBox.Content = inIn;
@@ -237,20 +238,31 @@ public class StatsPage : ContentPage
 
 	private static Grid Head(string title, out Button expand, out Button more)
 	{
+		Button imp;
+		Grid g = Head(title, out imp, out expand, out more);
+		imp.IsVisible = false;   // 结果框不需要导入
+		return g;
+	}
+
+	private static Grid Head(string title, out Button import, out Button expand, out Button more)
+	{
 		Grid g = new Grid
 		{
 			ColumnDefinitions =
 			{
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
 		g.Add(new Label { Text = title, FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		import = new Button { Text = "📥导入", FontSize = 12, WidthRequest = 66, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
 		expand = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		more = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		g.Add(expand, 1, 0);
-		g.Add(more, 2, 0);
+		g.Add(import, 1, 0);
+		g.Add(expand, 2, 0);
+		g.Add(more, 3, 0);
 		return g;
 	}
 
@@ -356,8 +368,20 @@ public class StatsPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("属性输入框", "取消", null, "清空");
+		string pick = await DisplayActionSheet("属性输入框", "取消", null,
+			"导入（公式库文件）", "导入（文件夹）", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
+		else if (pick == "导入（公式库文件）") await LibraryPicker.PickFileAsync(this, _input, "从公式库导入（号码统计）");
+		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（号码统计）");
+		else if (pick == "粘贴")
+		{
+			try
+			{
+				string clip = await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.GetTextAsync();
+				if (!string.IsNullOrEmpty(clip)) _input.Text = (_input.Text ?? "") + clip;
+			}
+			catch { }
+		}
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()

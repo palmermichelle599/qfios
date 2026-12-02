@@ -61,17 +61,21 @@ public class SynthPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
 		inHead.Add(new Label { Text = "📄 综合输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		inHead.Add(_lines, 1, 0);
+		Button inImp = new Button { Text = "📥导入", FontSize = 12, WidthRequest = 66, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
+		inImp.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "导入（结果综合）"); };
+		inHead.Add(inImp, 2, 0);
 		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 220 ? 150 : 340; };
-		inHead.Add(inEx, 2, 0);
+		inHead.Add(inEx, 3, 0);
 		Button inMore = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inMore.Clicked += delegate { _ = ShowInputMenu(); };
-		inHead.Add(inMore, 3, 0);
+		inHead.Add(inMore, 4, 0);
 		inIn.Children.Add(inHead);
 		inIn.Children.Add(_input);
 		inBox.Content = inIn;
@@ -321,8 +325,20 @@ public class SynthPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("综合输入框", "取消", null, "清空");
+		string pick = await DisplayActionSheet("综合输入框", "取消", null,
+			"导入（公式库文件）", "导入（文件夹）", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
+		else if (pick == "导入（公式库文件）") await LibraryPicker.PickFileAsync(this, _input, "从公式库导入（结果综合）");
+		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（结果综合）");
+		else if (pick == "粘贴")
+		{
+			try
+			{
+				string clip = await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.GetTextAsync();
+				if (!string.IsNullOrEmpty(clip)) _input.Text = (_input.Text ?? "") + clip;
+			}
+			catch { }
+		}
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()
