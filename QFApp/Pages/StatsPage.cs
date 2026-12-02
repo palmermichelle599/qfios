@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -217,6 +217,7 @@ public class StatsPage : ContentPage
 			if (i < 0 || i == cur) return;
 			if (i == 1) { _ = Navigation.PushAsync(new VerifyPage()); return; }
 			if (i == 2) { _ = Navigation.PushAsync(new BatchPage()); return; }
+			if (i == 6) { _ = Navigation.PushAsync(new PlanPage()); return; }
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		return win;

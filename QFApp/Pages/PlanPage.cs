@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Graphics;
 using QFApp.Services;
 
@@ -37,7 +38,7 @@ public class PlanPage : ContentPage
 	private readonly VerticalStackLayout _ops = new VerticalStackLayout { Spacing = 8 };
 	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
-	private readonly Button[] _tabs = new Button[4];
+	private readonly Button[] _tabs = new Button[3];
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
 	private readonly Picker _dType = new Picker { Title = "步骤类型" };
@@ -58,6 +59,9 @@ public class PlanPage : ContentPage
 	private Button _execBtn;
 	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
+	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
+	private IDispatcherTimer _progTimer;
 	private bool _running;
 	private System.Threading.CancellationTokenSource _cts;
 
@@ -70,10 +74,44 @@ public class PlanPage : ContentPage
 		_busy.IsVisible = false;
 		_progress.IsVisible = false;
 		_result.Text = "已停止。";
+		EndProgress();
+	}
+
+	/// <summary>状态栏「开始时间(HH:mm:ss), 正进行N次计算...」——400ms 刷新，不阻塞 UI。</summary>
+	private void BeginProgress()
+	{
+		DateTime start = DateTime.Now;
+		_progText.IsVisible = true;
+		_progText.Text = "开始时间(" + start.ToString("HH:mm:ss") + "), 正进行0次计算...";
+		try
+		{
+			_progTimer = Dispatcher.CreateTimer();
+			_progTimer.Interval = TimeSpan.FromMilliseconds(400);
+			_progTimer.Tick += delegate { _progText.Text = XyProgress.Line(start); };
+			_progTimer.Start();
+		}
+		catch
+		{
+		}
+	}
+
+	private void EndProgress()
+	{
+		try
+		{
+			if (_progTimer != null)
+			{
+				_progTimer.Stop();
+				_progTimer = null;
+			}
+		}
+		catch
+		{
+		}
+		_progText.IsVisible = false;
 	}
 	private Label _emptyHint;
-	private string _rel = "";
-	private string _currentPath;
+	private string _rel = "";	private string _currentPath;
 	private FanFile _current;
 
 	public PlanPage()
@@ -101,9 +139,10 @@ public class PlanPage : ContentPage
 		root.Children.Add(flowBox);
 
 		// 页签
+		// 页签：方案运算已并进「设计」页，和桌面版一样设计/运行同一个窗口
 		Grid tabBar = new Grid { ColumnSpacing = 0 };
-		string[] tabNames = { "管理", "设计", "信息", "运算" };
-		for (int i = 0; i < 4; i++)
+		string[] tabNames = { "管理", "设计", "信息" };
+		for (int i = 0; i < tabNames.Length; i++)
 		{
 			tabBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 			int captured = i;
@@ -205,6 +244,7 @@ public class PlanPage : ContentPage
 
 		_progress.IsVisible = false;
 		_ops.Children.Add(_progress);
+		_ops.Children.Add(_progText);
 
 		_emptyHint = new Label
 		{
@@ -216,7 +256,6 @@ public class PlanPage : ContentPage
 		};
 		_ops.Children.Add(_emptyHint);
 		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 300 });
-		root.Children.Add(_ops);
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
@@ -266,7 +305,7 @@ public class PlanPage : ContentPage
 			_tabs[i].BackgroundColor = i == index ? Colors.White : Color.FromArgb("#EEF2F6");
 			_tabs[i].TextColor = i == index ? Color.FromArgb("#2F6BFF") : TitleColor;
 		}
-		_ops.IsVisible = index == 3;
+		_ops.IsVisible = index == 1;
 		_design.IsVisible = index == 1;
 		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
@@ -421,6 +460,17 @@ public class PlanPage : ContentPage
 		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
 		_dNum1.TextChanged += delegate { ApplyDesign(); };
 		_dNum2.TextChanged += delegate { ApplyDesign(); };
+
+		// 设计/运算合并：设计好步骤，往下滚就是同一个方案的运算区
+		_design.Children.Add(new Label
+		{
+			Text = "方案运算",
+			FontSize = 15,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = TitleColor,
+			Margin = new Thickness(0, 14, 0, 0)
+		});
+		_design.Children.Add(_ops);
 	}
 
 	private void FillActs()
@@ -775,6 +825,7 @@ public class PlanPage : ContentPage
 		_progress.Progress = 0.05;
 		if (_emptyHint != null) _emptyHint.IsVisible = false;
 		_result.Text = "计算中…（可点「停止」）";
+		BeginProgress();
 
 		Stopwatch sw = Stopwatch.StartNew();
 		string outp = "";
@@ -803,7 +854,7 @@ public class PlanPage : ContentPage
 				Rows = rows,
 				EndIndex = Math.Max(0, total - 1),
 				Terms = terms,
-				Dir = 6,
+				Dir = _opDir.SelectedIndex <= 0 ? 6 : _opDir.SelectedIndex - 1,
 				ParamAText = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""),
 			};
 
@@ -823,6 +874,7 @@ public class PlanPage : ContentPage
 		finally
 		{
 			sw.Stop();
+			EndProgress();
 			_running = false;
 			if (_execBtn != null) _execBtn.Text = "执行";
 			_busy.IsRunning = false;

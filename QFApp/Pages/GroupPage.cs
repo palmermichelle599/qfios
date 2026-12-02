@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -205,6 +205,7 @@ public class GroupPage : ContentPage
 			if (i == 2) { _ = Navigation.PushAsync(new BatchPage()); return; }
 			if (i == 3) { _ = Navigation.PushAsync(new StatsPage()); return; }
 			if (i == 4) { _ = Navigation.PushAsync(new SynthPage()); return; }
+			if (i == 6) { _ = Navigation.PushAsync(new PlanPage()); return; }
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		return win;

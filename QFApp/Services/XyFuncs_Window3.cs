@@ -70,10 +70,25 @@ internal static class XyGongshiIo
 	internal const int OffNumber = 114;
 	internal const int OffCount = 115;
 
-	/// <summary>数据根目录：AppDataDirectory\XY（原版的 %sXY）。</summary>
+	/// <summary>数据根目录：AppDataDirectory\XY（原版的 %sXY）。
+	/// 走 XyDirs，自检台用 RootOverride 指定临时目录时不依赖 MAUI 平台实现。</summary>
 	internal static string Root
 	{
-		get { return Path.Combine(FileSystem.AppDataDirectory, "XY"); }
+		get { return XyDirs.Root; }
+	}
+
+	/// <summary>AppDataDirectory（自检台用 RootOverride 时取它的上一级）。</summary>
+	internal static string AppDataRoot
+	{
+		get
+		{
+			if (XyDirs.RootOverride != null)
+			{
+				string up = Path.GetDirectoryName(XyDirs.Root);
+				return string.IsNullOrEmpty(up) ? XyDirs.Root : up;
+			}
+			return FileSystem.AppDataDirectory;
+		}
 	}
 
 	/// <summary>取（并创建）数据子目录。</summary>
@@ -104,7 +119,29 @@ internal static class XyGongshiIo
 		catch
 		{
 		}
-		return Path.Combine(FileSystem.AppDataDirectory, t);
+		// 桌面版方案里的 Windows 绝对路径（D:\六合公式库、C:\...\00001.txt）在手机上不存在，
+		// 按最后几级目录名映射到 App 的 XY 根下，方案才能原样跑。
+		string mapped = MapDesktopPath(t);
+		if (mapped.Length > 0) return mapped;
+		return Path.Combine(AppDataRoot, t);
+	}
+
+	/// <summary>D:\a\b.txt → {XY根}\a\b.txt；同级目录存在时仍用原路径（桌面调试）。</summary>
+	internal static string MapDesktopPath(string s)
+	{
+		if (string.IsNullOrEmpty(s) || s.Length < 3) return "";
+		if (!char.IsLetter(s[0]) || s[1] != ':') return "";
+		if (s[2] != '\\' && s[2] != '/') return "";
+		try
+		{
+			if (File.Exists(s) || Directory.Exists(s)) return s;
+		}
+		catch
+		{
+		}
+		string rest = s.Substring(3).Replace('\\', '/').Trim('/');
+		if (rest.Length == 0) return "";
+		return Path.Combine(Root, rest.Replace('/', Path.DirectorySeparatorChar));
 	}
 
 	internal static bool LooksLikePath(string s)

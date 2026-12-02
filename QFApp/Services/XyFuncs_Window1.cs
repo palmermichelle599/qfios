@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -190,6 +190,11 @@ internal sealed class W1P
 				case "保存公式": p.SaveFormula = true; break;
 				case "专用格式": p.SaveZy = true; break;
 				case "无连中": p.NoLianZhong = true; break;
+				case "阶段":
+					// 界面「阶段：连准/连错」——只影响一级段的连对/连错方向
+					p.Cuo0 = (val == "连错" || val == "错");
+					break;
+				case "阶段期数": p.Thr[1] = Clamp(ToInt(val, p.Thr[1]), 0, 100); break;
 				case "连错":
 				{
 					if (val.Length == 0)
@@ -327,8 +332,11 @@ internal sealed class W1P
 				case 20:
 					sb.Append(Thr[1]).Append("期最大连中").Append(Thr[2]).Append("期再连对").Append(Thr[3]).Append("期的");
 					break;
-				default:
+				case 21:
 					sb.Append(Thr[1]).Append("期最大连错").Append(Thr[2]).Append("期再连错").Append(Thr[3]).Append("期的");
+					break;
+				// 22 = 未筛选的顺序全公式集：不加「X期…」阶段文案（原来会误落到 default 变成 20/21 的说明）
+				default:
 					break;
 			}
 		}
@@ -718,6 +726,7 @@ internal static class W1Kit
 				f.Number = consts[ci];
 				f.Sort = d.P.Sort;
 				f.Type = d.P.Type;
+				XyProgress.Bump();   // 状态栏「正进行 N 次计算」
 				yield return f;
 
 				// 原版累加：从最后一位递减，越界则回起点并向高位借位
@@ -1219,8 +1228,11 @@ internal static class W1Run
 
 		StringBuilder sb = new StringBuilder();
 		int blocks = 0;
-		for (int p = from; p <= end && blocks < 30; p++)
+		XyProgress.Begin();
+		try
 		{
+			for (int p = from; p <= end && blocks < 30; p++)
+			{
 			XyFuncContext sub = new XyFuncContext
 			{
 				Input = ctx.Input,
@@ -1241,6 +1253,11 @@ internal static class W1Run
 			sb.Append(ChaXun(sub, mode));
 			if (p < end) sb.Append("\r\n");
 			blocks++;
+			}
+		}
+		finally
+		{
+			XyProgress.End();
 		}
 		if (blocks == 0) return "期数不够，无法查询。";
 		return sb.ToString();
@@ -1277,6 +1294,7 @@ internal static class W1Run
 		StringBuilder saveText = new StringBuilder();
 		int valid = 0;
 		int shown = 0;
+		const int MaxListLines = 2000;
 		HashSet<string> same = new HashSet<string>();
 		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 400000;
 
@@ -1309,9 +1327,12 @@ internal static class W1Run
 			{
 				cnt[value]++;
 			}
-			// 用户要求：无论「公式显示和保存」怎么选，所有符合条件的公式都要列出来
-			formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
-			shown++;
+			// 所有符合条件的公式都参与统计；结果框只列前 2000 条，避免几十万行文本把界面拖死
+			if (shown < MaxListLines)
+			{
+				formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
+				shown++;
+			}
 			if (d.P.SaveFormula) saveText.Append(W1Kit.SaveLine(d, f, d.P.Pos)).Append('\n');
 		}
 

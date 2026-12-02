@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -147,6 +147,8 @@ public static class XyFuncRegistry
 		}
 		catch (Exception ex)
 		{
+			// 自检台要看完整堆栈时设 QFAPP_DIAG=1（界面上仍然只显示一行原因）
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1") throw;
 			return "执行出错：" + ex.GetType().Name + " " + ex.Message;
 		}
 	}
@@ -160,5 +162,58 @@ public static class XyFuncRegistry
 			list.Sort(StringComparer.Ordinal);
 			return list.ToArray();
 		}
+	}
+}
+
+/// <summary>
+/// 计算进度（原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」）。
+/// 内核每枚举一条候选公式就 Bump 一次，界面用定时器读 Count 显示，不碰 UI 线程。
+/// 支持嵌套（极限/目录循环会多次进入查询），最外层 Begin 才清零。
+/// </summary>
+public static class XyProgress
+{
+	private static long _count;
+	private static int _depth;
+	private static int _running;
+	private static readonly object Gate = new object();
+	private static DateTime _start = DateTime.Now;
+
+	public static bool Running { get { return System.Threading.Volatile.Read(ref _running) == 1; } }
+	public static long Count { get { return System.Threading.Interlocked.Read(ref _count); } }
+	public static DateTime StartTime { get { return _start; } }
+
+	public static void Begin()
+	{
+		lock (Gate)
+		{
+			if (_depth == 0)
+			{
+				System.Threading.Interlocked.Exchange(ref _count, 0);
+				_start = DateTime.Now;
+			}
+			_depth++;
+			System.Threading.Volatile.Write(ref _running, 1);
+		}
+	}
+
+	public static void End()
+	{
+		lock (Gate)
+		{
+			if (_depth > 0) _depth--;
+			if (_depth == 0) System.Threading.Volatile.Write(ref _running, 0);
+		}
+	}
+
+	/// <summary>内核里每算一条候选就调一次（Interlocked，开销可忽略）。</summary>
+	public static void Bump(long n = 1)
+	{
+		System.Threading.Interlocked.Add(ref _count, n);
+	}
+
+	/// <summary>状态栏一行文字（界面每 400ms 取一次）。</summary>
+	public static string Line(DateTime start)
+	{
+		return "开始时间(" + start.ToString("HH:mm:ss") + "), 正进行" + Count + "次计算...";
 	}
 }

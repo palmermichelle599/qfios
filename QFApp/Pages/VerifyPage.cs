@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -71,6 +71,7 @@ public class VerifyPage : ContentPage
 		{
 			int i = win.SelectedIndex;
 			if (i == 1 || i < 0) return;
+			if (i == 6) { _ = Navigation.PushAsync(new PlanPage()); return; }
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		root.Children.Add(win);

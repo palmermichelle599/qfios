@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -161,11 +161,10 @@ public class HomePage : ContentPage
 		root.Children.Add(Row("📅", "分组功能", "窗口6 · 公式分组 / 同位提取", delegate { _ = Navigation.PushAsync(new GroupPage()); }));
 
 		root.Children.Add(Section("方案与公式"));
-		root.Children.Add(Row("📐", "方案设计", "窗口7 · 方案文件（XY/方案组）", delegate
+		root.Children.Add(Row("📐", "方案设计", "窗口7 · 管理 / 设计 / 信息 · 方案运算（同一个窗口）", delegate
 		{
-			_ = Navigation.PushAsync(new FolderPage("方案组", "方案组"));
+			_ = Navigation.PushAsync(new PlanPage());
 		}));
-		root.Children.Add(Row("🛠", "方案运算", "窗口7 · 按 .fan 逐步执行 / 目录连算", delegate { Open("fangan"); }));
 		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { _ = Navigation.PushAsync(new RandomPage()); }));
 		root.Children.Add(Row("📜", "方案脚本", "窗口9 · 脚本编辑与执行", delegate { _ = Navigation.PushAsync(new LuaPage()); }));
 

@@ -1083,6 +1083,8 @@ internal static class XyFanStepExec
 		return head.IndexOf("文件不存在", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("参数A 里填公式库文件路径", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("目录不存在", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("目录建不了", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("写入失败", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("列目录失败", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("列文件失败", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("执行出错：", StringComparison.Ordinal) >= 0

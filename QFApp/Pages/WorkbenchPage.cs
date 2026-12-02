@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Layouts;
 using Microsoft.Maui.Graphics;
 using QFApp.Services;
@@ -44,6 +45,9 @@ public class WorkbenchPage : ContentPage
 	private static int s_displayMode = 0;
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
+	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
+	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
+	private IDispatcherTimer _progTimer;
 	private readonly Entry _termsN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 80 };
 	private readonly Entry _groupSize = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
 	private readonly Entry _minCount = new Entry { Text = "3", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
@@ -66,13 +70,6 @@ public class WorkbenchPage : ContentPage
 	private static int s_mod = 49;
 	private static int s_dir = 6;   // 计算方向：0..5 平码一~六，6 特别号
 	private readonly Picker _dir = new Picker { Title = "计算方向", WidthRequest = 110 };
-	private readonly Editor _formulas = new Editor
-	{
-		Placeholder = "可选：粘贴公式（每行一条）。留空=用内置全库公式",
-		HeightRequest = 110,
-		FontSize = 12,
-		BackgroundColor = Colors.White
-	};
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
 
@@ -209,6 +206,7 @@ public class WorkbenchPage : ContentPage
 			if (modes[i] == "stats") { _ = Navigation.PushAsync(new StatsPage()); return; }
 			if (modes[i] == "synth") { _ = Navigation.PushAsync(new SynthPage()); return; }
 			if (modes[i] == "group") { _ = Navigation.PushAsync(new GroupPage()); return; }
+			if (i == 6) { _ = Navigation.PushAsync(new PlanPage()); return; }
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		root.Children.Add(win);
@@ -332,10 +330,6 @@ public class WorkbenchPage : ContentPage
 
 		form.Children.Add(_funcNote);
 
-		// ⑧ 公式输入（可选）
-		form.Children.Add(new Label { Text = "公式（留空则用参数池组合）", FontSize = 12, TextColor = SubColor });
-		form.Children.Add(_formulas);
-
 		box.Content = form;
 		_formHost = box;
 		root.Children.Add(box);
@@ -393,6 +387,7 @@ public class WorkbenchPage : ContentPage
 		outIn.Children.Add(outHead);
 		outIn.Children.Add(_busy);
 		outIn.Children.Add(_pbar);
+		outIn.Children.Add(_progText);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
 		_outHost = outBox;
@@ -672,7 +667,7 @@ public class WorkbenchPage : ContentPage
 
 	private List<FormulaParser.Formula> ResolveFormulas(out string note)
 	{
-		string text = _formulas.Text;
+		string text = "";
 		if (!string.IsNullOrEmpty(text) && text.Trim().Length > 0)
 		{
 			int bad;
@@ -729,10 +724,23 @@ public class WorkbenchPage : ContentPage
 		}
 		string funcPickerName = WindowSpec.CleanName(func);
 
-		// 原版功能注册表优先（按源码移植的实现），后面才是历史兜底
+		// 原版功能注册表优先（按源码移植的实现），后面才是历史兜底。
+		// 一定要丢到后台线程：查询组合量可达千万级，跑在 UI 线程上就是「卡死」。
 		if (XyFuncRegistry.Has(funcPickerName))
 		{
-			_out.Text = XyFuncRegistry.Run(funcPickerName, BuildContext(a, b, funcPickerName));
+			_out.Text = "计算中…";
+			ShowBusy(true);
+			BeginProgress();
+			try
+			{
+				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
+				_out.Text = outp;
+			}
+			finally
+			{
+				EndProgress();
+				ShowBusy(false);
+			}
 			return;
 		}
 
@@ -756,7 +764,8 @@ public class WorkbenchPage : ContentPage
 		List<FormulaParser.Formula> formulas = ResolveFormulas(out note);
 
 		_out.Text = "计算中…";
-		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
+		ShowBusy(true);
+		BeginProgress();
 		Task<string> work = Task.Run(delegate
 		{
 			switch (_mode)
@@ -778,15 +787,61 @@ public class WorkbenchPage : ContentPage
 		});
 
 		// 超时保护：窗口1/3 的组合量可能极大，跑太久不能让界面像卡死
-		Task done = await Task.WhenAny(work, Task.Delay(90000));
+		Task done = await Task.WhenAny(work, Task.Delay(180000));
 		if (done != (Task)work)
 		{
-			_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
-			_out.Text = "计算超过 90 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。";
+			EndProgress();
+			ShowBusy(false);
+			_out.Text = "计算超过 180 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。";
 			return;
 		}
-		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
+		EndProgress();
+		ShowBusy(false);
 		_out.Text = work.Result;
+	}
+
+	/// <summary>计算转圈 + 进度条开关。</summary>
+	private void ShowBusy(bool on)
+	{
+		_busy.IsRunning = on;
+		_busy.IsVisible = on;
+		_pbar.IsVisible = on;
+		_pbar.Progress = on ? 0.1 : 0;
+	}
+
+	/// <summary>状态栏「开始时间(HH:mm:ss), 正进行N次计算...」——400ms 刷新一次，不阻塞 UI。</summary>
+	private void BeginProgress()
+	{
+		DateTime start = DateTime.Now;
+		_progText.IsVisible = true;
+		_progText.Text = "开始时间(" + start.ToString("HH:mm:ss") + "), 正进行0次计算...";
+		try
+		{
+			_progTimer = Dispatcher.CreateTimer();
+			_progTimer.Interval = TimeSpan.FromMilliseconds(400);
+			_progTimer.Tick += delegate { _progText.Text = XyProgress.Line(start); };
+			_progTimer.Start();
+		}
+		catch
+		{
+			// 某些平台拿不到 Dispatcher 时退化为不刷新，不影响计算
+		}
+	}
+
+	private void EndProgress()
+	{
+		try
+		{
+			if (_progTimer != null)
+			{
+				_progTimer.Stop();
+				_progTimer = null;
+			}
+		}
+		catch
+		{
+		}
+		_progText.IsVisible = false;
 	}
 
 	private static int ParseIntAllowZero(string s)
@@ -840,12 +895,17 @@ public class WorkbenchPage : ContentPage
 		string pa = _paramA.Text ?? "";
 		if (_mode == "query")
 		{
-			pa = "显示=0;项数=" + (_terms.SelectedIndex + 1) + (_saveFormula.IsChecked ? ";保存公式" : "");
+			pa = "显示=0;项数=" + (_terms.SelectedIndex + 1)
+				+ ";阶段=" + (s_stageKind == 1 ? "连错" : "连准")
+				+ ";阶段期数=" + s_stageN
+				+ (_saveFormula.IsChecked ? ";保存公式" : "");
+			if (_excludeSame.IsChecked) pa += ";排除=" + ParseInt(_excludeN.Text, 10);
+			if (_limitFind.IsChecked) pa += ";只要=" + ParseInt(_findN.Text, 200);
 		}
 
 		XyFuncContext ctx = new XyFuncContext
 		{
-			Input = _formulas.Text ?? "",
+			Input = "",
 			Rows = rows,
 			EndIndex = Math.Max(0, Math.Min(to, rows.Count - 1)),
 			Terms = Math.Max(0, to - from + 1),
@@ -870,7 +930,7 @@ public class WorkbenchPage : ContentPage
 	/// </summary>
 	private string TryTextFunc(string func, int endIndex)
 	{
-		string input = _formulas.Text ?? "";
+		string input = "";
 		int cls = _class.SelectedIndex;
 		if (cls < 0 || cls >= XyClassValue.Count) cls = 0;
 		int year = (endIndex >= 0 && endIndex < DrawStore.Rows.Count)

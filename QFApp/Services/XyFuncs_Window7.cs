@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -503,6 +503,7 @@ internal sealed class XyFanRun
 	internal bool ComputeStep(XyFanStep step, XyFanStep parentTrue)
 	{
 		if (step == null) return false;
+		XyProgress.Bump();   // 方案运算的「正进行 N 次计算」按步骤计
 
 		// 超时保护：目录/数字循环套查询时可能跑很久，超时就中止并如实报告，
 		// 避免界面看起来「卡死」。
@@ -1240,6 +1241,7 @@ internal static class XyFanganOps
 		StringBuilder notes = new StringBuilder();
 		int okPeriods = 0;
 
+		XyProgress.Begin();
 		for (int pos = start; pos <= end && pos < (rows == null ? 0 : rows.Count); pos++)
 		{
 			run.Gaps.Clear();
@@ -1295,6 +1297,7 @@ internal static class XyFanganOps
 				last = cur;
 			}
 		}
+		XyProgress.End();
 
 		sb.Append('\n');
 		if (maxFenXi >= 0)
