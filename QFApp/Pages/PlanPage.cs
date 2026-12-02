@@ -493,9 +493,19 @@ public class PlanPage : ContentPage
 		string first = (_dType.Items[_dType.SelectedIndex] ?? "").Split(' ')[0];
 		int sub;
 		if (!int.TryParse(first, out sub)) return;
-		foreach (KeyValuePair<int, string> kv in FanNames.Actions)
+		if (sub == 7)
 		{
-			if (kv.Key / 1000 == sub) _dAct.Items.Add((kv.Key % 1000) + " " + kv.Value);
+			// 基本操作类：动作码单独存在 FanNames.BasicOps 里（原来只查 Actions，列表是空的）
+			List<KeyValuePair<int, string>> ops = new List<KeyValuePair<int, string>>(FanNames.BasicOps);
+			ops.Sort(delegate (KeyValuePair<int, string> a, KeyValuePair<int, string> b) { return a.Key.CompareTo(b.Key); });
+			foreach (KeyValuePair<int, string> kv in ops) _dAct.Items.Add(kv.Key + " " + kv.Value);
+		}
+		else
+		{
+			foreach (KeyValuePair<int, string> kv in FanNames.Actions)
+			{
+				if (kv.Key / 1000 == sub) _dAct.Items.Add((kv.Key % 1000) + " " + kv.Value);
+			}
 		}
 		if (_dAct.Items.Count == 0) _dAct.Items.Add("0 （无动作）");
 		_dAct.SelectedIndex = 0;
