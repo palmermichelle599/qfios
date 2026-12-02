@@ -195,6 +195,10 @@ public class HomePage : ContentPage
 		root.Children.Add(Row("📜", "方案脚本", "窗口9 · 脚本编辑与执行", delegate { _ = Navigation.PushAsync(new LuaPage()); }));
 
 		root.Children.Add(Section("数据与设置"));
+		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
+		{
+			_ = Navigation.PushAsync(new OnlineDataPage());
+		}));
 		root.Children.Add(Row("🎱", "开奖数据", "全部历史记录（只读）", delegate
 		{
 			_ = Navigation.PushAsync(new ListPage("开奖数据", HpgData.GroupRecord));
