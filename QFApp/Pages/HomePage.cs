@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -11,6 +11,7 @@ namespace QFApp.Pages;
 public class HomePage : ContentPage
 {
 	private readonly VerticalStackLayout _drawSlots = new VerticalStackLayout { Spacing = 0 };
+	private Button _switchBtn;
 	private readonly Label _drawTitle = new Label
 	{
 		Text = "正在加载开奖数据…",
@@ -105,6 +106,7 @@ public class HomePage : ContentPage
 			TextColor = Colors.White,
 			HorizontalOptions = LayoutOptions.Start
 		};
+		_switchBtn = switchBtn;
 		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Length); };
 		col.Children.Add(switchBtn);
 
@@ -134,11 +136,10 @@ public class HomePage : ContentPage
 	{
 		if (index < 0 || index >= DrawRepo.Types.Length) return;
 		DrawRepo.Current = index;
+		// 只换数据，不重建页面（重建会把已挂到界面上的控件再挂一次，导致异常/不能滑动）
 		await DrawStore.LoadAsync(true);
-		((Content as ScrollView)?.Content as VerticalStackLayout)?.Children.Clear();
-		// 简单起见：重建整个页面内容
-		Content = BuildRoot();
 		FillDraws();
+		if (_switchBtn != null) _switchBtn.Text = DrawRepo.Cur.Name + "  ⇄";
 	}
 
 	private VerticalStackLayout BuildRoot()
