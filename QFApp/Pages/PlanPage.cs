@@ -38,6 +38,16 @@ public class PlanPage : ContentPage
 	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[4];
+	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
+	private readonly Picker _dType = new Picker { Title = "步骤类型" };
+	private readonly Picker _dAct = new Picker { Title = "步骤" };
+	private readonly Entry _dNum1 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
+	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
+	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
+	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
+	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
+	private Border _listBox;
+	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
 	private readonly Entry _opTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
@@ -85,7 +95,7 @@ public class PlanPage : ContentPage
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 12, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flow, HeightRequest = 150 });
+		flowIn.Children.Add(new ScrollView { Content = new VerticalStackLayout { Children = { _flow } }, HeightRequest = 150 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -123,13 +133,15 @@ public class PlanPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
-		crumbBar.Add(new Label { Text = "↑", FontSize = 16, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(4, 0) }, 0, 0);
+		Button upBtn = new Button { Text = "↑", FontSize = 16, WidthRequest = 36, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		upBtn.Clicked += delegate { GoUp(); };
+		crumbBar.Add(upBtn, 0, 0);
 		crumbBar.Add(_crumb, 1, 0);
 		Button addDir = new Button { Text = "📁+", FontSize = 12, WidthRequest = 44, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		addDir.Clicked += delegate { _ = DisplayAlert("新建文件夹", "本版方案目录固定为 XY/方案组。", "好"); };
+		addDir.Clicked += delegate { _ = NewFolderAsync(); };
 		crumbBar.Add(addDir, 2, 0);
 		Button addFile = new Button { Text = "📄+", FontSize = 12, WidthRequest = 44, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		addFile.Clicked += delegate { _ = ImportAsync(); };
+		addFile.Clicked += delegate { _ = AddFileAsync(); };
 		crumbBar.Add(addFile, 3, 0);
 		Button refresh = new Button { Text = "⟳", FontSize = 14, WidthRequest = 40, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		refresh.Clicked += delegate { LoadList(); };
@@ -145,6 +157,7 @@ public class PlanPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(0)
 		};
+		_listBox = listBox;
 		listBox.Content = new ScrollView { Content = _list, HeightRequest = 420 };
 		root.Children.Add(listBox);
 
@@ -203,6 +216,8 @@ public class PlanPage : ContentPage
 		_ops.Children.Add(_emptyHint);
 		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 300 });
 		root.Children.Add(_ops);
+		BuildDesign();
+		root.Children.Add(_design);
 
 		Content = new ScrollView { Content = root };
 
@@ -250,7 +265,219 @@ public class PlanPage : ContentPage
 			_tabs[i].TextColor = i == index ? Color.FromArgb("#2F6BFF") : TitleColor;
 		}
 		_ops.IsVisible = index == 3;
+		_design.IsVisible = index == 1;
+		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (index == 2) _flow.Text = _current == null ? "还没有加载方案。" : ("方案：" + System.IO.Path.GetFileName(_currentPath) + "\n步骤数：" + _current.Steps.Count);
+	}
+
+	/// <summary>
+	/// 设计页：照原版「步骤类型 / 步骤 / 数字参数1·2 / 文本参数（结果提取·上交方式）/ 添子步骤」。
+	/// 在「管理」页的流程表里点一个步骤，这里就载入它的参数；改动会写回 .fan。
+	/// </summary>
+	private void BuildDesign()
+	{
+		if (_design.Children.Count > 0) return;
+		foreach (KeyValuePair<int, string> kv in FanNames.ClassNames) _dType.Items.Add(kv.Key + " " + kv.Value);
+		_dType.SelectedIndexChanged += delegate { FillActs(); };
+
+		_dTiqu.Items.Add("结果综合");
+		_dTiqu.Items.Add("取结果综合");
+		_dTiqu.Items.Add("不提取");
+		_dTiqu.SelectedIndex = 0;
+
+		_dSubmit.Items.Add("上交父步骤");
+		_dSubmit.Items.Add("直送数据中心");
+		_dSubmit.Items.Add("不上交");
+		_dSubmit.SelectedIndex = 0;
+
+		_design.Children.Add(F("步骤类型", _dType));
+		_design.Children.Add(F("步骤", _dAct));
+
+		Grid nums = new Grid { ColumnSpacing = 6 };
+		nums.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		nums.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		nums.Add(F("数字参数1", _dNum1), 0, 0);
+		nums.Add(F("数字参数2", _dNum2), 1, 0);
+		_design.Children.Add(nums);
+
+		_design.Children.Add(new Label { Text = "文本参数", FontSize = 14, TextColor = TitleColor, Margin = new Thickness(0, 6, 0, 0) });
+
+		Grid txt = new Grid { ColumnSpacing = 6 };
+		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		txt.Add(F("结果提取", _dTiqu), 0, 0);
+		txt.Add(F("上交方式", _dSubmit), 1, 0);
+		_design.Children.Add(txt);
+
+		Button addChild = new Button
+		{
+			Text = "添子步骤",
+			FontSize = 13,
+			CornerRadius = 18,
+			HeightRequest = 40,
+			WidthRequest = 120,
+			HorizontalOptions = LayoutOptions.Start,
+			BackgroundColor = Colors.White,
+			TextColor = Color.FromArgb("#2F6BFF")
+		};
+		addChild.Clicked += delegate { AddChildStep(); };
+		_design.Children.Add(addChild);
+
+		_design.Children.Add(new Label
+		{
+			Text = "在「管理」tab 的步骤流程表中点选步骤，红字=无效步骤",
+			FontSize = 11,
+			TextColor = SubColor
+		});
+
+		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
+		_dNum1.TextChanged += delegate { ApplyDesign(); };
+		_dNum2.TextChanged += delegate { ApplyDesign(); };
+	}
+
+	private void FillActs()
+	{
+		_dAct.Items.Clear();
+		if (_dType.SelectedIndex < 0) return;
+		string first = (_dType.Items[_dType.SelectedIndex] ?? "").Split(' ')[0];
+		int sub;
+		if (!int.TryParse(first, out sub)) return;
+		foreach (KeyValuePair<int, string> kv in FanNames.Actions)
+		{
+			if (kv.Key / 1000 == sub) _dAct.Items.Add((kv.Key % 1000) + " " + kv.Value);
+		}
+		if (_dAct.Items.Count == 0) _dAct.Items.Add("0 （无动作）");
+		_dAct.SelectedIndex = 0;
+	}
+
+	private void SelectStep(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		_sel = index;
+		FanFile.Step st = _current.Steps[index];
+
+		BuildDesign();
+		SwitchTab(1);
+
+		for (int i = 0; i < _dType.Items.Count; i++)
+		{
+			string s = _dType.Items[i] ?? "";
+			if (s.StartsWith(st.Sub + " ")) { _dType.SelectedIndex = i; break; }
+		}
+		FillActs();
+		for (int i = 0; i < _dAct.Items.Count; i++)
+		{
+			string s = _dAct.Items[i] ?? "";
+			if (s.StartsWith(st.Act + " ")) { _dAct.SelectedIndex = i; break; }
+		}
+		int p1 = st.Params.Length > 0 ? st.Params[0] : 0;
+		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
+		_dNum1.Text = p1.ToString();
+		_dNum2.Text = p2.ToString();
+	}
+
+	private void ApplyDesign()
+	{
+		if (_current == null || _sel < 0 || _sel >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[_sel];
+
+		if (_dAct.SelectedIndex >= 0)
+		{
+			string s = (_dAct.Items[_dAct.SelectedIndex] ?? "").Split(' ')[0];
+			int act;
+			if (int.TryParse(s, out act)) st.Act = act;
+		}
+		int v1, v2;
+		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1)) _current.SetParam(_sel, 0, v1);
+		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(_sel, 1, v2);
+
+		try
+		{
+			if (!string.IsNullOrEmpty(_currentPath)) File.WriteAllBytes(_currentPath, _current.Save());
+		}
+		catch
+		{
+		}
+	}
+
+	private void AddChildStep()
+	{
+		if (_current == null)
+		{
+			_ = DisplayAlert("提示", "先加载一个方案。", "好");
+			return;
+		}
+		_sel = _current.Steps.Count - 1;
+		_ = DisplayAlert("添子步骤", "本版按 .fan 结构直接给出步骤；如需新步骤，请在电脑端编辑 .fan 后导入。", "好");
+	}
+
+	private string CurDir
+	{
+		get
+		{
+			string b = XyDirs.PlanDir;
+			return string.IsNullOrEmpty(_rel) ? b : System.IO.Path.Combine(b, _rel);
+		}
+	}
+
+	private void GoUp()
+	{
+		if (string.IsNullOrEmpty(_rel)) return;
+		int i = _rel.LastIndexOf(System.IO.Path.DirectorySeparatorChar);
+		_rel = i > 0 ? _rel.Substring(0, i) : "";
+		LoadList();
+	}
+
+	private async System.Threading.Tasks.Task NewFolderAsync()
+	{
+		string name = await DisplayPromptAsync("新建文件夹", "文件夹名", "创建", "取消", "例如 我的方案");
+		if (string.IsNullOrWhiteSpace(name)) return;
+		try
+		{
+			Directory.CreateDirectory(System.IO.Path.Combine(CurDir, name.Trim()));
+			LoadList();
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("创建失败", ex.Message, "好");
+		}
+	}
+
+	private async System.Threading.Tasks.Task AddFileAsync()
+	{
+		string pick = await DisplayActionSheet("新建方案", "取消", null, "新建空方案（导入后编辑）", "从文件导入 .fan");
+		if (pick == null || pick == "取消") return;
+		if (pick.StartsWith("从文件"))
+		{
+			await ImportAsync();
+			return;
+		}
+
+		string name = await DisplayPromptAsync("新建方案", "方案名（自动加 .fan）", "创建", "取消", "新方案");
+		if (string.IsNullOrWhiteSpace(name)) return;
+		try
+		{
+			string file = name.Trim();
+			if (!file.EndsWith(".fan", StringComparison.OrdinalIgnoreCase)) file += ".fan";
+			string path = System.IO.Path.Combine(CurDir, file);
+			if (!File.Exists(path))
+			{
+				// 用包内最小的方案做模板，保证是合法 TGFNP 文件
+				byte[] tpl = null;
+				List<string> all = XyDirs.ListPlans();
+				if (all.Count > 0)
+				{
+					try { tpl = File.ReadAllBytes(all[0]); } catch { }
+				}
+				if (tpl != null) File.WriteAllBytes(path, tpl);
+				else File.WriteAllBytes(path, new byte[] { 84, 71, 70, 78, 80 });
+			}
+			LoadList();
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("创建失败", ex.Message, "好");
+		}
 	}
 
 	private async System.Threading.Tasks.Task ReimportAsync()

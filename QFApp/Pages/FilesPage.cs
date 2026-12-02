@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Maui;
@@ -47,7 +47,7 @@ public class FilesPage : ContentPage
 		};
 		top.Add(new Label { Text = "文件", FontSize = 18, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		Button addDir = new Button { Text = "📁＋", FontSize = 13, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		addDir.Clicked += delegate { _ = DisplayAlert("新建文件夹", "目录固定为 XY/方案组。", "好"); };
+		addDir.Clicked += delegate { _ = NewFolderAsync(); };
 		top.Add(addDir, 1, 0);
 		Button addFile = new Button { Text = "📄＋", FontSize = 13, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		addFile.Clicked += delegate { _ = ImportAsync(); };
@@ -85,6 +85,23 @@ public class FilesPage : ContentPage
 	{
 		base.OnAppearing();
 		Refresh();
+	}
+
+	private async System.Threading.Tasks.Task NewFolderAsync()
+	{
+		string name = await DisplayPromptAsync("新建文件夹", "文件夹名", "创建", "取消", "例如 我的方案");
+		if (string.IsNullOrWhiteSpace(name)) return;
+		try
+		{
+			string baseDir = BaseDir;
+			string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
+			Directory.CreateDirectory(System.IO.Path.Combine(dir, name.Trim()));
+			Refresh();
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("创建失败", ex.Message, "好");
+		}
 	}
 
 	private async System.Threading.Tasks.Task ImportAsync()
