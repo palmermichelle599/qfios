@@ -5,13 +5,13 @@ namespace QFApp.Services;
 /// <summary>
 /// 全局设计 token —— 换皮肤只改这一个文件。
 ///
-/// 配色取自 assets/qfxy.png（小波逍遥品牌图）：
+/// 配色取自 assets/qfxy.png（数据大师品牌图）：
 ///   玉绿球体  + 米金高光 + 深青细线 + 红/蓝/绿三色彩带（对应红波/蓝波/绿波）
 /// </summary>
 public static class Theme
 {
     /// <summary>应用显示名（改名只改这一处 + QFApp.csproj 的 ApplicationTitle）</summary>
-    public const string AppTitle = "小波逍遥";
+    public const string AppTitle = "数据大师";
     public const string AppSlogan = "本地离线计算 · 逍遥规则引擎";
 
     /// <summary>构建标记：每次出包改这里，界面和安装的包能对上号。</summary>

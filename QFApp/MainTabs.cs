@@ -8,7 +8,7 @@ using QFApp.Services;
 namespace QFApp;
 
 /// <summary>
-/// 底部三个页签（照小波逍遥）：小波逍遥 / 文件 / 关于。
+/// 底部三个页签（照数据大师）：数据大师 / 文件 / 关于。
 /// 「文件」放中间，方便管理 .fan 方案文件。
 /// </summary>
 public class MainTabs : TabbedPage
@@ -21,7 +21,7 @@ public class MainTabs : TabbedPage
 		UnselectedTabColor = Color.FromArgb("#8A97A5");
 		SelectedTabColor = Theme.Primary;
 
-		Children.Add(Nav(new HomePage(), "小波逍遥", "▦"));
+		Children.Add(Nav(new HomePage(), "数据大师", "▦"));
 		Children.Add(Nav(new FilesPage(), "文件", "📁"));
 		Children.Add(Nav(new AboutPage(), "关于", "ⓘ"));
 	}

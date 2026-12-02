@@ -10,9 +10,9 @@ using QFApp.Services;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 文件 —— 版式照小波逍遥：
+/// 文件 —— 版式照数据大师：
 ///   文件            [📁+] [📄+] [⤓]
-///   ↑  小波逍遥 / 方案组 / 各类 / 0循环操作   ⟳
+///   ↑  数据大师 / 方案组 / 各类 / 0循环操作   ⟳
 ///   [📄] 文件名.fan
 ///        2.4 KB
 /// </summary>
@@ -151,7 +151,7 @@ public class FilesPage : ContentPage
 		string baseDir = BaseDir;
 		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
 
-		_crumb.Text = "小波逍遥 / 方案组" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
+		_crumb.Text = "数据大师 / 方案组" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
 
 		if (!Directory.Exists(dir))
 		{

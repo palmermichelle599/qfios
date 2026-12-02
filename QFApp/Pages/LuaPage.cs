@@ -25,7 +25,7 @@ public class LuaPage : ContentPage
 	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
 
-	private const string Sample = "-- 小波逍遥 方案脚本\n-- 每行一条：打印(...) 或直接写已注册的功能名\n打印(\"开始\")\n方案计算\n";
+	private const string Sample = "-- 数据大师 方案脚本\n-- 每行一条：打印(...) 或直接写已注册的功能名\n打印(\"开始\")\n方案计算\n";
 
 	private readonly Editor _script = new Editor
 	{

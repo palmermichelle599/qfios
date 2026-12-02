@@ -16,7 +16,7 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
 
-    <ApplicationTitle>小波逍遥</ApplicationTitle>
+    <ApplicationTitle>数据大师</ApplicationTitle>
     <ApplicationId>com.palmermichelle599.qf</ApplicationId>
     <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>

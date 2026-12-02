@@ -53,14 +53,25 @@ public class SplashPage : ContentPage
 		root.Children.Add(new Grid { HeightRequest = 220, WidthRequest = 220, Children = { stack } });
 		root.Children.Add(new Label
 		{
-			Text = "小波逍遥",
+			Text = "数据大师",
 			FontSize = 20,
 			FontAttributes = FontAttributes.Bold,
 			TextColor = Color.FromArgb("#17786C"),
 			HorizontalOptions = LayoutOptions.Center,
 			Margin = new Thickness(0, 6, 0, 0)
 		});
-		Content = root;
+		Grid page = new Grid();
+		page.Children.Add(root);
+		page.Children.Add(new Label
+		{
+			Text = "数据大师启动中…",
+			FontSize = 13,
+			TextColor = Color.FromArgb("#8A97A5"),
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.End,
+			Margin = new Thickness(0, 0, 0, 64)
+		});
+		Content = page;
 	}
 
 	private static Image Piece(string file, double tx, double ty)

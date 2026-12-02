@@ -11,7 +11,7 @@ using QFApp.Services;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 开奖数据 —— 版式照小波逍遥：
+/// 开奖数据 —— 版式照数据大师：
 ///   ← 开奖数据            +   ⟳
 ///   [类型 ▾]  [年数 ▾]
 ///   ✔ 数据完整 · 共 N 期 · 最新 日期
