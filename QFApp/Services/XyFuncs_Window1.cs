@@ -652,6 +652,15 @@ internal static class W1Kit
 	public static string ValueName(int cls, int value, int year)
 	{
 		if (value <= 0) return "—";
+		// 尾数/合尾这类值名是「1尾…9尾,0尾」，不能退化成 01/02
+		switch (cls)
+		{
+			case 1: return value == 10 ? "0合尾" : value + "合尾";
+			case 4: return value == 10 ? "0尾" : value + "尾";
+			case 5: return value + "段";
+			case 8: return value == 5 ? "0头" : value + "头";
+			case 20: return value.ToString("00") + "合";
+		}
 		for (int n = 1; n <= 49; n++)
 		{
 			if (XyClassValue.Of(cls, n, year) == value) return XyClassValue.Describe(cls, n, year);
