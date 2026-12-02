@@ -97,6 +97,101 @@ internal static class FanTreeEdit
 		return true;
 	}
 
+	/// <summary>把一个 100 字节步骤记录插到指定步骤后面（同一个兄弟链里）。</summary>
+	public static bool InsertAfter(byte[] data, int index, byte[] record, out byte[] result, out int newIndex, out string error)
+	{
+		result = data;
+		newIndex = -1;
+		error = "";
+		if (data == null || record == null || record.Length != StepSize) { error = "记录长度不对"; return false; }
+		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
+		if (scheme.Root == null) { error = "步骤树读取失败：" + scheme.Error; return false; }
+		XyFanStep node = null;
+		foreach (XyFanStep s in scheme.Flat) if (s.Index == index) node = s;
+		if (node == null) { error = "找不到第 " + (index + 1) + " 个步骤"; return false; }
+
+		int stepOff = BitConverter.ToInt32(data, 44);
+		if (stepOff < 80 || stepOff >= data.Length) { error = "步骤区偏移无效"; return false; }
+
+		// 插在 node 的左子树之后：原来有右兄弟的话，新步骤的右子树指向它
+		int after = node.LChild != null ? SubtreeEnd(node.LChild) : node.Index;
+		int insertIndex = after + 1;
+		int insertOff = stepOff + insertIndex * StepSize;
+		if (insertOff > data.Length) { error = "步骤区越界"; return false; }
+
+		byte[] rec = (byte[])record.Clone();
+		WriteI32(rec, 12, node.RChild != null ? 1 : 0);   // 新步骤继承 node 的右兄弟
+
+		byte[] outData = new byte[data.Length + StepSize];
+		Array.Copy(data, 0, outData, 0, insertOff);
+		Array.Copy(rec, 0, outData, insertOff, StepSize);
+		Array.Copy(data, insertOff, outData, insertOff + StepSize, data.Length - insertOff);
+
+		WriteI32(outData, node.Offset + 12, 1);          // node 的右子树指向新步骤
+		int[] secOffsets = { 20, 28, 36 };
+		for (int i = 0; i < secOffsets.Length; i++)
+		{
+			int v = BitConverter.ToInt32(outData, secOffsets[i]);
+			if (v > 0) WriteI32(outData, secOffsets[i], v + StepSize);
+		}
+		result = outData;
+		newIndex = insertIndex;
+		return true;
+	}
+
+	/// <summary>删除一个「没有子步骤」的步骤。有子步骤时拒绝，避免丢数据。</summary>
+	public static bool Delete(byte[] data, int index, out byte[] result, out string error)
+	{
+		result = data;
+		error = "";
+		if (data == null) { error = "没有数据"; return false; }
+		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
+		if (scheme.Root == null) { error = "步骤树读取失败：" + scheme.Error; return false; }
+
+		XyFanStep node = null, parent = null, prev = null;
+		Walk(scheme.Root, null, null, index, ref node, ref parent, ref prev);
+		if (node == null) { error = "找不到第 " + (index + 1) + " 个步骤"; return false; }
+		if (node.LChild != null) { error = "这个步骤还有子步骤，先删子步骤再删它"; return false; }
+
+		int stepOff = BitConverter.ToInt32(data, 44);
+		if (stepOff < 80 || node.Offset < stepOff || node.Offset + StepSize > data.Length) { error = "步骤区偏移无效"; return false; }
+
+		byte[] outData = new byte[data.Length - StepSize];
+		Array.Copy(data, 0, outData, 0, node.Offset);
+		Array.Copy(data, node.Offset + StepSize, outData, node.Offset, data.Length - node.Offset - StepSize);
+
+		// 父/前一个兄弟改指向 node 的右兄弟（没有就置 0）
+		int follow = node.RChild != null ? 1 : 0;
+		if (prev != null) WriteI32(outData, prev.Offset + 12, follow);
+		else if (parent != null) WriteI32(outData, parent.Offset + 8, follow);
+
+		int[] secOffsets = { 20, 28, 36 };
+		for (int i = 0; i < secOffsets.Length; i++)
+		{
+			int v = BitConverter.ToInt32(outData, secOffsets[i]);
+			if (v > 0) WriteI32(outData, secOffsets[i], v - StepSize);
+		}
+		result = outData;
+		return true;
+	}
+
+	/// <summary>在树里找 index 对应的结点，同时带出父结点和前一个兄弟。</summary>
+	private static bool Walk(XyFanStep s, XyFanStep parent, XyFanStep prev, int index,
+		ref XyFanStep node, ref XyFanStep foundParent, ref XyFanStep foundPrev)
+	{
+		if (s == null) return false;
+		if (s.Index == index)
+		{
+			node = s;
+			foundParent = parent;
+			foundPrev = prev;
+			return true;
+		}
+		if (Walk(s.LChild, s, null, index, ref node, ref foundParent, ref foundPrev)) return true;
+		if (Walk(s.RChild, parent, s, index, ref node, ref foundParent, ref foundPrev)) return true;
+		return false;
+	}
+
 	private static int SubtreeEnd(XyFanStep s)
 	{
 		int end = s.Index;

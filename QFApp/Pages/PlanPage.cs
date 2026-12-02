@@ -48,6 +48,7 @@ public class PlanPage : ContentPage
 	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
 	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
 	private string[] _makeNames = new string[0];
+	private byte[] _copiedStep;
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
 	// 流程表每一行（点选后整行上蓝色，便于看出当前在改哪一步）
 	private readonly List<Border> _flowRows = new List<Border>();
@@ -464,7 +465,7 @@ public class PlanPage : ContentPage
 
 		_design.Children.Add(new Label
 		{
-			Text = "在「管理」tab 的步骤流程表中点选步骤，红字=无效步骤",
+			Text = "点选步骤回填参数，点步骤行右侧「⋮」弹出操作菜单（返回设置/复制/删除…）；红字=无效步骤",
 			FontSize = 11,
 			TextColor = SubColor
 		});
@@ -823,6 +824,185 @@ public class PlanPage : ContentPage
 		return row;
 	}
 
+	/// <summary>步骤行右侧 ⋮：返回设置 / 详细设置 / 增删步骤等（对应桌面版长按菜单）。</summary>
+	private async System.Threading.Tasks.Task ShowStepMenu(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		_sel = index;
+		string pick = await DisplayActionSheet("步骤操作（第 " + (index + 1) + " 步）", "取消", null,
+			"结果数据", "详细设置", "返回设置", "添加子步骤", "添加前步骤", "添加后步骤",
+			"修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤");
+		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+
+		switch (pick)
+		{
+			case "返回设置":
+				await GoWindowForStep(index);
+				break;
+			case "详细设置":
+				ShowStepDetail(index);
+				break;
+			case "结果数据":
+			{
+				FanFile.Step st = _current.Steps[index];
+				_ = DisplayAlert("结果数据",
+					"这一步的结果在「运算」页执行后显示。\n\n步骤：" + st.ClassName + "." + st.ActionName
+					+ "\n数据空间：" + (st.Params.Length > 19 ? st.Params[19] : 0), "好");
+				break;
+			}
+			case "添加子步骤":
+				AddChildStep();
+				break;
+			case "添加前步骤":
+			case "添加后步骤":
+				_ = DisplayAlert("暂未开放", pick + " 需要重排整棵步骤树，下一步再补；现在可以先用「添加子步骤」或复制/粘贴。", "好");
+				break;
+			case "修改同类步骤":
+				ApplyToSameKind(index);
+				break;
+			case "复制步骤":
+			{
+				FanFile.Step st = _current.Steps[index];
+				byte[] data = _current.Save();
+				if (st.Offset >= 0 && st.Offset + 100 <= data.Length)
+				{
+					_copiedStep = new byte[100];
+					Array.Copy(data, st.Offset, _copiedStep, 0, 100);
+					_ = DisplayAlert("已复制", "已复制：" + st.ClassName + "." + st.ActionName + "\n在别的步骤上选「粘贴后步骤」即可插入。", "好");
+				}
+				break;
+			}
+			case "粘贴后步骤":
+				PasteAfter(index);
+				break;
+			case "删除步骤":
+				DeleteStep(index);
+				break;
+		}
+	}
+
+	/// <summary>返回设置：跳到这一步所属窗口（公式查询类→窗口1，验证→窗口2…）。</summary>
+	private async System.Threading.Tasks.Task GoWindowForStep(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		int w = _current.Steps[index].Sub;
+		Page page = null;
+		switch (w)
+		{
+			case 1: page = new WorkbenchPage("query"); break;
+			case 2: page = new VerifyPage(); break;
+			case 3: page = new BatchPage(); break;
+			case 4: page = new StatsPage(); break;
+			case 5: page = new SynthPage(); break;
+			case 6: page = new GroupPage(); break;
+			case 8: page = new RandomPage(); break;
+		}
+		if (page == null)
+		{
+			await DisplayAlert("这类步骤没有独立窗口",
+				"第 " + (index + 1) + " 步是「" + _current.Steps[index].ClassName + "」，"
+				+ "属于方案内部的循环/基本操作/后期处理，没有对应的窗口页。", "好");
+			return;
+		}
+		await Navigation.PushAsync(page);
+	}
+
+	private void ShowStepDetail(int index)
+	{
+		FanFile.Step st = _current.Steps[index];
+		int[] p = st.Params;
+		string msg = "步骤：" + (index + 1) + "\n"
+			+ "类型：" + st.ClassName + "（" + st.Sub + "）\n"
+			+ "动作：" + st.ActionName + "（" + st.Act + "）\n"
+			+ "数字参数1：" + (p.Length > 0 ? p[0] : 0) + "\n"
+			+ "数字参数2：" + (p.Length > 1 ? p[1] : 0) + "\n"
+			+ "结果提取：" + (p.Length > 2 ? MakeName(p[2]) : "0") + "\n"
+			+ "上交方式：" + (p.Length > 3 && p[3] > 0 ? "添加暂存器" + p[3] : "上交父步骤") + "\n"
+			+ "数据空间：" + (p.Length > 19 ? p[19] : 0);
+		_ = DisplayAlert("详细设置", msg, "好");
+	}
+
+	private string MakeName(int v)
+	{
+		if (v >= 0 && _makeNames != null && v < _makeNames.Length) return _makeNames[v];
+		return v.ToString();
+	}
+
+	/// <summary>把当前设计页的取值套到所有同类（同类型+同动作）步骤上。</summary>
+	private void ApplyToSameKind(int index)
+	{
+		if (_current == null) return;
+		FanFile.Step cur = _current.Steps[index];
+		int sub = cur.Sub, act = cur.Act;
+		int h1 = 0, h2 = 0;
+		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
+		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
+		int rm = _dTiqu.SelectedIndex < 0 ? 0 : _dTiqu.SelectedIndex;
+		int rs = _dSubmit.SelectedIndex < 0 ? 0 : _dSubmit.SelectedIndex;
+		int n = 0;
+		for (int i = 0; i < _current.Steps.Count; i++)
+		{
+			FanFile.Step s = _current.Steps[i];
+			if (s.Sub != sub || s.Act != act) continue;
+			_current.SetParam(i, 0, h1);
+			_current.SetParam(i, 1, h2);
+			_current.SetParam(i, 2, rm);
+			_current.SetParam(i, 3, rs);
+			n++;
+		}
+		_ = DisplayAlert("修改同类步骤", "已改 " + n + " 个「" + cur.ClassName + "." + cur.ActionName + "」步骤，点「保存修改」写回 .fan。", "好");
+	}
+
+	private void PasteAfter(int index)
+	{
+		if (_copiedStep == null)
+		{
+			_ = DisplayAlert("还没有复制", "先在某一步上选「复制步骤」。", "好");
+			return;
+		}
+		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
+		byte[] data = _current.Save();
+		byte[] result;
+		int newIndex;
+		string err;
+		if (!FanTreeEdit.InsertAfter(data, index, _copiedStep, out result, out newIndex, out err))
+		{
+			_ = DisplayAlert("粘贴失败", err, "好");
+			return;
+		}
+		WritePlanAndReload(data, result, newIndex);
+	}
+
+	private void DeleteStep(int index)
+	{
+		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
+		byte[] data = _current.Save();
+		byte[] result;
+		string err;
+		if (!FanTreeEdit.Delete(data, index, out result, out err))
+		{
+			_ = DisplayAlert("删除失败", err, "好");
+			return;
+		}
+		WritePlanAndReload(data, result, -1);
+	}
+
+	private void WritePlanAndReload(byte[] oldData, byte[] newData, int selectIndex)
+	{
+		try
+		{
+			File.WriteAllBytes(_currentPath + ".bak", oldData);
+			File.WriteAllBytes(_currentPath, newData);
+		}
+		catch (Exception ex)
+		{
+			_ = DisplayAlert("写入失败", ex.Message, "好");
+			return;
+		}
+		LoadPlan(_currentPath);
+		if (selectIndex >= 0 && selectIndex < _current.Steps.Count) SelectStep(selectIndex);
+	}
+
 	private void LoadPlan(string path)
 	{
 		try
@@ -888,13 +1068,36 @@ public class PlanPage : ContentPage
 					TextColor = invalid ? Colors.Red : TitleColor,
 					LineBreakMode = LineBreakMode.WordWrap
 				};
+				Grid lineBox = new Grid
+				{
+					ColumnSpacing = 4,
+					ColumnDefinitions =
+					{
+						new ColumnDefinition { Width = GridLength.Star },
+						new ColumnDefinition { Width = GridLength.Auto }
+					}
+				};
+				lineBox.Add(lb, 0, 0);
+				Button menu = new Button
+				{
+					Text = "⋮",
+					FontSize = 18,
+					WidthRequest = 36,
+					HeightRequest = 30,
+					Padding = new Thickness(0),
+					BackgroundColor = Colors.Transparent,
+					TextColor = SubColor
+				};
+				menu.Clicked += delegate { _ = ShowStepMenu(captured); };
+				lineBox.Add(menu, 1, 0);
+
 				Border row = new Border
 				{
 					Padding = new Thickness(8, 6),
 					BackgroundColor = Colors.Transparent,
 					StrokeThickness = 0,
 					StrokeShape = new RoundRectangle { CornerRadius = 8 },
-					Content = lb
+					Content = lineBox
 				};
 				TapGestureRecognizer tap = new TapGestureRecognizer();
 				tap.Tapped += delegate { SelectStep(captured); };
