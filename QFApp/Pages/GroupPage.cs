@@ -336,11 +336,11 @@ public class GroupPage : ContentPage
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
 		string pick = await DisplayActionSheet("输入框", "取消", null,
-			"导入（公式库文件）", "导入（文件夹）", "导入（文件 App / Filza）", "清空");
+			"从文件 App 选文件", "导入（文件夹）", "从公式库选文件", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "导入（公式库文件）") await LibraryPicker.PickFileAsync(this, _input, "从公式库导入（分组功能）");
+		else if (pick == "从文件 App 选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（分组功能）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（分组功能）");
-		else if (pick == "导入（文件 App / Filza）") await LibraryPicker.PickSystemAsync(this, _input, "从文件 App / Filza 导入（分组功能）");
+		else if (pick == "从公式库选文件") await LibraryPicker.PickFileAsync(this, _input, "从文件 App / Filza 导入（分组功能）");
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()

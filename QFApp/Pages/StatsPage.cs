@@ -370,9 +370,9 @@ public class StatsPage : ContentPage
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
 		string pick = await DisplayActionSheet("属性输入框", "取消", null,
-			"导入（公式库文件）", "导入（文件夹）", "粘贴", "清空");
+			"从文件 App 选文件", "导入（文件夹）", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "导入（公式库文件）") await LibraryPicker.PickFileAsync(this, _input, "从公式库导入（号码统计）");
+		else if (pick == "从文件 App 选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（号码统计）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（号码统计）");
 		else if (pick == "粘贴")
 		{
