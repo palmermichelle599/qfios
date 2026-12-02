@@ -272,6 +272,18 @@ public class VerifyPage : ContentPage
 		List<FormulaParser.Formula> list = FormulaParser.Parse(text, out bad);
 		if (list.Count == 0)
 		{
+			// 常见误用：把「查询结果」整段贴进来了。那段是统计结果，不是公式。
+			if (text.IndexOf("查询结果如下", StringComparison.Ordinal) >= 0
+				|| text.IndexOf("共找到符合条件的公式", StringComparison.Ordinal) >= 0
+				|| text.IndexOf('〖') >= 0 || text.IndexOf('★') >= 0)
+			{
+				await DisplayAlert("这是查询结果，不是公式",
+					"你贴进来的是「查询/统计结果」——里面只有出码次数，没有公式行。\n\n"
+					+ "验证需要一行一条公式，例如：\n[L肖位类]特码波+平六波+平五波+00\n\n"
+					+ "如果要从查询结果里拿公式：在窗口1把「公式显示和保存」选成「公式在结果框显示」，"
+					+ "查询结果最后「此次查询到的公式有：」下面就是公式行，复制那一段再贴进来。", "好");
+				return;
+			}
 			await DisplayAlert("提示", "公式输入框里还没有公式。", "好");
 			return;
 		}
