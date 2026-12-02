@@ -21,6 +21,23 @@ public static class FormulaLibrary
 		}
 	}
 
+	/// <summary>目录里有没有公式库文件（.txt/.xyk，或方案生成的无后缀文件）。</summary>
+	private static bool HasLibraryFiles(string dir)
+	{
+		try
+		{
+			foreach (string f in Directory.GetFiles(dir))
+			{
+				string ext = Path.GetExtension(f).ToLowerInvariant();
+				if (ext == ".txt" || ext == ".xyk" || ext.Length == 0) return true;
+			}
+		}
+		catch
+		{
+		}
+		return false;
+	}
+
 	/// <summary>列出公式库文件（.txt/.xyk，递归，最近修改的在前）。</summary>
 	public static List<string> Files()
 	{
@@ -31,7 +48,7 @@ public static class FormulaLibrary
 			foreach (string f in Directory.GetFiles(Dir, "*.*", SearchOption.AllDirectories))
 			{
 				string ext = Path.GetExtension(f).ToLowerInvariant();
-				if (ext == ".txt" || ext == ".xyk") list.Add(f);
+				if (ext == ".txt" || ext == ".xyk" || ext.Length == 0) list.Add(f);
 			}
 		}
 		catch
@@ -53,13 +70,13 @@ public static class FormulaLibrary
 		{
 			string root = Dir;
 			if (!Directory.Exists(root)) return list;
-			if (Directory.GetFiles(root, "*.txt").Length > 0 || Directory.GetFiles(root, "*.xyk").Length > 0)
+			if (HasLibraryFiles(root))
 				list.Add("");
 			foreach (string d in Directory.GetDirectories(root, "*", SearchOption.AllDirectories))
 			{
 				try
 				{
-					if (Directory.GetFiles(d, "*.txt").Length > 0 || Directory.GetFiles(d, "*.xyk").Length > 0)
+					if (HasLibraryFiles(d))
 					{
 						string rel = d.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar);
 						list.Add(rel);
@@ -89,6 +106,11 @@ public static class FormulaLibrary
 			if (!Directory.Exists(dir)) return "";
 			List<string> all = new List<string>(Directory.GetFiles(dir, "*.txt", SearchOption.AllDirectories));
 			all.AddRange(Directory.GetFiles(dir, "*.xyk", SearchOption.AllDirectories));
+			// 方案生成的公式库有时没有后缀名，也当成公式库读
+			foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+			{
+				if (Path.GetExtension(f).Length == 0) all.Add(f);
+			}
 			all.Sort(StringComparer.OrdinalIgnoreCase);
 			foreach (string f in all)
 			{
