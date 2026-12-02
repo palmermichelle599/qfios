@@ -45,6 +45,68 @@ public static class FormulaLibrary
 		return list;
 	}
 
+	/// <summary>公式库里含公式文件的子目录（相对路径，含根目录 ""），用于整目录导入。</summary>
+	public static List<string> Directories()
+	{
+		List<string> list = new List<string>();
+		try
+		{
+			string root = Dir;
+			if (!Directory.Exists(root)) return list;
+			if (Directory.GetFiles(root, "*.txt").Length > 0 || Directory.GetFiles(root, "*.xyk").Length > 0)
+				list.Add("");
+			foreach (string d in Directory.GetDirectories(root, "*", SearchOption.AllDirectories))
+			{
+				try
+				{
+					if (Directory.GetFiles(d, "*.txt").Length > 0 || Directory.GetFiles(d, "*.xyk").Length > 0)
+					{
+						string rel = d.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar);
+						list.Add(rel);
+					}
+				}
+				catch
+				{
+				}
+			}
+		}
+		catch
+		{
+		}
+		list.Sort(StringComparer.OrdinalIgnoreCase);
+		return list;
+	}
+
+	/// <summary>把一个目录（含子目录）里的公式库全部读出来拼成文本。</summary>
+	public static string LoadDirectory(string rel, out int files, out int bad)
+	{
+		files = 0;
+		bad = 0;
+		StringBuilder sb = new StringBuilder();
+		try
+		{
+			string dir = string.IsNullOrEmpty(rel) ? Dir : Path.Combine(Dir, rel);
+			if (!Directory.Exists(dir)) return "";
+			List<string> all = new List<string>(Directory.GetFiles(dir, "*.txt", SearchOption.AllDirectories));
+			all.AddRange(Directory.GetFiles(dir, "*.xyk", SearchOption.AllDirectories));
+			all.Sort(StringComparer.OrdinalIgnoreCase);
+			foreach (string f in all)
+			{
+				int b;
+				string text = LoadText(f, out b);
+				bad += b;
+				if (string.IsNullOrWhiteSpace(text)) continue;
+				files++;
+				sb.Append(text);
+				if (!text.EndsWith("\n", StringComparison.Ordinal)) sb.Append('\n');
+			}
+		}
+		catch
+		{
+		}
+		return sb.ToString();
+	}
+
 	/// <summary>显示名：相对 公式库 的路径。</summary>
 	public static string DisplayName(string path)
 	{
