@@ -92,17 +92,22 @@ public class VerifyPage : ContentPage
 			{
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
 		inHead.Add(new Label { Text = "📄 公式输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		inHead.Add(_lines, 1, 0);
+		Button lib = new Button { Text = "📚", FontSize = 14, WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "从公式库载入（公式验证）"); };
+		inHead.Add(lib, 2, 0);
 		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 200 ? 130 : 320; };
-		inHead.Add(inEx, 2, 0);
+		inHead.Add(inEx, 3, 0);
 		Button more = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		more.Clicked += delegate { _ = ShowMenu(); };
-		inHead.Add(more, 2, 0);
+		inHead.Add(more, 4, 0);
 		inIn.Children.Add(inHead);
 		inIn.Children.Add(_input);
 		inBox.Content = inIn;
@@ -361,8 +366,18 @@ public class VerifyPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowMenu()
 	{
-		string pick = await DisplayActionSheet("输入框", "取消", null, "清空", "粘贴");
+		string pick = await DisplayActionSheet("输入框", "取消", null, "从公式库导入", "清空", "粘贴");
 		if (pick == "清空") _input.Text = "";
+		else if (pick == "从公式库导入") await LibraryPicker.PickAsync(this, _input, "从公式库载入（公式验证）");
+		else if (pick == "粘贴")
+		{
+			try
+			{
+				string clip = await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.GetTextAsync();
+				if (!string.IsNullOrEmpty(clip)) _input.Text = (_input.Text ?? "") + clip;
+			}
+			catch { }
+		}
 	}
 
 	private static int ParseInt(string s, int def)

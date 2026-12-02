@@ -68,17 +68,21 @@ public class GroupPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
 		inHead.Add(new Label { Text = "📄 公式库/文本输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		inHead.Add(_lines, 1, 0);
+		Button lib = new Button { Text = "📚", FontSize = 14, WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "从公式库载入（分组功能）"); };
+		inHead.Add(lib, 2, 0);
 		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 220 ? 150 : 340; };
-		inHead.Add(inEx, 2, 0);
+		inHead.Add(inEx, 3, 0);
 		Button inMore = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inMore.Clicked += delegate { _ = ShowInputMenu(); };
-		inHead.Add(inMore, 3, 0);
+		inHead.Add(inMore, 4, 0);
 		inIn.Children.Add(inHead);
 		inIn.Children.Add(_input);
 		inBox.Content = inIn;
@@ -330,8 +334,9 @@ public class GroupPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("输入框", "取消", null, "清空");
+		string pick = await DisplayActionSheet("输入框", "取消", null, "从公式库导入", "清空");
 		if (pick == "清空") _input.Text = "";
+		else if (pick == "从公式库导入") await LibraryPicker.PickAsync(this, _input, "从公式库载入（分组功能）");
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()

@@ -75,17 +75,21 @@ public class BatchPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
 		inHead.Add(new Label { Text = "📄 公式输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		inHead.Add(_lines, 1, 0);
+		Button lib = new Button { Text = "📚", FontSize = 14, WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "从公式库载入（批量计算）"); };
+		inHead.Add(lib, 2, 0);
 		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 220 ? 140 : 340; };
-		inHead.Add(inEx, 2, 0);
+		inHead.Add(inEx, 3, 0);
 		Button more = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		more.Clicked += delegate { _ = ShowInputMenu(); };
-		inHead.Add(more, 3, 0);
+		inHead.Add(more, 4, 0);
 		inIn.Children.Add(inHead);
 		inIn.Children.Add(_input);
 		inBox.Content = inIn;
@@ -354,9 +358,11 @@ public class BatchPage : ContentPage
 	{
 		try
 		{
-			XyDirs.Ensure();
-			string path = System.IO.Path.Combine(XyDirs.LibDir, "批量_" + DateTime.Now.ToString("MMdd_HHmmss") + ".txt");
-			await System.IO.File.WriteAllTextAsync(path, _input.Text ?? "");
+			string def = "批量_" + DateTime.Now.ToString("MMdd_HHmmss");
+			string name = await DisplayPromptAsync("保存到公式库", "文件名（存在 XY/公式库，其它窗口能直接选）",
+				"保存", "取消", "例如 我的公式库", -1, Keyboard.Text, def);
+			if (string.IsNullOrWhiteSpace(name)) return;
+			string path = FormulaLibrary.Save(name, _input.Text ?? "", true);
 			await DisplayAlert("已保存", path, "好");
 		}
 		catch (Exception ex)
@@ -367,8 +373,9 @@ public class BatchPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("输入框", "取消", null, "清空", "从公式库导入");
+		string pick = await DisplayActionSheet("输入框", "取消", null, "从公式库导入", "清空");
 		if (pick == "清空") _input.Text = "";
+		else if (pick == "从公式库导入") await LibraryPicker.PickAsync(this, _input, "从公式库载入（批量计算）");
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()
