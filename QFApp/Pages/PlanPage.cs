@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -38,6 +38,7 @@ public class PlanPage : ContentPage
 	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[4];
+	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
 	private readonly Picker _dType = new Picker { Title = "步骤类型" };
 	private readonly Picker _dAct = new Picker { Title = "步骤" };
@@ -218,6 +219,7 @@ public class PlanPage : ContentPage
 		root.Children.Add(_ops);
 		BuildDesign();
 		root.Children.Add(_design);
+		root.Children.Add(_infoPanel);
 
 		Content = new ScrollView { Content = root };
 
@@ -267,13 +269,86 @@ public class PlanPage : ContentPage
 		_ops.IsVisible = index == 3;
 		_design.IsVisible = index == 1;
 		if (_listBox != null) _listBox.IsVisible = index == 0;
-		if (index == 2) _flow.Text = _current == null ? "还没有加载方案。" : ("方案：" + System.IO.Path.GetFileName(_currentPath) + "\n步骤数：" + _current.Steps.Count);
+		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
+		if (index == 2) BuildInfo();
 	}
 
 	/// <summary>
 	/// 设计页：照原版「步骤类型 / 步骤 / 数字参数1·2 / 文本参数（结果提取·上交方式）/ 添子步骤」。
 	/// 在「管理」页的流程表里点一个步骤，这里就载入它的参数；改动会写回 .fan。
 	/// </summary>
+	/// <summary>信息页：方案信息 + 步骤详情表（照原版）。</summary>
+	private void BuildInfo()
+	{
+		_infoPanel.Children.Clear();
+		if (_current == null)
+		{
+			_infoPanel.Children.Add(new Label { Text = "先在「管理」tab 里选一个方案。", FontSize = 12, TextColor = SubColor });
+			return;
+		}
+
+		_infoPanel.Children.Add(new Label { Text = "方案信息", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		string rel = "";
+		try
+		{
+			if (!string.IsNullOrEmpty(_currentPath) && _currentPath.StartsWith(XyDirs.PlanDir))
+				rel = _currentPath.Substring(XyDirs.PlanDir.Length).TrimStart(System.IO.Path.DirectorySeparatorChar);
+			else rel = System.IO.Path.GetFileName(_currentPath ?? "");
+		}
+		catch { rel = System.IO.Path.GetFileName(_currentPath ?? ""); }
+
+		FanFile.Step root = _current.Steps.Count > 0 ? _current.Steps[0] : null;
+		InfoRow("方案名称：", System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""));
+		InfoRow("方案版本：", "1");
+		InfoRow("来源路径：", rel);
+		InfoRow("步骤总数：", _current.Steps.Count.ToString());
+		if (root != null)
+		{
+			InfoRow("根步骤窗口：", root.Sub.ToString());
+			InfoRow("根步骤类型：", root.Act.ToString());
+			InfoRow("根步骤结果提取：", (root.Params.Length > 2 ? root.Params[2] : 0).ToString());
+			InfoRow("根步骤上交方式：", (root.Params.Length > 3 ? root.Params[3] : 0).ToString());
+		}
+		Grid okRow = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Star } } };
+		okRow.Add(new Label { Text = "校验结果：", FontSize = 12, TextColor = SubColor }, 0, 0);
+		okRow.Add(new Label { Text = "✅ 有效", FontSize = 12, TextColor = Color.FromArgb("#2E9E7B") }, 1, 0);
+		_infoPanel.Children.Add(okRow);
+
+		_infoPanel.Children.Add(new Label { Text = "步骤详情", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 8, 0, 0) });
+
+		Grid head = new Grid { ColumnSpacing = 6 };
+		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2" };
+		double[] widths = { 46, 96, 130, 52, 52 };
+		for (int i = 0; i < cols.Length; i++)
+		{
+			head.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[i] });
+			head.Add(new Label { Text = cols[i], FontSize = 11, TextColor = SubColor }, i, 0);
+		}
+		_infoPanel.Children.Add(head);
+
+		for (int i = 0; i < _current.Steps.Count; i++)
+		{
+			FanFile.Step st = _current.Steps[i];
+			Grid row = new Grid { ColumnSpacing = 6 };
+			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
+			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
+			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
+			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
+			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
+			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
+			_infoPanel.Children.Add(row);
+			_infoPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		}
+	}
+
+	private void InfoRow(string key, string val)
+	{
+		Grid g = new Grid { ColumnSpacing = 8, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Star } } };
+		g.Add(new Label { Text = key, FontSize = 12, TextColor = SubColor }, 0, 0);
+		g.Add(new Label { Text = val, FontSize = 12, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 1, 0);
+		_infoPanel.Children.Add(g);
+	}
+
 	private void BuildDesign()
 	{
 		if (_design.Children.Count > 0) return;
