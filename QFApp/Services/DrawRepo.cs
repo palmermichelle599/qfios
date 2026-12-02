@@ -41,7 +41,7 @@ public static class DrawRepo
 			Name = "香港彩",
 			Asset = "qf/q00012.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00012.txt",
-			FetchUrl = "",
+			FetchUrl = DrawData.SourceXiangGang,
 		},
 	};
 
@@ -146,6 +146,21 @@ public static class DrawRepo
 		catch
 		{
 		}
+		if (string.IsNullOrEmpty(old))
+		{
+			// 本地还没有缓存：拿包内自带当底稿，免得直连源的历史比包内短
+			try
+			{
+				using Stream stream = await FileSystem.OpenAppPackageFileAsync(t.Asset);
+				using StreamReader reader = new StreamReader(stream);
+				old = await reader.ReadToEndAsync();
+			}
+			catch
+			{
+			}
+		}
+		// 合并而不是整份替换：直连源只带近十几年，直接覆盖会丢老历史
+		text = DrawData.Merge(old, text);
 		if (old == text)
 		{
 			LastDetail = "已是最新（" + LastDetail + "）";

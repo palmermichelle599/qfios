@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -187,7 +187,7 @@ public class RandomPage : ContentPage
 			}
 		};
 		oh.Add(new Label { Text = "✦ 生成结果", FontSize = 12, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
-		Button oEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		Button oEx = new Button { ImageSource = Microsoft.Maui.Controls.ImageSource.FromFile("expand.png"), WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent };
 		oEx.Clicked += delegate { ResultPanel.ToggleFullscreen(_root, _outBox); };
 		oh.Add(oEx, 1, 0);
 		Button oMore = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };

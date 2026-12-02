@@ -84,7 +84,7 @@ public class BatchPage : ContentPage
 		Button lib = new Button { Text = "📥导入", FontSize = 12, WidthRequest = 66, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
 		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "导入公式库（批量计算）"); };
 		inHead.Add(lib, 2, 0);
-		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		Button inEx = new Button { ImageSource = Microsoft.Maui.Controls.ImageSource.FromFile("expand.png"), WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 220 ? 140 : 340; };
 		inHead.Add(inEx, 3, 0);
 		Button more = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
@@ -173,7 +173,7 @@ public class BatchPage : ContentPage
 			}
 		};
 		outHead.Add(new Label { Text = "Σ 统计结果", FontSize = 12, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
-		Button ex2 = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		Button ex2 = new Button { ImageSource = Microsoft.Maui.Controls.ImageSource.FromFile("expand.png"), WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent };
 		ex2.Clicked += delegate { ResultPanel.ToggleFullscreen(_root, _outBox); };
 		outHead.Add(ex2, 1, 0);
 		Button om = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };

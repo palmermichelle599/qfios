@@ -22,6 +22,9 @@ public static class DrawData
 	/// <summary>新澳门原始数据（与桌面版「新澳门自动更新器」同源）。</summary>
 	public const string SourceXinAoMen = "https://wuweicb9.com/kj/CBAM1DHK1.txt";
 
+	/// <summary>香港六合彩原始数据（同一站点的香港官方源）。</summary>
+	public const string SourceXiangGang = "https://wuweicb9.com/kj/CBHK1.txt";
+
 	public const string RemoteUrl =
 		"https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt";
 
@@ -166,6 +169,45 @@ public static class DrawData
 			sb.Append(r[0]).Append(' ')
 			  .Append(int.Parse(r[1]).ToString("000")).Append(' ')
 			  .Append(r[2]).Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>
+	/// 把两份「YYYY-MM-DD NNN 七个号码」文本合并：按（日期,期号）去重，新的覆盖旧的，按日期排序。
+	/// 直连源往往只带近十几年，直接替换会把包内更老的历史冲掉，所以更新一律走合并。
+	/// </summary>
+	public static string Merge(string older, string newer)
+	{
+		Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.Ordinal);
+		List<string[]> keys = new List<string[]>();
+		Action<string> eat = delegate (string text)
+		{
+			if (string.IsNullOrEmpty(text)) return;
+			foreach (string line0 in text.Replace("\r", "").Split('\n'))
+			{
+				string line = line0.Trim();
+				if (line.Length < 8) continue;
+				string[] p = line.Split(' ');
+				if (p.Length < 9) continue;
+				string key = p[0] + "|" + p[1];
+				if (!map.ContainsKey(key)) keys.Add(new[] { p[0], p[1] });
+				map[key] = line;
+			}
+		};
+		eat(older);
+		eat(newer);
+		keys.Sort(delegate (string[] a, string[] b)
+		{
+			int c = string.CompareOrdinal(a[0], b[0]);
+			if (c != 0) return c;
+			return string.CompareOrdinal(a[1], b[1]);
+		});
+		System.Text.StringBuilder sb = new System.Text.StringBuilder();
+		foreach (string[] k in keys)
+		{
+			string line;
+			if (map.TryGetValue(k[0] + "|" + k[1], out line)) sb.Append(line).Append('\n');
 		}
 		return sb.ToString();
 	}
