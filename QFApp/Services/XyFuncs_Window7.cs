@@ -414,6 +414,10 @@ internal sealed class XyFanRun
 	/// <summary>本期的执行缺口（步骤不可执行的具体原因）。</summary>
 	public readonly List<string> Gaps = new List<string>();
 
+	/// <summary>哪些窗口的「窗口设置」是从 .fan 里读到的（严格按 fan 条件算，没读到要提示）。</summary>
+	public readonly HashSet<int> LoadedWindows = new HashSet<int>();
+	public readonly HashSet<int> WarnedWindows = new HashSet<int>();
+
 	/// <summary>执行说明：文本框回退、参数近似这类不算失败的情况。</summary>
 	public readonly List<string> Notes = new List<string>();
 

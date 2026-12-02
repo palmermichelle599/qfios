@@ -962,6 +962,11 @@ internal static class XyFanStepExec
 		}
 		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length)
 		{
+			// 只有 .fan 里读到过这个窗口的设置才允许回退；否则明确提示，不悄悄用默认值
+			if (!run.LoadedWindows.Contains(step.Window) && step.Window > 0 && run.WarnedWindows.Add(step.Window))
+			{
+				run.Gaps.Add("窗口" + step.Window + "：.fan 里没有找到「窗口设置」数据，这一步会按窗口默认值计算（请检查方案）");
+			}
 			z = run.State.WinSet[step.Window].Clone();
 		}
 		if (z == null) z = new XyZhu();
@@ -983,6 +988,7 @@ internal static class XyFanStepExec
 		z.F[1] = run.State.Dir;
 		z.F[10] = run.State.Pos;
 		run.State.WinSet[step.Window] = z;
+		run.LoadedWindows.Add(step.Window);
 		return true;
 	}
 
