@@ -24,7 +24,7 @@ public class AboutPage : ContentPage
 		root.Children.Add(new Label { Text = Theme.AppTitle, FontSize = 22, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
 		root.Children.Add(new Label { Text = "版本 " + Theme.BuildStamp, FontSize = 12, TextColor = SubColor });
 
-		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n点主页「⟳ 更新到最新」即可拉取最新一期（更新会和包内历史合并，不丢老数据）。"));
+		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n当前模式：" + AppMode.Text + "（首页可切换在线/离线；离线只用本地缓存和包内数据）"));
 
 		string planDir = "";
 		try

@@ -97,6 +97,12 @@ public static class DrawRepo
 		string src = "";
 		DrawData.LastError = "";
 
+		if (!AppMode.Online)
+		{
+			LastDetail = "离线模式：不联网更新，使用本地缓存/包内数据（在首页切到「在线」可更新）";
+			return false;
+		}
+
 		if (!string.IsNullOrEmpty(t.FetchUrl))
 		{
 			string raw = await DrawData.TryGetLatin1Async(t.FetchUrl);

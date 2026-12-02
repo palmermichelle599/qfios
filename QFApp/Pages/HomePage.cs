@@ -108,7 +108,6 @@ public class HomePage : ContentPage
 		};
 		_switchBtn = switchBtn;
 		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Length); };
-		col.Children.Add(switchBtn);
 
 		// 实时更新按钮
 		Button refresh = new Button
@@ -123,7 +122,34 @@ public class HomePage : ContentPage
 			HorizontalOptions = LayoutOptions.Start
 		};
 		refresh.Clicked += delegate { _ = RefreshNowAsync(true); };
-		col.Children.Add(refresh);
+
+		// 在线 / 离线：离线时完全不联网，只用本地缓存和包内数据
+		Button modeBtn = new Button
+		{
+			Text = AppMode.Online ? "🌐 在线" : "📴 离线",
+			FontSize = 12,
+			CornerRadius = 8,
+			HeightRequest = 30,
+			Padding = new Thickness(12, 0),
+			BackgroundColor = AppMode.Online ? Color.FromArgb("#2E9E7E") : Color.FromArgb("#6B7A8A"),
+			TextColor = Colors.White,
+			HorizontalOptions = LayoutOptions.Start
+		};
+		modeBtn.Clicked += delegate
+		{
+			AppMode.Online = !AppMode.Online;
+			bool online = AppMode.Online;
+			modeBtn.Text = online ? "🌐 在线" : "📴 离线";
+			modeBtn.BackgroundColor = online ? Color.FromArgb("#2E9E7E") : Color.FromArgb("#6B7A8A");
+			if (online) _ = RefreshNowAsync(false);
+			else _ = DisplayAlert("已切到离线", "不会再联网更新，查询/验证/方案都用本地缓存和包内数据计算。", "好");
+		};
+
+		HorizontalStackLayout topRow = new HorizontalStackLayout { Spacing = 8 };
+		topRow.Children.Add(switchBtn);
+		topRow.Children.Add(refresh);
+		topRow.Children.Add(modeBtn);
+		col.Children.Add(topRow);
 
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");
 		col.Children.Add(_drawTitle);
