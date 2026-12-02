@@ -2500,7 +2500,14 @@ internal static class XyFanStepExec
 		XyZhu z = XyFanText.Parse(text, -1, Year(run));
 		if (z.F[XyZhu.FieldType] < 0)
 		{
-			run.Gaps.Add(Desc(step) + "：文本框 " + box + " 里没有〖N次〗统计行，取不了最高/最低位");
+			string dbg = (text ?? "").Replace("\r", "").Trim();
+			if (dbg.Length > 0)
+			{
+				int nl = dbg.IndexOf('\n');
+				dbg = nl > 0 ? dbg.Substring(0, nl) : dbg;
+			}
+			run.Gaps.Add(Desc(step) + "：文本框 " + box + " 里没有〖N次〗统计行，取不了最高/最低位"
+				+ (dbg.Length > 0 ? "；框里是：" + (dbg.Length > 80 ? dbg.Substring(0, 80) : dbg) : "；框是空的"));
 			return false;
 		}
 		XyFanStep t = new XyFanStep();
