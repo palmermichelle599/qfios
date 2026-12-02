@@ -1125,7 +1125,7 @@ public class PlanPage : ContentPage
 				int captured = i;
 				string note = StepNote(st);
 				string line = (i == 0 ? "├ " : "│  ├--") + st.ClassName + "." + st.ActionName;
-				bool invalid = st.Sub == 0;
+				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
 				Label lb = new Label
 				{
 					Text = line + (note.Length > 0 ? ("  // " + note) : ""),

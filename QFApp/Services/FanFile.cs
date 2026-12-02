@@ -44,8 +44,8 @@ public sealed class FanFile
 		{
 			get
 			{
-				if (Sub == 7 && FanNames.BasicOps.TryGetValue(Act, out string b)) return b;
-				if (FanNames.Actions.TryGetValue(Sub * 1000 + Act, out string n)) return n;
+				if (Sub == 7 && FanNames.BasicOps.TryGetValue(Act, out string b)) return b.TrimStart('.');
+				if (FanNames.Actions.TryGetValue(Sub * 1000 + Act, out string n)) return n.TrimStart('.');
 				return "#" + Act.ToString("X2");
 			}
 		}
