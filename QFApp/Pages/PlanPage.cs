@@ -61,6 +61,7 @@ public class PlanPage : ContentPage
 		_result.Text = "已停止。";
 	}
 	private Label _emptyHint;
+	private string _rel = "";
 	private string _currentPath;
 	private FanFile _current;
 
@@ -270,13 +271,64 @@ public class PlanPage : ContentPage
 	{
 		_list.Children.Clear();
 		XyDirs.Ensure();
-		List<string> plans = XyDirs.ListPlans();
-		if (plans.Count == 0)
+
+		string baseDir = XyDirs.PlanDir;
+		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
+
+		// 面包屑：方案组 > 各类 > 1公式查询
+		string crumb = "方案组";
+		if (!string.IsNullOrEmpty(_rel))
+		{
+			crumb += " > " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '>').Replace(">", " > ");
+		}
+		_crumb.Text = crumb;
+
+		string[] dirs = new string[0];
+		string[] files = new string[0];
+		try
+		{
+			if (Directory.Exists(dir))
+			{
+				dirs = Directory.GetDirectories(dir);
+				files = Directory.GetFiles(dir, "*.fan");
+			}
+		}
+		catch
+		{
+		}
+		Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+		Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+
+		foreach (string d in dirs)
+		{
+			string name = System.IO.Path.GetFileName(d);
+			string capturedDir = d;
+			Grid row = Row("📁", name, "", Color.FromArgb("#2F6BFF"), delegate
+			{
+				_rel = string.IsNullOrEmpty(_rel) ? name : System.IO.Path.Combine(_rel, name);
+				LoadList();
+			});
+			_list.Children.Add(row);
+			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		}
+
+		foreach (string f in files)
+		{
+			string path = f;
+			string name = System.IO.Path.GetFileNameWithoutExtension(f);
+			long kb = 0;
+			try { kb = new FileInfo(f).Length / 1024; } catch { }
+			Grid row = Row("▮", name, kb > 0 ? kb + " KB" : "", Color.FromArgb("#2E9E7B"), delegate { LoadPlan(path); });
+			_list.Children.Add(row);
+			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		}
+
+		if (dirs.Length == 0 && files.Length == 0)
 		{
 			VerticalStackLayout empty = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12) };
-			empty.Children.Add(new Label { Text = "方案组里没有 .fan 文件。", FontSize = 12, TextColor = SubColor });
+			empty.Children.Add(new Label { Text = "这个目录里没有 .fan 文件。", FontSize = 12, TextColor = SubColor });
 			empty.Children.Add(new Label { Text = "状态：" + (XyDirs.LastImportInfo ?? ""), FontSize = 11, TextColor = SubColor });
-			empty.Children.Add(new Label { Text = XyDirs.PlanDir, FontSize = 10, TextColor = SubColor });
+			empty.Children.Add(new Label { Text = dir, FontSize = 10, TextColor = SubColor });
 			Button again = new Button { Text = "重新导入自带方案", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
 			again.Clicked += delegate { _ = ReimportAsync(); };
 			empty.Children.Add(again);
@@ -284,29 +336,34 @@ public class PlanPage : ContentPage
 			imp.Clicked += delegate { _ = ImportAsync(); };
 			empty.Children.Add(imp);
 			_list.Children.Add(empty);
-			return;
 		}
-		foreach (string p in plans)
+	}
+
+	private Grid Row(string icon, string name, string size, Color iconColor, Action onTap)
+	{
+		Grid row = new Grid
 		{
-			string path = p;
-			Grid row = new Grid
+			Padding = new Thickness(12, 10),
+			ColumnDefinitions =
 			{
-				Padding = new Thickness(12, 10),
-				ColumnDefinitions =
-				{
-					new ColumnDefinition { Width = 28 },
-					new ColumnDefinition { Width = GridLength.Star }
-				}
-			};
-			row.Add(new Label { Text = "▮", FontSize = 14, TextColor = Color.FromArgb("#2E9E7B"), VerticalOptions = LayoutOptions.Center }, 0, 0);
-			string rel = p.StartsWith(XyDirs.PlanDir) ? p.Substring(XyDirs.PlanDir.Length).TrimStart(System.IO.Path.DirectorySeparatorChar) : System.IO.Path.GetFileName(p);
-			row.Add(new Label { Text = System.IO.Path.GetFileNameWithoutExtension(rel), FontSize = 13, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 1, 0);
-			TapGestureRecognizer tap = new TapGestureRecognizer();
-			tap.Tapped += delegate { LoadPlan(path); };
-			row.GestureRecognizers.Add(tap);
-			_list.Children.Add(row);
-			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+				new ColumnDefinition { Width = 28 },
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		row.Add(new Label { Text = icon, FontSize = 14, TextColor = iconColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		row.Add(new Label { Text = name, FontSize = 13, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation }, 1, 0);
+		if (!string.IsNullOrEmpty(size))
+		{
+			row.Add(new Label { Text = size, FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 2, 0);
 		}
+		if (onTap != null)
+		{
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate { onTap(); };
+			row.GestureRecognizers.Add(tap);
+		}
+		return row;
 	}
 
 	private void LoadPlan(string path)
@@ -318,16 +375,30 @@ public class PlanPage : ContentPage
 			_currentPath = path;
 
 			// 步骤树：照原版「- 公式查询类.查询 // 直送数据中心 上交给父步骤」
+			// 照原版：先「方案名称：xxx」，再 ├ └ 树形展开步骤
 			StringBuilder sb = new StringBuilder();
-			foreach (FanFile.Step st in _current.Steps)
+			sb.Append("方案名称：").Append(System.IO.Path.GetFileNameWithoutExtension(path)).Append('\n');
+
+			List<FanFile.Step> steps = _current.Steps;
+			for (int i = 0; i < steps.Count; i++)
 			{
-				sb.Append("- ").Append(st.ClassName).Append('.').Append(st.ActionName);
+				FanFile.Step st = steps[i];
+				bool last = i == steps.Count - 1;
+				string branch = i == 0 ? "├ " : (last ? "└ " : "├ ");
+				string indent = i == 0 ? "" : "│  ├--";
+
+				sb.Append(i == 0 ? "├ " : indent)
+				  .Append(st.ClassName).Append('.').Append(st.ActionName);
+
 				bool hasParam = false;
 				foreach (int v in st.Params) { if (v != 0) { hasParam = true; break; } }
 				if (hasParam) sb.Append(" (有详细参数)");
+
+				string note = StepNote(st);
+				if (note.Length > 0) sb.Append(" // ").Append(note);
 				sb.Append('\n');
 			}
-			_flow.Text = sb.Length == 0 ? "这个方案没有步骤。" : sb.ToString();
+			_flow.Text = sb.ToString();
 			_flow.HorizontalOptions = LayoutOptions.Fill;
 			_flow.VerticalOptions = LayoutOptions.Start;
 			_flow.HorizontalTextAlignment = TextAlignment.Start;
@@ -405,6 +476,16 @@ public class PlanPage : ContentPage
 			_progress.IsVisible = false;
 		}
 		_result.Text = "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + outp;
+	}
+
+	private static string StepNote(FanFile.Step st)
+	{
+		string cls = st.ClassName ?? "";
+		if (cls.Contains("查询")) return st.ActionName != null && st.ActionName.Contains("查询") ? "直送数据中心 上交给父步骤" : "";
+		if (cls.Contains("汇总")) return "取结果综合 上交给父步骤";
+		if (cls.Contains("数据中心")) return "取结果综合 上交给父步骤";
+		if (cls.Contains("循环")) return "上交给父步骤";
+		return "";
 	}
 
 	private static View F(string label, View control)
