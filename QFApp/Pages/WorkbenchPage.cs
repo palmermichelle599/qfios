@@ -79,8 +79,8 @@ public class WorkbenchPage : ContentPage
 	{
 		_mode = mode;
 		Title = TitleOf(mode);
-		// 项数：原版 1~36 项（不是只有六项）
-		for (int i = 1; i <= 36; i++) _terms.Items.Add(CnNum(i) + "项");
+		// 项数：一到八项（按用户要求上限 8）
+		for (int i = 1; i <= 8; i++) _terms.Items.Add(CnNum(i) + "项");
 		_terms.SelectedIndex = 5;   // 原版默认六项
 
 		// 属性类型：显示成「肖位类[模12]」这种原版写法
