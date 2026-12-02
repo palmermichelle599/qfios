@@ -56,7 +56,7 @@ public class BatchPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(BuildSwitcher(2));
+		root.Children.Add(WindowNav.Switcher(this, 2));
 
 		// 公式输入框
 		Border inBox = new Border

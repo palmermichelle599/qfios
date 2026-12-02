@@ -67,7 +67,7 @@ public class RandomPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(BuildSwitcher(7));
+		root.Children.Add(WindowNav.Switcher(this, 7));
 
 		// 球序 / 方向 / 期次
 		Grid r1 = new Grid { ColumnSpacing = 6 };

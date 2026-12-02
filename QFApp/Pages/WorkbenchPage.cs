@@ -183,31 +183,8 @@ public class WorkbenchPage : ContentPage
 		});
 		root.Children.Add(new Label { Text = DescOf(mode), FontSize = 12, TextColor = SubColor });
 
-		// 顶部：窗口切换（照原版「公式查询 窗口1 ▾」）
-		Picker win = new Picker { Title = "切换窗口", FontSize = 13 };
-		string[] modes = { "query", "verify", "batch", "stats", "synth", "group", "fangan", "random", "lua" };
-		string[] names =
-		{
-			"公式查询 窗口1", "公式验证 窗口2", "批量计算 窗口3", "号码统计 窗口4",
-			"结果综合 窗口5", "分组功能 窗口6", "方案设计 窗口7", "随机公式 窗口8", "方案脚本 窗口9"
-		};
-		for (int i = 0; i < names.Length; i++) win.Items.Add(names[i]);
-		for (int i = 0; i < modes.Length; i++) if (modes[i] == mode) win.SelectedIndex = i;
-		if (win.SelectedIndex < 0) win.SelectedIndex = 0;
-		win.SelectedIndexChanged += delegate
-		{
-			int i = win.SelectedIndex;
-			if (i < 0 || i >= modes.Length) return;
-			if (modes[i] == _mode) return;
-			if (modes[i] == "verify") { _ = Navigation.PushAsync(new VerifyPage()); return; }
-			if (modes[i] == "batch") { _ = Navigation.PushAsync(new BatchPage()); return; }
-			if (modes[i] == "stats") { _ = Navigation.PushAsync(new StatsPage()); return; }
-			if (modes[i] == "synth") { _ = Navigation.PushAsync(new SynthPage()); return; }
-			if (modes[i] == "group") { _ = Navigation.PushAsync(new GroupPage()); return; }
-			if (i == 6) { _ = Navigation.PushAsync(new PlanPage()); return; }
-			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
-		};
-		root.Children.Add(win);
+		// 顶部：窗口切换（点开列表，当前窗口打勾）
+		root.Children.Add(WindowNav.Switcher(this, Array.IndexOf(WindowNav.Modes, _mode)));
 		// 公式查询窗口上方：在线数据入口
 		Button onlineData = new Button
 		{
@@ -254,22 +231,7 @@ public class WorkbenchPage : ContentPage
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
 		r3.Add(Field("查询期", _period), 0, 0);
-		HorizontalStackLayout paramRow = new HorizontalStackLayout { Spacing = 4 };
-		paramRow.Children.Add(_pickParams);
-		Button impBtn = new Button
-		{
-			Text = "📥导入",
-			FontSize = 12,
-			WidthRequest = 66,
-			HeightRequest = 34,
-			Padding = new Thickness(0),
-			CornerRadius = 8,
-			BackgroundColor = Color.FromArgb("#EEF4FF"),
-			TextColor = Color.FromArgb("#1E4FD8")
-		};
-		impBtn.Clicked += delegate { _ = ImportFormulasAsync(); };
-		paramRow.Children.Add(impBtn);
-		r3.Add(Field("参数", paramRow), 1, 0);
+		r3.Add(Field("参数", _pickParams), 1, 0);
 		r3.Add(Field("项数", _terms), 2, 0);
 		form.Children.Add(r3);
 

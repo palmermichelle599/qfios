@@ -127,7 +127,7 @@ public class PlanPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(BuildSwitcher(6));
+		root.Children.Add(WindowNav.Switcher(this, 6));
 
 		// 方案流程面板
 		Border flowBox = new Border

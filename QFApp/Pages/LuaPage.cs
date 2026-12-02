@@ -49,7 +49,7 @@ public class LuaPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(BuildSwitcher(8));
+		root.Children.Add(WindowNav.Switcher(this, 8));
 
 		// 脚本输入框
 		Border inBox = new Border

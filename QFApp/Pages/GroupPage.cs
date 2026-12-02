@@ -56,7 +56,7 @@ public class GroupPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(BuildSwitcher(5));
+		root.Children.Add(WindowNav.Switcher(this, 5));
 
 		// 输入框
 		Border inBox = Card();

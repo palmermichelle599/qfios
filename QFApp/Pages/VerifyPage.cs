@@ -57,24 +57,8 @@ public class VerifyPage : ContentPage
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 
-		// 顶部窗口切换
-		Picker win = new Picker { Title = "切换窗口", FontSize = 13 };
-		string[] modes = { "query", "verify", "batch", "stats", "synth", "group", "fangan", "random", "lua" };
-		string[] names =
-		{
-			"公式查询 窗口1", "公式验证 窗口2", "批量计算 窗口3", "号码统计 窗口4",
-			"结果综合 窗口5", "分组功能 窗口6", "方案设计 窗口7", "随机公式 窗口8", "方案脚本 窗口9"
-		};
-		foreach (string n in names) win.Items.Add(n);
-		win.SelectedIndex = 1;
-		win.SelectedIndexChanged += delegate
-		{
-			int i = win.SelectedIndex;
-			if (i == 1 || i < 0) return;
-			if (i == 6) { _ = Navigation.PushAsync(new PlanPage()); return; }
-			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
-		};
-		root.Children.Add(win);
+		// 顶部窗口切换（点开列表，当前窗口打勾）
+		root.Children.Add(WindowNav.Switcher(this, 1));
 
 		// 公式输入框
 		Border inBox = new Border

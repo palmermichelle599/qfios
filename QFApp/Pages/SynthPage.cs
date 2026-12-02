@@ -49,7 +49,7 @@ public class SynthPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(BuildSwitcher(4));
+		root.Children.Add(WindowNav.Switcher(this, 4));
 
 		// 综合输入框
 		Border inBox = Card();
