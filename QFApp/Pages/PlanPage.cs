@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -128,7 +128,7 @@ public class PlanPage : ContentPage
 		addDir.Clicked += delegate { _ = DisplayAlert("新建文件夹", "本版方案目录固定为 XY/方案组。", "好"); };
 		crumbBar.Add(addDir, 2, 0);
 		Button addFile = new Button { Text = "📄+", FontSize = 12, WidthRequest = 44, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		addFile.Clicked += delegate { _ = DisplayAlert("新建方案", "把 .fan 文件放进 XY/方案组 即可。", "好"); };
+		addFile.Clicked += delegate { _ = ImportAsync(); };
 		crumbBar.Add(addFile, 3, 0);
 		Button refresh = new Button { Text = "⟳", FontSize = 14, WidthRequest = 40, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		refresh.Clicked += delegate { LoadList(); };
@@ -250,6 +250,13 @@ public class PlanPage : ContentPage
 		}
 		_ops.IsVisible = index == 3;
 		if (index == 2) _flow.Text = _current == null ? "还没有加载方案。" : ("方案：" + System.IO.Path.GetFileName(_currentPath) + "\n步骤数：" + _current.Steps.Count);
+	}
+
+	private async System.Threading.Tasks.Task ImportAsync()
+	{
+		string msg = await XyDirs.ImportFanAsync();
+		LoadList();
+		await DisplayAlert("导入方案", msg, "好");
 	}
 
 	private void LoadList()

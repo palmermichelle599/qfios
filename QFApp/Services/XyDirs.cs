@@ -1,8 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
 
 namespace QFApp.Services;
@@ -133,6 +134,69 @@ public static class XyDirs
 			}
 		}
 		return written;
+	}
+
+	/// <summary>
+	/// 从「文件」App（或分享面板）里挑一个 .fan 导入到方案组，返回提示文本。
+	/// 同名文件自动改名成 xxx(1).fan，不覆盖已有方案。
+	/// </summary>
+	public static async Task<string> ImportFanAsync()
+	{
+		Ensure();
+		try
+		{
+			FilePickerFileType type = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+			{
+				{ DevicePlatform.iOS, new[] { "public.data", "public.item" } },
+				{ DevicePlatform.MacCatalyst, new[] { "public.data", "public.item" } },
+				{ DevicePlatform.Android, new[] { "*/*" } },
+				{ DevicePlatform.WinUI, new[] { "*" } },
+			});
+
+			FileResult pick = await FilePicker.Default.PickAsync(new PickOptions
+			{
+				PickerTitle = "选择 .fan 方案文件",
+				FileTypes = type
+			});
+			if (pick == null) return "没有选择文件。";
+
+			return await ImportStreamAsync(pick.FileName, await pick.OpenReadAsync());
+		}
+		catch (Exception ex)
+		{
+			return "导入失败：" + ex.Message;
+		}
+	}
+
+	/// <summary>把一段字节按文件名写进方案组（供分享面板/文档选择复用）。</summary>
+	public static async Task<string> ImportStreamAsync(string fileName, Stream stream)
+	{
+		if (stream == null) return "导入失败：读不到文件内容。";
+		Ensure();
+
+		string name = string.IsNullOrWhiteSpace(fileName) ? ("导入_" + DateTime.Now.ToString("MMdd_HHmmss") + ".fan") : fileName;
+		name = Path.GetFileName(name);
+		if (!name.EndsWith(".fan", StringComparison.OrdinalIgnoreCase)) name += ".fan";
+
+		string dir = PlanDir;
+		string target = Path.Combine(dir, name);
+		int n = 1;
+		while (File.Exists(target))
+		{
+			string stem = Path.GetFileNameWithoutExtension(name);
+			target = Path.Combine(dir, stem + "(" + n + ").fan");
+			n++;
+		}
+
+		using (FileStream fs = File.Create(target))
+		{
+			await stream.CopyToAsync(fs);
+		}
+		stream.Dispose();
+
+		FileInfo fi = new FileInfo(target);
+		if (fi.Length < 20) return "导入失败：文件内容不对（只有 " + fi.Length + " 字节）。";
+		return "已导入 " + Path.GetFileName(target) + "（" + Math.Max(1, fi.Length / 1024) + " KB）到方案组。";
 	}
 
 	private static string Str(JsonElement e, string name)

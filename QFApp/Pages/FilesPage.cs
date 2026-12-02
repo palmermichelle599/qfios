@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Maui;
@@ -50,10 +50,10 @@ public class FilesPage : ContentPage
 		addDir.Clicked += delegate { _ = DisplayAlert("新建文件夹", "目录固定为 XY/方案组。", "好"); };
 		top.Add(addDir, 1, 0);
 		Button addFile = new Button { Text = "📄＋", FontSize = 13, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		addFile.Clicked += delegate { _ = DisplayAlert("新建文件", "把 .fan 放进 XY/方案组 即可。", "好"); };
+		addFile.Clicked += delegate { _ = ImportAsync(); };
 		top.Add(addFile, 2, 0);
 		Button down = new Button { Text = "⤓", FontSize = 16, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		down.Clicked += delegate { _ = RefreshAsync(); };
+		down.Clicked += delegate { _ = ImportAsync(); };
 		top.Add(down, 3, 0);
 		root.Children.Add(top);
 
@@ -85,6 +85,13 @@ public class FilesPage : ContentPage
 	{
 		base.OnAppearing();
 		Refresh();
+	}
+
+	private async System.Threading.Tasks.Task ImportAsync()
+	{
+		string msg = await XyDirs.ImportFanAsync();
+		Refresh();
+		await DisplayAlert("导入方案", msg, "好");
 	}
 
 	private async System.Threading.Tasks.Task RefreshAsync()
