@@ -397,6 +397,19 @@ public class PlanPage : ContentPage
 		};
 		addChild.Clicked += delegate { AddChildStep(); };
 		_design.Children.Add(addChild);
+		Button saveStep = new Button
+		{
+			Text = "保存修改",
+			FontSize = 13,
+			CornerRadius = 18,
+			HeightRequest = 40,
+			WidthRequest = 120,
+			HorizontalOptions = LayoutOptions.Start,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		saveStep.Clicked += delegate { SaveStep(); };
+		_design.Children.Add(saveStep);
 
 		_design.Children.Add(new Label
 		{
@@ -466,6 +479,24 @@ public class PlanPage : ContentPage
 		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1)) _current.SetParam(_sel, 0, v1);
 		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(_sel, 1, v2);
 		// 方案步骤不自动写回：只有用户点「保存修改」才落盘，避免程序改动原方案
+	}
+
+	private void SaveStep()
+	{
+		if (_current == null || string.IsNullOrEmpty(_currentPath))
+		{
+			_ = DisplayAlert("提示", "先加载一个方案。", "好");
+			return;
+		}
+		try
+		{
+			File.WriteAllBytes(_currentPath, _current.Save());
+			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath), "好");
+		}
+		catch (Exception ex)
+		{
+			_ = DisplayAlert("保存失败", ex.Message, "好");
+		}
 	}
 
 	private void AddChildStep()
