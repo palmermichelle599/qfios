@@ -185,12 +185,33 @@ public class FilesPage : ContentPage
 		{
 			FileInfo fi = new FileInfo(f);
 			string size = fi.Length >= 1024 ? (fi.Length / 1024.0).ToString("0.0") + " KB" : fi.Length + " B";
-			_list.Children.Add(Row("📄", System.IO.Path.GetFileName(f), size, null));
+			string file = f;
+			Action tap = null;
+			if (file.EndsWith(".fan", StringComparison.OrdinalIgnoreCase))
+			{
+				tap = delegate { _ = OpenPlanAsync(file); };
+			}
+			_list.Children.Add(Row("📄", System.IO.Path.GetFileName(f), size, tap));
 		}
 
 		if (dirs.Length == 0 && files.Length == 0)
 		{
 			_list.Children.Add(new Label { Text = "这个目录是空的。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+		}
+	}
+
+	/// <summary>点 .fan：跳到「方案设计/运算」并载入这个方案。</summary>
+	private async System.Threading.Tasks.Task OpenPlanAsync(string path)
+	{
+		try
+		{
+			PlanPage page = new PlanPage();
+			await Navigation.PushAsync(page);
+			page.OpenPlan(path);
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("打不开方案", ex.Message, "好");
 		}
 	}
 

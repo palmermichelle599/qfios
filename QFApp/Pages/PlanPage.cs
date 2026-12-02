@@ -357,6 +357,20 @@ public class PlanPage : ContentPage
 		}
 	}
 
+	/// <summary>从「文件」页点某个 .fan 进来：直接载入并切到「运算」页签。</summary>
+	public void OpenPlan(string path)
+	{
+		if (string.IsNullOrEmpty(path)) return;
+		try
+		{
+			LoadPlan(path);
+			SwitchTab(3);
+		}
+		catch
+		{
+		}
+	}
+
 	private void SwitchTab(int index)
 	{
 		for (int i = 0; i < _tabs.Length; i++)
