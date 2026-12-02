@@ -296,11 +296,10 @@ public class HomePage : ContentPage
 				line.Children.Add(new Label
 				{
 					Text = "+",
-					FontSize = 14,
-					FontAttributes = FontAttributes.Bold,
-					TextColor = Color.FromArgb("#F6E6B4"),
+					FontSize = 16,
+					TextColor = Color.FromArgb("#9AA6B2"),
 					VerticalOptions = LayoutOptions.Center,
-					Margin = new Thickness(2, 0, 2, 0)
+					Margin = new Thickness(4, 0, 4, 0)
 				});
 			}
 			line.Children.Add(SmallBall(d1.Balls[i], i == 6));
