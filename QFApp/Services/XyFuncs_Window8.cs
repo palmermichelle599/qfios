@@ -205,7 +205,7 @@ internal static class XyW8Core
 		StringBuilder sample = new StringBuilder();
 		for (int ku = 1; ku <= kuCount && made < allowed; ku++)
 		{
-			string name = fileIndex.ToString("00000");
+			string name = DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + fileIndex.ToString("000");
 			fileIndex++;
 			string path = Path.Combine(dir, name + ext);
 			List<XyRec> recs = new List<XyRec>();

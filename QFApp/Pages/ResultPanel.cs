@@ -334,11 +334,8 @@ internal static class ResultPanel
 	{
 		try
 		{
-			string def = string.IsNullOrWhiteSpace(libFileName) ? "公式_" + DateTime.Now.ToString("MMdd_HHmmss") : libFileName;
-			string name = await page.DisplayPromptAsync("存入公式库",
-				"文件名（保存到 XY/公式库，批量、验证、分组等窗口都能直接选）",
-				"存入", "取消", "例如 我的公式库", -1, Keyboard.Text, def);
-			if (string.IsNullOrWhiteSpace(name)) return;
+			// 统一按生成时间自动命名（不再弹输入框）
+			string name = "公式_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
 			string path = Services.FormulaLibrary.Save(name, text ?? "", true);
 			await page.DisplayAlert("已存入公式库", path, "好");
 		}

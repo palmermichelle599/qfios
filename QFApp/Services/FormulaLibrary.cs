@@ -231,7 +231,7 @@ public static class FormulaLibrary
 	public static string Normalize(string name)
 	{
 		string s = (name ?? "").Trim();
-		if (s.Length == 0) s = "公式_" + DateTime.Now.ToString("MMdd_HHmmss");
+		if (s.Length == 0) s = "公式_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
 		foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
 		s = s.Replace('\\', '/');
 		if (s.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".xyk", StringComparison.OrdinalIgnoreCase))
