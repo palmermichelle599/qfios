@@ -23,9 +23,11 @@ public static class XyDirs
 	private static bool _ready;
 	private static readonly object Gate = new object();
 
+	/// <summary>测试用：指定 XY 根目录（本地回归测试时避免依赖 MAUI FileSystem）。</summary>
+	public static string RootOverride;
 	public static string Root
 	{
-		get { return Path.Combine(FileSystem.AppDataDirectory, "XY"); }
+			get { return RootOverride != null ? RootOverride : Path.Combine(FileSystem.AppDataDirectory, "XY"); }
 	}
 
 	public static string PlanDir { get { return Path.Combine(Root, "方案组"); } }

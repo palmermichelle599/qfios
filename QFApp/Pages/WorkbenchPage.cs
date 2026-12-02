@@ -86,14 +86,15 @@ public class WorkbenchPage : ContentPage
 		_terms.Items.Add("四项");
 		_terms.Items.Add("五项");
 		_terms.Items.Add("六项");
-		_terms.SelectedIndex = 2;
+		_terms.SelectedIndex = 5;   // 原版默认六项
 
 		// 属性类型：显示成「肖位类[模12]」这种原版写法
 		for (int ci = 0; ci < MxyEngine.ClassNames.Length; ci++)
 		{
 			_class.Items.Add(MxyEngine.ClassNames[ci] + "[模" + MxyEngine.ClassMods[ci] + "]");
 		}
-		_class.SelectedIndex = 0;
+		// 默认对齐原版：尾数类[模10]
+		for (int ci = 0; ci < MxyEngine.ClassNames.Length; ci++) { if (MxyEngine.ClassNames[ci].Contains("尾数")) { _class.SelectedIndex = ci; break; } }
 		_mod.Text = MxyEngine.ClassMods[0].ToString();
 		_class.SelectedIndexChanged += delegate
 		{
