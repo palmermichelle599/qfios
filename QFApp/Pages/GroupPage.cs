@@ -74,8 +74,8 @@ public class GroupPage : ContentPage
 		};
 		inHead.Add(new Label { Text = "📄 公式库/文本输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		inHead.Add(_lines, 1, 0);
-		Button lib = new Button { Text = "📚", FontSize = 14, WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "从公式库载入（分组功能）"); };
+		Button lib = new Button { Text = "📥导入", FontSize = 12, WidthRequest = 66, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
+		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "导入公式库（分组功能）"); };
 		inHead.Add(lib, 2, 0);
 		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 220 ? 150 : 340; };
@@ -334,9 +334,11 @@ public class GroupPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("输入框", "取消", null, "从公式库导入", "清空");
+		string pick = await DisplayActionSheet("输入框", "取消", null,
+			"导入（公式库文件）", "导入（文件夹）", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "从公式库导入") await LibraryPicker.PickAsync(this, _input, "从公式库载入（分组功能）");
+		else if (pick == "导入（公式库文件）") await LibraryPicker.PickFileAsync(this, _input, "从公式库导入（分组功能）");
+		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（分组功能）");
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()

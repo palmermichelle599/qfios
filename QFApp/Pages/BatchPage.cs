@@ -81,8 +81,8 @@ public class BatchPage : ContentPage
 		};
 		inHead.Add(new Label { Text = "📄 公式输入框", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		inHead.Add(_lines, 1, 0);
-		Button lib = new Button { Text = "📚", FontSize = 14, WidthRequest = 34, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "从公式库载入（批量计算）"); };
+		Button lib = new Button { Text = "📥导入", FontSize = 12, WidthRequest = 66, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
+		lib.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "导入公式库（批量计算）"); };
 		inHead.Add(lib, 2, 0);
 		Button inEx = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 220 ? 140 : 340; };
@@ -373,9 +373,20 @@ public class BatchPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("输入框", "取消", null, "从公式库导入", "清空");
+		string pick = await DisplayActionSheet("输入框", "取消", null,
+			"导入（公式库文件）", "导入（文件夹）", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "从公式库导入") await LibraryPicker.PickAsync(this, _input, "从公式库载入（批量计算）");
+		else if (pick == "导入（公式库文件）") await LibraryPicker.PickFileAsync(this, _input, "从公式库导入（批量计算）");
+		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（批量计算）");
+		else if (pick == "粘贴")
+		{
+			try
+			{
+				string clip = await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.GetTextAsync();
+				if (!string.IsNullOrEmpty(clip)) _input.Text = (_input.Text ?? "") + clip;
+			}
+			catch { }
+		}
 	}
 
 	private async System.Threading.Tasks.Task ShowResultMenu()
