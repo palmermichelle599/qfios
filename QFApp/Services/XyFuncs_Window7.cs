@@ -403,7 +403,7 @@ internal sealed class XyFanRun
 
 	/// <summary>超时保护：执行开始计时，超过 TimeoutMs 就中止（默认 30 秒）。</summary>
 	public System.Diagnostics.Stopwatch Deadline;
-	public int TimeoutMs = 30000;
+	public int TimeoutMs = 180000;   // 复杂方案（目录循环/多次查询）需要更久，界面另有「停止」
 	public bool TimedOut;
 
 	/// <summary>步骤数据空间（下标 = m_iDataSpace；0 是方案基准，源码 BuildDataSpace 414 从 1 开始分配）。</summary>
