@@ -359,12 +359,8 @@ public class PlanPage : ContentPage
 			};
 
 			System.Threading.CancellationToken token = _cts.Token;
-			outp = await System.Threading.Tasks.Task.Run(delegate
-			{
-				if (token.IsCancellationRequested) return "已停止。";
-				string r = XyFuncRegistry.Run(func, ctx);
-				return r;
-			});
+			outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx);
+			if (token.IsCancellationRequested) outp = "已停止。";
 			_progress.Progress = 1.0;
 		}
 		catch (OperationCanceledException)

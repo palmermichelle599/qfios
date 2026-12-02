@@ -283,7 +283,6 @@ public class BatchPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
-		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0) { await DisplayAlert("提示", "开奖记录还没载入。", "好"); return; }
 		int bad;
 		List<FormulaParser.Formula> list = FormulaParser.Parse(_input.Text ?? "", out bad);
@@ -321,7 +320,8 @@ public class BatchPage : ContentPage
 		string outp;
 		try
 		{
-			outp = XyFuncRegistry.Run(func.Replace("(2)", ""), ctx);
+			_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.15;
+			outp = await XyFuncRegistry.RunOffThreadAsync(func.Replace("(2)", ""), ctx);
 			if (string.IsNullOrEmpty(outp)) outp = "该功能没有输出。";
 		}
 		catch (Exception ex)

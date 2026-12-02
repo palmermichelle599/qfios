@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -221,13 +221,14 @@ public class HomePage : ContentPage
 	{
 		_drawTitle.Text = "正在更新…";
 		bool changed = false;
-		try { changed = await DrawRepo.UpdateAsync(); } catch { }
+		try { changed = await DrawRepo.UpdateAsync(); } catch (Exception ex) { DrawRepo.LastDetail = "异常：" + ex.Message; }
 		await DrawStore.LoadAsync(true);
 		FillDraws();
 		if (toast)
 		{
-			await DisplayAlert(changed ? "已更新" : "已是最新",
-				changed ? "已拉到最新一期开奖。" : "没有新数据（或网络不通）。", "好");
+			await DisplayAlert(changed ? "已更新" : "没有新数据",
+				DrawRepo.LastDetail + "\n\n当前显示：" + DrawStore.Rows.Count + " 期",
+				"好");
 		}
 	}
 

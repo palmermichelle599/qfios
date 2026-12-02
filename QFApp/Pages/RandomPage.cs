@@ -308,7 +308,6 @@ public class RandomPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
-		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
@@ -342,7 +341,8 @@ public class RandomPage : ContentPage
 
 		Stopwatch sw = Stopwatch.StartNew();
 		string outp;
-		try { outp = XyFuncRegistry.Run(func, ctx); }
+			_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.15;
+		try { outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx); }
 		catch (Exception ex) { outp = "执行出错：" + ex.Message; }
 		sw.Stop();
 		if (string.IsNullOrEmpty(outp)) outp = "该功能没有输出。";

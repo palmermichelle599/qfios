@@ -36,6 +36,8 @@ public class LuaPage : ContentPage
 	private readonly Label _lines = new Label { Text = "0行", FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Picker _func = new Picker { Title = "功能选择", WidthRequest = 150 };
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
+	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Grid _headRow;
 
@@ -123,6 +125,8 @@ public class LuaPage : ContentPage
 		oMore.Clicked += delegate { _ = ShowResultMenu(); };
 		oh.Add(oMore, 2, 0);
 		outIn.Children.Add(oh);
+		outIn.Children.Add(_busy);
+		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(new ScrollView { Content = _out, HeightRequest = 340 });
 		outBox.Content = outIn;
@@ -241,7 +245,8 @@ public class LuaPage : ContentPage
 				};
 				try
 				{
-					string outp = XyFuncRegistry.Run(line, ctx);
+			_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.15;
+					string outp = await XyFuncRegistry.RunOffThreadAsync(line, ctx);
 					sb.Append("[").Append(line).Append("]\n").Append(outp ?? "").Append('\n');
 					run++;
 				}

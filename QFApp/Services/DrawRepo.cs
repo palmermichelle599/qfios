@@ -86,23 +86,56 @@ public static class DrawRepo
 		}
 	}
 
+	/// <summary>最近一次更新的诊断信息（界面直接显示，便于定位「为什么没更新」）。</summary>
+	public static string LastDetail = "";
+
 	/// <summary>联网更新当前彩种；有新数据返回 true。</summary>
 	public static async Task<bool> UpdateAsync()
 	{
 		DrawType t = Cur;
 		string text = null;
+		string src = "";
+		DrawData.LastError = "";
 
 		if (!string.IsNullOrEmpty(t.FetchUrl))
 		{
 			string raw = await DrawData.TryGetLatin1Async(t.FetchUrl);
-			if (!string.IsNullOrEmpty(raw)) text = DrawData.ConvertXinAoMen(raw);
+			if (!string.IsNullOrEmpty(raw))
+			{
+				text = DrawData.ConvertXinAoMen(raw);
+				src = raw.Length + " 字节直连";
+				if (string.IsNullOrEmpty(text)) src += "（转换失败）";
+			}
+			else if (!string.IsNullOrEmpty(DrawData.LastError))
+			{
+				src = "直连失败：" + DrawData.LastError;
+			}
 		}
 		if (string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(t.Remote))
 		{
 			string s = await DrawData.TryGetAsync(t.Remote);
-			if (!string.IsNullOrEmpty(s) && s.Length > 1000) text = s;
+			if (!string.IsNullOrEmpty(s) && s.Length > 1000)
+			{
+				text = s;
+				src = "仓库文件";
+			}
 		}
-		if (string.IsNullOrEmpty(text)) return false;
+		if (string.IsNullOrEmpty(text))
+		{
+			LastDetail = "更新失败：" + (src.Length > 0 ? src : "没有可用的数据源（网络不通）");
+			return false;
+		}
+
+		int lines = 0;
+		string latest = "?";
+		foreach (string line0 in text.Split('\n'))
+		{
+			string s = line0.Trim();
+			if (s.Length < 8) continue;
+			lines++;
+			latest = s;
+		}
+		LastDetail = src + " · " + lines + " 行 · 最新 " + latest.Substring(0, Math.Min(20, latest.Length));
 
 		string old = "";
 		try
@@ -113,15 +146,20 @@ public static class DrawRepo
 		catch
 		{
 		}
-		if (old == text) return false;
+		if (old == text)
+		{
+			LastDetail = "已是最新（" + LastDetail + "）";
+			return false;
+		}
 		try
 		{
 			await File.WriteAllTextAsync(LocalPath(t), text);
 			DrawData.LastSource = t.Name;
 			return true;
 		}
-		catch
+		catch (Exception ex)
 		{
+			LastDetail = "写缓存失败：" + ex.Message;
 			return false;
 		}
 	}

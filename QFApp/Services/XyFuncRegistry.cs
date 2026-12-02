@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -111,9 +111,30 @@ public static class XyFuncRegistry
 		}
 	}
 
-	public static bool Has(string name)
-	{
+	public static bool Has(string name)	{
 		return !string.IsNullOrEmpty(name) && Map.ContainsKey(name);
+	}
+
+
+	/// <summary>
+	/// 后台线程执行 + 超时保护：所有窗口的计算都走这里，避免卡住 UI 线程（表现为「卡死」）。
+	/// </summary>
+	public static async System.Threading.Tasks.Task<string> RunOffThreadAsync(string name, XyFuncContext ctx, int timeoutMs = 150000)
+	{
+		System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Run(delegate { return Run(name, ctx); });
+		System.Threading.Tasks.Task done = await System.Threading.Tasks.Task.WhenAny(work, System.Threading.Tasks.Task.Delay(timeoutMs));
+		if (done != (System.Threading.Tasks.Task)work)
+		{
+			return "计算超过 " + (timeoutMs / 1000) + " 秒，已放弃等待。请把期数或参数数量调小后重试。";
+		}
+		try
+		{
+			return work.Result ?? "";
+		}
+		catch (Exception ex)
+		{
+			return "执行出错：" + ex.Message;
+		}
 	}
 
 	public static string Run(string name, XyFuncContext ctx)

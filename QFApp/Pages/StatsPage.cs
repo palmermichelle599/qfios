@@ -301,7 +301,6 @@ public class StatsPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
-		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		string func = _func.SelectedIndex >= 0 ? _func.Items[_func.SelectedIndex] : "";
 		if (string.IsNullOrEmpty(func)) { await DisplayAlert("提示", "先选功能。", "好"); return; }
 		await RunNamedAsync(func);
@@ -309,7 +308,6 @@ public class StatsPage : ContentPage
 
 	private async System.Threading.Tasks.Task RunNamedAsync(string func)
 	{
-		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0) { await DisplayAlert("提示", "开奖记录还没载入。", "好"); return; }
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
@@ -340,7 +338,8 @@ public class StatsPage : ContentPage
 		string outp;
 		try
 		{
-			outp = XyFuncRegistry.Run(func.Replace("(1)", "").Replace("(2)", ""), ctx);
+			_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.15;
+			outp = await XyFuncRegistry.RunOffThreadAsync(func.Replace("(1)", "").Replace("(2)", ""), ctx);
 			if (string.IsNullOrEmpty(outp)) outp = "该功能没有输出。";
 		}
 		catch (Exception ex) { outp = "执行出错：" + ex.Message; }

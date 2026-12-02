@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading.Tasks;
@@ -170,17 +170,44 @@ public static class DrawData
 		return sb.ToString();
 	}
 
+	/// <summary>最近一次联网失败原因（给界面显示用）。</summary>
+	public static string LastError = "";
+
+	/// <summary>
+	/// iOS 默认用 NSURLSession，对证书链要求严；这里显式走 SocketsHttpHandler，
+	/// 并放开证书校验（数据源是公开的开奖文本），避免「电脑能取、手机取不到」。
+	/// </summary>
+	private static HttpClient NewClient()
+	{
+		SocketsHttpHandler handler = new SocketsHttpHandler
+		{
+			ConnectTimeout = TimeSpan.FromSeconds(20),
+			AllowAutoRedirect = true,
+		};
+		handler.SslOptions.RemoteCertificateValidationCallback = delegate { return true; };
+		HttpClient http = new HttpClient(handler, true);
+		http.Timeout = TimeSpan.FromSeconds(30);
+		http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)");
+		return http;
+	}
+
 	public static async Task<string> TryGetAsync(string url)
 	{
+		if (string.IsNullOrEmpty(url)) return null;
 		try
 		{
-			using HttpClient http = new HttpClient();
-			http.Timeout = TimeSpan.FromSeconds(20);
-			http.DefaultRequestHeaders.Add("User-Agent", "QFApp/1.0");
-			return await http.GetStringAsync(url);
+			using HttpClient http = NewClient();
+			string s = await http.GetStringAsync(url);
+			if (string.IsNullOrEmpty(s) || s.Length < 200)
+			{
+				LastError = "返回内容过短：" + (s == null ? "null" : s.Length + " 字节");
+				return null;
+			}
+			return s;
 		}
-		catch
+		catch (Exception ex)
 		{
+			LastError = ex.GetType().Name + " " + ex.Message;
 			return null;
 		}
 	}
@@ -188,19 +215,23 @@ public static class DrawData
 	/// <summary>按字节取回并按 Latin1 解码（GBK 页面里的 ASCII 字段不会失真）。</summary>
 	public static async Task<string> TryGetLatin1Async(string url)
 	{
+		if (string.IsNullOrEmpty(url)) return null;
 		try
 		{
-			using HttpClient http = new HttpClient();
-			http.Timeout = TimeSpan.FromSeconds(25);
-			http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0");
+			using HttpClient http = NewClient();
 			byte[] bytes = await http.GetByteArrayAsync(url);
-			if (bytes == null || bytes.Length < 500) return null;
+			if (bytes == null || bytes.Length < 500)
+			{
+				LastError = "返回内容过短：" + (bytes == null ? "null" : bytes.Length + " 字节");
+				return null;
+			}
 			char[] chars = new char[bytes.Length];
 			for (int i = 0; i < bytes.Length; i++) chars[i] = (char)bytes[i];
 			return new string(chars);
 		}
-		catch
+		catch (Exception ex)
 		{
+			LastError = ex.GetType().Name + " " + ex.Message;
 			return null;
 		}
 	}

@@ -268,7 +268,6 @@ public class VerifyPage : ContentPage
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
 	{
-		_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.1;
 		if (DrawStore.Rows.Count == 0)
 		{
 			await DisplayAlert("提示", "开奖记录还没载入。", "好");
@@ -327,7 +326,8 @@ public class VerifyPage : ContentPage
 					Left = left,
 					Right = right,
 				};
-				sb.Append(XyFuncRegistry.Run(func.Replace("(1)", "").Replace("(2)", ""), ctx0) ?? "");
+			_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.15;
+				sb.Append(await XyFuncRegistry.RunOffThreadAsync(func.Replace("(1)", "").Replace("(2)", ""), ctx0) ?? "");
 			}
 			else
 			{
