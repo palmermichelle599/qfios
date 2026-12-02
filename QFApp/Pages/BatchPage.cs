@@ -22,6 +22,8 @@ namespace QFApp.Pages;
 /// </summary>
 public class BatchPage : ContentPage
 {
+	private VerticalStackLayout _root;
+	private Border _outBox;
 	private static readonly Color PageColor = Color.FromArgb("#F3F5F7");
 	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
@@ -168,7 +170,7 @@ public class BatchPage : ContentPage
 		};
 		outHead.Add(new Label { Text = "Σ 统计结果", FontSize = 12, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		Button ex2 = new Button { Text = "⛶", FontSize = 15, WidthRequest = 30, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		ex2.Clicked += delegate { _formBox.IsVisible = !_formBox.IsVisible; };
+		ex2.Clicked += delegate { ResultPanel.ToggleFullscreen(_root, _outBox); };
 		outHead.Add(ex2, 1, 0);
 		Button om = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		om.Clicked += delegate { _ = ShowResultMenu(); };
@@ -179,8 +181,10 @@ public class BatchPage : ContentPage
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
+		_outBox = outBox;
 		root.Children.Add(outBox);
 
+		_root = root;
 		Content = new ScrollView { Content = root };
 
 		_func.Items.Add("批量");
@@ -368,24 +372,7 @@ public class BatchPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowResultMenu()
 	{
-		string pick = await DisplayActionSheet("结果操作", "取消", null, "复制全部", "另存为", "清除结果");
-		if (pick == null || pick == "取消") return;
-		try
-		{
-			if (pick == "复制全部")
-			{
-				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_out.Text ?? "");
-			}
-			else if (pick == "另存为")
-			{
-				XyDirs.Ensure();
-				string path = System.IO.Path.Combine(XyDirs.Root, "批量结果_" + DateTime.Now.ToString("MMdd_HHmmss") + ".txt");
-				await System.IO.File.WriteAllTextAsync(path, _out.Text ?? "");
-				await DisplayAlert("已另存为", path, "好");
-			}
-			else if (pick == "清除结果") { _out.Text = ""; _hint.Text = ""; }
-		}
-		catch (Exception ex) { await DisplayAlert("失败", ex.Message, "好"); }
+		await ResultPanel.ShowMenuAsync(this, Title, _out, _hint, "Batch");
 	}
 
 	private static int ParseInt(string s, int def)

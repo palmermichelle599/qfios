@@ -20,6 +20,8 @@ namespace QFApp.Pages;
 /// </summary>
 public class VerifyPage : ContentPage
 {
+	private VerticalStackLayout _root;
+	private Border _outBox;
 	private static readonly Color PageColor = Color.FromArgb("#F3F5F7");
 	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
@@ -174,7 +176,7 @@ public class VerifyPage : ContentPage
 		};
 		outHead.Add(new Label { Text = "✅ 验证结果", FontSize = 12, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		Button ex = new Button { Text = "⛶", FontSize = 15, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		ex.Clicked += delegate { _formBox.IsVisible = !_formBox.IsVisible; };
+		ex.Clicked += delegate { ResultPanel.ToggleFullscreen(_root, _outBox); };
 		outHead.Add(ex, 1, 0);
 		Button om = new Button { Text = "⋮", FontSize = 18, WidthRequest = 32, HeightRequest = 30, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		om.Clicked += delegate { _ = ShowResultMenu(); };
@@ -185,8 +187,10 @@ public class VerifyPage : ContentPage
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
+		_outBox = outBox;
 		root.Children.Add(outBox);
 
+		_root = root;
 		Content = new ScrollView { Content = root };
 
 		// 初始化
@@ -351,32 +355,7 @@ public class VerifyPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowResultMenu()
 	{
-		string pick = await DisplayActionSheet("结果操作", "取消", null, "复制全部", "另存为", "清除结果");
-		if (pick == null || pick == "取消") return;
-		try
-		{
-			if (pick == "复制全部")
-			{
-				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_out.Text ?? "");
-			}
-			else if (pick == "另存为")
-			{
-				XyDirs.Ensure();
-				string path = System.IO.Path.Combine(XyDirs.Root, "验证_" + DateTime.Now.ToString("MMdd_HHmmss") + ".txt");
-				await System.IO.File.WriteAllTextAsync(path, _hint.Text + "\n" + (_out.Text ?? ""));
-				await DisplayAlert("已另存为", path, "好");
-			}
-			else if (pick == "清除结果")
-			{
-				_out.Text = "";
-		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
-				_hint.Text = "";
-			}
-		}
-		catch (Exception ex)
-		{
-			await DisplayAlert("失败", ex.Message, "好");
-		}
+		await ResultPanel.ShowMenuAsync(this, Title, _out, _hint, "Verify");
 	}
 
 	private async System.Threading.Tasks.Task ShowMenu()
