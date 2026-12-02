@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -1179,7 +1179,6 @@ internal static class XyFanganOps
 		int end = (rows == null || rows.Count == 0) ? 0 : Math.Min(Math.Max(0, ctx.EndIndex), rows.Count - 1);
 
 		string path = FindFanPath(ctx.Input);
-		sb.Append("方案计算（MakeFanganComputer）\n");
 		if (path == null)
 		{
 			// 原版：方案都在 XY\方案组 下；这里首次运行会把包内样本导进去
@@ -1219,18 +1218,6 @@ internal static class XyFanganOps
 			}
 		}
 		XyFanScheme scheme = XyFanScheme.Load(path);
-		sb.Append("方案文件：").Append(path).Append('\n');
-		if (scheme.Root == null)
-		{
-			sb.Append("读取失败：").Append(scheme.Error).Append('\n');
-			return sb.ToString();
-		}
-		sb.Append("步骤数：").Append(scheme.StepCount).Append("，窗口设置值：").Append(scheme.SetValues.Count)
-		  .Append("，查询参数表：").Append(scheme.Params.Count).Append('\n');
-		sb.Append("计算范围：").Append(XyW2Engine.PeriodText(rows != null && rows.Count > 0 ? rows[Math.Max(0, end - totalTerms + 1)] : null))
-		  .Append(" ~ ").Append(XyW2Engine.PeriodText(rows != null && rows.Count > 0 ? rows[end] : null))
-		  .Append("，共 ").Append(totalTerms).Append(" 期，").Append(XyW2Engine.DirName(dir)).Append("方向\n\n");
-		sb.Append(scheme.StepText()).Append('\n');
 
 		XyFanRun run = new XyFanRun();
 		run.Deadline = System.Diagnostics.Stopwatch.StartNew();
@@ -1259,7 +1246,7 @@ internal static class XyFanganOps
 			XyZhu z = run.Run(pos, dir);
 			string cur = XyW2Engine.PeriodText(rows[pos]);
 			// 源码 FanganComputer 的文本：方案名 + 期次 + 结果
-			sb.Append("方案: ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append(' ');
+			sb.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append(' ');
 			CollectGaps(gaps, run.Gaps);
 			for (int i = 0; i < run.Notes.Count; i++)
 			{
@@ -1291,7 +1278,7 @@ internal static class XyFanganOps
 			if (run.SaveResults)
 			{
 				StringBuilder blk = new StringBuilder();
-				blk.Append("方案: ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append('\n');
+				blk.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append('\n');
 				blk.Append(XyFanTiqu.ShowTongji(z, rows, pos, true, false));
 				XyFanResult.Save(path, pos, blk.ToString());
 			}
