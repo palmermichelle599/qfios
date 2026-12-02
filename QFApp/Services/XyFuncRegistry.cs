@@ -211,9 +211,12 @@ public static class XyProgress
 		System.Threading.Interlocked.Add(ref _count, n);
 	}
 
-	/// <summary>状态栏一行文字（界面每 400ms 取一次）。</summary>
+	/// <summary>状态栏一行文字（界面每 400ms 取一次）：开始时间 + 已用秒数 + 当前计算次数。</summary>
 	public static string Line(DateTime start)
 	{
-		return "开始时间(" + start.ToString("HH:mm:ss") + "), 正进行" + Count + "次计算...";
+		TimeSpan el = DateTime.Now - start;
+		if (el.TotalMilliseconds < 0) el = TimeSpan.Zero;
+		string used = ((int)el.TotalMinutes).ToString("00") + ":" + el.Seconds.ToString("00");
+		return "开始时间(" + start.ToString("HH:mm:ss") + ") 已用 " + used + ", 正进行" + Count + "次计算...";
 	}
 }
