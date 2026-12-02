@@ -399,14 +399,14 @@ public class PlanPage : ContentPage
 		foreach (KeyValuePair<int, string> kv in FanNames.ClassNames) _dType.Items.Add(kv.Key + " " + kv.Value);
 		_dType.SelectedIndexChanged += delegate { FillActs(); };
 
-		_dTiqu.Items.Add("结果综合");
-		_dTiqu.Items.Add("取结果综合");
+		// 结果提取：原版 m_bResultMake 0..14 全套
 		_dTiqu.Items.Add("不提取");
+		for (int m = 1; m <= 14; m++) _dTiqu.Items.Add(XyFanNames.ResultMakeName(m));
 		_dTiqu.SelectedIndex = 0;
 
+		// 上交方式：0 = 上交父步骤，1..11 = 暂存器
 		_dSubmit.Items.Add("上交父步骤");
-		_dSubmit.Items.Add("直送数据中心");
-		_dSubmit.Items.Add("不上交");
+		for (int k = 1; k <= 11; k++) _dSubmit.Items.Add("暂存器" + k);
 		_dSubmit.SelectedIndex = 0;
 
 		_design.Children.Add(F("步骤类型", _dType));
@@ -465,6 +465,8 @@ public class PlanPage : ContentPage
 		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
 		_dNum1.TextChanged += delegate { ApplyDesign(); };
 		_dNum2.TextChanged += delegate { ApplyDesign(); };
+		_dTiqu.SelectedIndexChanged += delegate { ApplyDesign(); };
+		_dSubmit.SelectedIndexChanged += delegate { ApplyDesign(); };
 
 		// 设计/运算合并：设计好步骤，往下滚就是同一个方案的运算区
 		_design.Children.Add(new Label
@@ -517,6 +519,11 @@ public class PlanPage : ContentPage
 		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
 		_dNum1.Text = p1.ToString();
 		_dNum2.Text = p2.ToString();
+		// Params[2]=结果提取(m_bResultMake 0..14)，Params[3]=上交方式(0 父步骤 / 1..11 暂存器)
+		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
+		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
+		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
+		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
 		HighlightFlow(index);
 	}
 
@@ -549,6 +556,8 @@ public class PlanPage : ContentPage
 		int v1, v2;
 		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1)) _current.SetParam(_sel, 0, v1);
 		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(_sel, 1, v2);
+		if (_dTiqu.SelectedIndex >= 0) _current.SetParam(_sel, 2, _dTiqu.SelectedIndex);
+		if (_dSubmit.SelectedIndex >= 0) _current.SetParam(_sel, 3, _dSubmit.SelectedIndex);
 		// 方案步骤不自动写回：只有用户点「保存修改」才落盘，避免程序改动原方案
 	}
 
