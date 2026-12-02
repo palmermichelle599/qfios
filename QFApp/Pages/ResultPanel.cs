@@ -40,6 +40,41 @@ internal static class ResultPanel
 		Raw[body] = t;
 		LastRendered[body] = t;
 		body.FormattedText = BuildColored(t);
+		// 双击结果框直接复制（MAUI 没有原生长按菜单）
+		try
+		{
+			TapGestureRecognizer tap = new TapGestureRecognizer { NumberOfTapsRequired = 2 };
+			tap.Tapped += delegate { _ = CopyWithToastAsync(body); };
+			body.GestureRecognizers.Add(tap);
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>复制结果原文并提示（双击结果框或菜单里调用）。</summary>
+	public static async Task CopyWithToastAsync(Label body)
+	{
+		try
+		{
+			string text = RawOf(body);
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(text);
+			Page page = null;
+			try
+			{
+				if (Microsoft.Maui.Controls.Application.Current != null && Microsoft.Maui.Controls.Application.Current.Windows.Count > 0)
+				{
+					page = Microsoft.Maui.Controls.Application.Current.Windows[0].Page;
+				}
+			}
+			catch
+			{
+			}
+			if (page != null) await page.DisplayAlert("已复制", "结果已复制到剪贴板（" + text.Length + " 字）。", "好");
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>按 ★/☆ 切段，星号用彩色 Span；太长的行按长度缩小字号，尽量保持一行。</summary>
@@ -99,9 +134,10 @@ internal static class ResultPanel
 	{
 		string cur = body == null ? "" : (body.Text ?? "");
 		string last;
-		if (!LastRendered.TryGetValue(body, out last) || last != cur)
+		// 上色用的是 FormattedText，Label.Text 可能是空的；不能用空 Text 覆盖原文
+		if (cur.Length > 0)
 		{
-			Raw[body] = cur;
+			if (!LastRendered.TryGetValue(body, out last) || last != cur) Raw[body] = cur;
 		}
 		return Raw.TryGetValue(body, out last) ? last : cur;
 	}
