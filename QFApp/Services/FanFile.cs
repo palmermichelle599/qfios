@@ -79,17 +79,41 @@ public sealed class FanFile
 		FanFile f = new FanFile();
 		f.Data = (byte[])data.Clone();
 
+		// 步骤区起点是 anHead[11]（文件头 80 字节），不是固定的 180；
+		// 步骤条数也没有单独字段，按「根 → 左子树 → 右子树」递归读，所以直接借 XyFanScheme 的树解析。
+		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
+		if (scheme.Root != null)
+		{
+			foreach (XyFanStep s in scheme.Flat)
+			{
+				if (s.Offset < 0 || s.Offset + StepSize > data.Length) continue;
+				FanFile.Step step = new FanFile.Step
+				{
+					Index = s.Index,
+					Offset = s.Offset,
+					Sub = s.Window,
+					Act = s.WorkType,
+					Params = new int[MaxParams]
+				};
+				for (int k = 0; k < MaxParams; k++)
+				{
+					step.Params[k] = BitConverter.ToInt32(data, s.Offset + ParamOffset + k * 4);
+				}
+				f.Steps.Add(step);
+			}
+			return f;
+		}
+
+		// 兜底：读不出树时按老布局（180 起、u16@178 条数）尽量列出来
 		int steps = BitConverter.ToUInt16(data, HeaderStepsOffset) - 1;
 		if (steps < 0) steps = 0;
-		// 步骤区不能越过 sec1
 		int sec1 = BitConverter.ToInt32(data, 20);
 		int limit = (sec1 > StepStart && sec1 <= data.Length) ? sec1 : data.Length;
-
 		for (int i = 0; i < steps; i++)
 		{
 			int off = StepStart + i * StepSize;
 			if (off + StepSize > limit) break;
-			Step s = new Step
+			FanFile.Step s = new FanFile.Step
 			{
 				Index = i,
 				Offset = off,

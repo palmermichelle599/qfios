@@ -38,7 +38,7 @@ public class PlanPage : ContentPage
 	private readonly VerticalStackLayout _ops = new VerticalStackLayout { Spacing = 8 };
 	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
-	private readonly Button[] _tabs = new Button[3];
+	private readonly Button[] _tabs = new Button[4];
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
 	private readonly Picker _dType = new Picker { Title = "步骤类型" };
@@ -147,7 +147,7 @@ public class PlanPage : ContentPage
 
 		// 页签：方案运算已并进「设计」页，和桌面版一样设计/运行同一个窗口
 		Grid tabBar = new Grid { ColumnSpacing = 0 };
-		string[] tabNames = { "管理", "设计", "信息" };
+		string[] tabNames = { "管理", "设计", "信息", "运算" };
 		for (int i = 0; i < tabNames.Length; i++)
 		{
 			tabBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -265,6 +265,7 @@ public class PlanPage : ContentPage
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
+		root.Children.Add(_ops);   // 「运算」页签（信息后面第四个）
 
 		Content = new ScrollView { Content = root };
 
@@ -311,7 +312,7 @@ public class PlanPage : ContentPage
 			_tabs[i].BackgroundColor = i == index ? Colors.White : Color.FromArgb("#EEF2F6");
 			_tabs[i].TextColor = i == index ? Color.FromArgb("#2F6BFF") : TitleColor;
 		}
-		_ops.IsVisible = index == 1;
+		_ops.IsVisible = index == 3;
 		_design.IsVisible = index == 1;
 		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
@@ -473,17 +474,6 @@ public class PlanPage : ContentPage
 		_dNum2.TextChanged += delegate { ApplyDesign(); };
 		_dTiqu.SelectedIndexChanged += delegate { ApplyDesign(); };
 		_dSubmit.SelectedIndexChanged += delegate { ApplyDesign(); };
-
-		// 设计/运算合并：设计好步骤，往下滚就是同一个方案的运算区
-		_design.Children.Add(new Label
-		{
-			Text = "方案运算",
-			FontSize = 15,
-			FontAttributes = FontAttributes.Bold,
-			TextColor = TitleColor,
-			Margin = new Thickness(0, 14, 0, 0)
-		});
-		_design.Children.Add(_ops);
 	}
 
 	private void FillActs()
@@ -597,13 +587,58 @@ public class PlanPage : ContentPage
 
 	private void AddChildStep()
 	{
-		if (_current == null)
+		if (_current == null || string.IsNullOrEmpty(_currentPath))
 		{
 			_ = DisplayAlert("提示", "先加载一个方案。", "好");
 			return;
 		}
-		_sel = _current.Steps.Count - 1;
-		_ = DisplayAlert("添子步骤", "本版按 .fan 结构直接给出步骤；如需新步骤，请在电脑端编辑 .fan 后导入。", "好");
+		// 没点步骤时默认加到根步骤下面，保证「添子步骤」随时可用
+		int parent = _sel;
+		if (parent < 0 || parent >= _current.Steps.Count) parent = 0;
+		if (_dType.SelectedIndex < 0)
+		{
+			_dType.SelectedIndex = 0;
+			FillActs();
+		}
+
+		int window = 7, act = 0, h1 = 0, h2 = 0;
+		if (_dType.SelectedIndex >= 0)
+		{
+			string s = (_dType.Items[_dType.SelectedIndex] ?? "").Split(' ')[0];
+			int.TryParse(s, out window);
+		}
+		if (_dAct.SelectedIndex >= 0)
+		{
+			string s = (_dAct.Items[_dAct.SelectedIndex] ?? "").Split(' ')[0];
+			int.TryParse(s, out act);
+		}
+		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
+		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
+		int rm = _dTiqu.SelectedIndex < 0 ? 0 : _dTiqu.SelectedIndex;
+		int rs = _dSubmit.SelectedIndex < 0 ? 0 : _dSubmit.SelectedIndex;
+
+		byte[] data = _current.Save();
+		byte[] result;
+		int newIndex;
+		string err;
+		if (!FanTreeEdit.AddChild(data, parent, window, act, h1, h2, rm, rs, out result, out newIndex, out err))
+		{
+			_ = DisplayAlert("添子步骤失败", err, "好");
+			return;
+		}
+		try
+		{
+			File.WriteAllBytes(_currentPath + ".bak", data);   // 每次改结构先留一份原样备份
+			File.WriteAllBytes(_currentPath, result);
+		}
+		catch (Exception ex)
+		{
+			_ = DisplayAlert("写入失败", ex.Message, "好");
+			return;
+		}
+		LoadPlan(_currentPath);
+		if (newIndex >= 0 && newIndex < _current.Steps.Count) SelectStep(newIndex);
+		_ = DisplayAlert("已添子步骤", "新步骤加在第 " + (parent + 1) + " 步下面（原文件已备份为 .fan.bak）。", "好");
 	}
 
 	private string CurDir

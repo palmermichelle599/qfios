@@ -73,6 +73,7 @@ internal sealed class XyFanStep
 	public const int Size = 100;
 
 	public int Index;
+	public int Offset;        // 该记录在 .fan 文件里的字节偏移（插步骤时用）
 	public bool HasLChild;
 	public bool HasRChild;
 
@@ -297,6 +298,7 @@ internal sealed class XyFanScheme
 		if (off + XyFanStep.Size > data.Length) return null;
 		XyFanStep s = new XyFanStep();
 		s.Index = Flat.Count;
+		s.Offset = off;
 		s.HasLChild = BitConverter.ToInt32(data, off + 8) != 0;
 		s.HasRChild = BitConverter.ToInt32(data, off + 12) != 0;
 		s.ValidStep = data[off + 16];
