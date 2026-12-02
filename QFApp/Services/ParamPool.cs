@@ -75,20 +75,29 @@ public static class ParamPool
 		}
 	}
 
-	/// <summary>恢复默认：按分组顺序勾满 48 个参数（和原版截图「已选 48 个」一致）。</summary>
+	/// <summary>
+	/// 默认勾选 —— 与桌面版 XY\参数选择\默认选择.csx 完全一致的 48 个（该文件里正好 48 个 1）：
+	///   平码一~六 / 特码数 / 总分数 / 上期数     0..8
+	///   合尾 一~期合尾 / 平一尾 平二尾          12..22
+	///   平三尾~期数尾 / 平一肖~特码肖          23..36
+	///   头数 平一~特码头                        51..57
+	///   波色 平一~特码波                        65..71
+	/// 之前按分组顺序凑前 48 个，会混进重复项（总合尾/期合尾在两组里都有）导致实际不满 48。
+	/// </summary>
+	private static readonly int[] DefaultIds =
+	{
+		0, 1, 2, 3, 4, 5, 6, 7, 8,
+		12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+		23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+		51, 52, 53, 54, 55, 56, 57,
+		65, 66, 67, 68, 69, 70, 71
+	};
+
+	/// <summary>恢复默认：勾满原版的 48 个参数（和原版截图「已选 48 个」一致）。</summary>
 	public static void Reset()
 	{
 		Selected.Clear();
-		const int DefaultCount = 48;
-		foreach (Group g in Groups)
-		{
-			foreach (int id in g.Ids)
-			{
-				if (Selected.Count >= DefaultCount) return;
-				Selected.Add(id);
-			}
-			if (Selected.Count >= DefaultCount) return;
-		}
+		foreach (int id in DefaultIds) Selected.Add(id);
 	}
 
 	public static int Count

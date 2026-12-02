@@ -111,7 +111,8 @@ public class PlanPage : ContentPage
 		_progText.IsVisible = false;
 	}
 	private Label _emptyHint;
-	private string _rel = "";	private string _currentPath;
+	private string _rel = "";
+	private string _currentPath;
 	private FanFile _current;
 
 	public PlanPage()
@@ -138,7 +139,6 @@ public class PlanPage : ContentPage
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
-		// 页签
 		// 页签：方案运算已并进「设计」页，和桌面版一样设计/运行同一个窗口
 		Grid tabBar = new Grid { ColumnSpacing = 0 };
 		string[] tabNames = { "管理", "设计", "信息" };

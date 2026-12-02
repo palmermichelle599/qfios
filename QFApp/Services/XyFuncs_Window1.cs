@@ -1253,6 +1253,12 @@ internal static class W1Run
 			sb.Append(ChaXun(sub, mode));
 			if (p < end) sb.Append("\r\n");
 			blocks++;
+			// 多期分段文本别无限长（每段已限制 2000 条公式），否则界面渲染会卡住
+			if (sb.Length > 400000)
+			{
+				sb.Append("……（历史分析段落太多，后面 ").Append(end - p).Append(" 段已省略，把「历史分析」期数调小可看全）\r\n");
+				break;
+			}
 			}
 		}
 		finally
