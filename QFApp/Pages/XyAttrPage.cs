@@ -9,7 +9,7 @@ using QFApp.Services;
 
 namespace QFApp.Pages;
 
-/// <summary>扩展属性库：浏览 368 条自定属性 + 108 条自定参数（来自清风逍遥 APK 的数据）。</summary>
+/// <summary>扩展属性库：浏览 368 条自定属性 + 108 条自定参数（来自小波逍遥 APK 的数据）。</summary>
 public class XyAttrPage : ContentPage
 {
 	private readonly List<XyAttrItem> _all = new List<XyAttrItem>();

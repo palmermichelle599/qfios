@@ -1,11 +1,11 @@
-﻿using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Graphics;
 
 namespace QFApp.Services;
 
 /// <summary>
 /// 全局设计 token —— 换皮肤只改这一个文件。
 ///
-/// 配色取自 assets/qfxy.png（清风逍遥品牌图）：
+/// 配色取自 assets/qfxy.png（小波逍遥品牌图）：
 ///   玉绿球体  + 米金高光 + 深青细线 + 红/蓝/绿三色彩带（对应红波/蓝波/绿波）
 /// </summary>
 public static class Theme

@@ -3,7 +3,7 @@ using System;
 namespace QFApp.Services;
 
 /// <summary>
-/// 368 条自定属性 / 108 条自定参数的读取层（数据来自 XyTables，源是 清风逍遥 APK 的 assets/xy/*.json）。
+/// 368 条自定属性 / 108 条自定参数的读取层（数据来自 XyTables，源是 小波逍遥 APK 的 assets/xy/*.json）。
 ///
 /// 约定（已核验）：
 ///   · segments 每条 50 格，下标 = 号码 0..49，0 是空位

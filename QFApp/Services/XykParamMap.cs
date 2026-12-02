@@ -195,7 +195,7 @@ internal sealed class XykParamTable
 	// ------------------------------------------------------------ 三张表
 
 	/// <summary>
-	/// 桌面版标准参数表：108 条（XyTables，来自清风逍遥 APK 的 assets/xy/参数.json），
+	/// 桌面版标准参数表：108 条（XyTables，来自小波逍遥 APK 的 assets/xy/参数.json），
 	/// 也就是原版发行包里的「%sXy\自定参数.ca5」。
 	/// </summary>
 	public static XykParamTable CreateDesktopStandard()
