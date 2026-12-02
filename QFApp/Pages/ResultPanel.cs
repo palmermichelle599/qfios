@@ -1,5 +1,8 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -11,12 +14,112 @@ namespace QFApp.Pages;
 /// 结果框的公共行为（原版每个窗口都一样）：
 ///   ⛶ / ⤢  放大缩小 —— 全屏看结果（把页面上其它控件隐藏，再点恢复）
 ///   ⋮      菜单 —— 显示百分比 / 显示码次 / 本期☆标记 / 复制全部 / 另存为 / 存入公式库 / 清除结果
+/// 三个勾选项会真正重排结果文本：百分比接在〖N次〗后面，码次接在取值行尾，☆按原计算里的标记保留/去掉。
 /// </summary>
 internal static class ResultPanel
 {
 	public static bool ShowPercent = true;
 	public static bool ShowMaCi = true;
 	public static bool MarkStar = true;
+
+	// 每个结果框的「原始文本」：勾选项切换时从它重新排版，关掉再开能恢复
+	private static readonly Dictionary<Label, string> Raw = new Dictionary<Label, string>();
+	private static readonly Dictionary<Label, string> LastRendered = new Dictionary<Label, string>();
+
+	/// <summary>菜单打开时刷新原始文本（页面刚算完会改写 Text）。</summary>
+	private static string RawOf(Label body)
+	{
+		string cur = body == null ? "" : (body.Text ?? "");
+		string last;
+		if (!LastRendered.TryGetValue(body, out last) || last != cur)
+		{
+			Raw[body] = cur;
+		}
+		return Raw.TryGetValue(body, out last) ? last : cur;
+	}
+
+	/// <summary>按当前三个开关重排文本并显示。</summary>
+	public static void Render(Label body)
+	{
+		if (body == null) return;
+		string raw = RawOf(body);
+		string text = Apply(raw, ShowPercent, ShowMaCi, MarkStar);
+		body.Text = text;
+		LastRendered[body] = text;
+	}
+
+	/// <summary>对「〖N次〗:取值,取值,(N码)」这类统计文本做显示层重排。</summary>
+	public static string Apply(string text, bool percent, bool maCi, bool star)
+	{
+		if (string.IsNullOrEmpty(text)) return text ?? "";
+		string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+
+		// 先去掉旧的百分比/码次/星标，保证从原始数据重排
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string l = Regex.Replace(lines[i], @"\[\d+(\.\d+)?%\]", "");
+			l = Regex.Replace(l, @"\(\d+码\)", "");
+			if (!star) l = l.Replace("★", "").Replace("☆", "");
+			lines[i] = l;
+		}
+
+		int idx = 0;
+		while (idx < lines.Length)
+		{
+			if (lines[idx].IndexOf('〖') < 0) { idx++; continue; }
+			int start = idx;
+			while (idx < lines.Length && lines[idx].IndexOf('〖') >= 0) idx++;
+			int end = idx;   // [start, end) 是同一期的一组
+
+			int total = 0;
+			for (int i = start; i < end; i++)
+			{
+				int n;
+				if (TryCount(lines[i], out n)) total += n;
+			}
+			for (int i = start; i < end; i++)
+			{
+				int n;
+				if (!TryCount(lines[i], out n)) continue;
+				string line = lines[i];
+				if (percent && total > 0)
+				{
+					int pos = line.IndexOf("次〗", StringComparison.Ordinal);
+					if (pos >= 0)
+					{
+						line = line.Insert(pos + 2, "[" + (100.0 * n / total).ToString("0.00") + "%]");
+					}
+				}
+				if (maCi)
+				{
+					int colon = line.IndexOf(':');
+					if (colon >= 0)
+					{
+						string data = line.Substring(colon + 1).TrimEnd();
+						int codes = 0;
+						foreach (string t in data.Split(',', '，'))
+						{
+							string s = t.Trim();
+							if (s.Length > 0) codes++;
+						}
+						if (codes > 0) line = line.TrimEnd() + "(" + codes + "码)";
+					}
+				}
+				lines[i] = line;
+			}
+		}
+		return string.Join("\n", lines);
+	}
+
+	private static bool TryCount(string line, out int n)
+	{
+		n = 0;
+		if (line == null) return false;
+		int a = line.IndexOf('〖');
+		int b = line.IndexOf("次〗", StringComparison.Ordinal);
+		if (a < 0 || b <= a) return false;
+		return int.TryParse(line.Substring(a + 1, b - a - 1).Trim(), out n);
+	}
 
 	/// <summary>把 root 里除 outBox 之外的子控件隐藏/恢复。</summary>
 	public static void ToggleFullscreen(VerticalStackLayout root, View outBox)
@@ -54,16 +157,20 @@ internal static class ResultPanel
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return false;
 
 		string clean = pick.TrimStart(' ', '✓');
+		bool redraw = false;
 		switch (clean)
 		{
 			case "显示百分比":
 				ShowPercent = !ShowPercent;
+				redraw = true;
 				break;
 			case "显示码次":
 				ShowMaCi = !ShowMaCi;
+				redraw = true;
 				break;
 			case "本期☆标记":
 				MarkStar = !MarkStar;
+				redraw = true;
 				break;
 			case "复制全部":
 				try
@@ -84,9 +191,12 @@ internal static class ResultPanel
 				break;
 			case "清除结果":
 				body.Text = "";
+				Raw[body] = "";
+				LastRendered[body] = "";
 				if (hint != null) hint.Text = "";
 				return true;
 		}
+		if (redraw) Render(body);
 		return false;
 	}
 
