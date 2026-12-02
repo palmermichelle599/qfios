@@ -128,19 +128,54 @@ public static class FormulaLibrary
 		if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
 		try
 		{
+			byte[] bytes = File.ReadAllBytes(path);
+			if (bytes == null || bytes.Length == 0) return "";
+
 			if (path.EndsWith(".xyk", StringComparison.OrdinalIgnoreCase))
 			{
-				List<XyRec> recs = XyGongshiIo.ReadFile(path, out bad);
-				StringBuilder sb = new StringBuilder();
-				foreach (XyRec r in recs) sb.Append(XyGongshiIo.Text(r)).Append('\n');
-				return sb.ToString();
+				try
+				{
+					List<XyRec> recs = XyGongshiIo.ReadFile(path, out bad);
+					StringBuilder sb = new StringBuilder();
+					foreach (XyRec r in recs) sb.Append(XyGongshiIo.Text(r)).Append('\n');
+					if (sb.Length > 0) return sb.ToString();
+				}
+				catch
+				{
+					// 不是标准 .xyk 就按文本继续试
+				}
 			}
-			return File.ReadAllText(path);
+			// 文本文件：UTF-8 读不了就试 GBK/GB18030（桌面导出的公式库常是 ANSI）
+			return DecodeText(bytes);
 		}
 		catch
 		{
 			return "";
 		}
+	}
+
+	private static string DecodeText(byte[] bytes)
+	{
+		if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+		{
+			return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+		}
+		try
+		{
+			return new UTF8Encoding(false, true).GetString(bytes);
+		}
+		catch
+		{
+		}
+		try
+		{
+			Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+			return Encoding.GetEncoding(936).GetString(bytes);
+		}
+		catch
+		{
+		}
+		return Encoding.Latin1.GetString(bytes);
 	}
 
 	/// <summary>把文本存进公式库（追加），返回实际路径。</summary>

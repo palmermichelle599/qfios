@@ -18,14 +18,15 @@ internal static class PageStop
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		Button b = new Button
 		{
-			Text = "⏹ 停止",
-			FontSize = 13,
+			Text = "⏹",
+			FontSize = 16,
 			HeightRequest = 38,
-			WidthRequest = 84,
+			WidthRequest = 56,
 			CornerRadius = 10,
 			BackgroundColor = Color.FromArgb("#E5484D"),
 			TextColor = Colors.White,
 			IsEnabled = false,
+			IsVisible = false,
 			Margin = new Thickness(6, 0, 0, 0),
 			VerticalOptions = LayoutOptions.End
 		};
@@ -43,8 +44,8 @@ internal static class PageStop
 			t.Interval = TimeSpan.FromMilliseconds(500);
 			t.Tick += delegate
 			{
+				b.IsVisible = XyProgress.Running;
 				b.IsEnabled = XyProgress.Running;
-				if (!XyProgress.Running) b.Text = "⏹ 停止";
 			};
 			page.Appearing += delegate { t.Start(); };
 			page.Disappearing += delegate { t.Stop(); };
