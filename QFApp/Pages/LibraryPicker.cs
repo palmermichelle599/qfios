@@ -125,33 +125,84 @@ internal static class LibraryPicker
 		return true;
 	}
 
+	/// <summary>
+	/// 从公式库选文件：像文件管理器一样在公式库里逐级进入文件夹（从公式库根目录开始），
+	/// 选中 .txt/.xyk 就载入。
+	/// </summary>
 	private static async Task<string> PickFileTextAsync(Page page, string title)
 	{
-		List<string> files = FormulaLibrary.Files();
-		if (files.Count == 0)
+		string rel = "";
+		while (true)
 		{
-			await page.DisplayAlert("公式库是空的",
-				"先在结果框右上角 ⋮ →「存入公式库」，或把 .txt/.xyk 放进 公式库 目录。\n\n目录：" + FormulaLibrary.Dir,
-				"好");
-			return "";
-		}
+			string dir = string.IsNullOrEmpty(rel) ? FormulaLibrary.Dir : Path.Combine(FormulaLibrary.Dir, rel);
+			List<string> dirs = new List<string>();
+			List<string> files = new List<string>();
+			try
+			{
+				if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+				foreach (string d in Directory.GetDirectories(dir)) dirs.Add(Path.GetFileName(d));
+				foreach (string f in Directory.GetFiles(dir, "*.txt")) files.Add(Path.GetFileName(f));
+				foreach (string f in Directory.GetFiles(dir, "*.xyk")) files.Add(Path.GetFileName(f));
+			}
+			catch
+			{
+			}
+			dirs.Sort(StringComparer.OrdinalIgnoreCase);
+			files.Sort(StringComparer.OrdinalIgnoreCase);
 
-		List<string> shown = new List<string>();
-		for (int i = 0; i < files.Count && i < MaxShow; i++) shown.Add(FormulaLibrary.DisplayName(files[i]));
-		string pick = await page.DisplayActionSheet(title ?? "从公式库导入", "取消", null, shown.ToArray());
-		if (string.IsNullOrEmpty(pick) || pick == "取消") return "";
-		int idx = shown.IndexOf(pick);
-		if (idx < 0) return "";
+			List<string> items = new List<string>();
+			List<string> acts = new List<string>();
+			if (rel.Length > 0)
+			{
+				items.Add("⬆ 上一级");
+				acts.Add("..");
+			}
+			foreach (string d in dirs) { items.Add("📁 " + d); acts.Add("D:" + d); }
+			foreach (string f in files) { items.Add("📄 " + f); acts.Add("F:" + f); }
 
-		int bad;
-		string text = FormulaLibrary.LoadText(files[idx], out bad);
-		if (string.IsNullOrWhiteSpace(text))
-		{
-			await page.DisplayAlert("载入失败", "这个文件里没有可读的公式：" + shown[idx], "好");
-			return "";
+			if (items.Count == 0)
+			{
+				await page.DisplayAlert("这里没有公式库文件",
+					"当前目录：" + dir + "\n\n先在结果框 ⋮ →「存入公式库」，或把 .txt/.xyk 放进这个目录。", "好");
+				return "";
+			}
+			if (items.Count > MaxShow)
+			{
+				items = items.GetRange(0, MaxShow);
+				acts = acts.GetRange(0, MaxShow);
+			}
+
+			string where = string.IsNullOrEmpty(rel) ? "公式库" : "公式库/" + rel.Replace(Path.DirectorySeparatorChar, '/');
+			string pick = await page.DisplayActionSheet((title ?? "从公式库导入") + "（" + where + "）", "取消", null, items.ToArray());
+			if (string.IsNullOrEmpty(pick) || pick == "取消") return "";
+			int idx = items.IndexOf(pick);
+			if (idx < 0) return "";
+			string act = acts[idx];
+
+			if (act == "..")
+			{
+				int i = rel.LastIndexOf(Path.DirectorySeparatorChar);
+				rel = i > 0 ? rel.Substring(0, i) : "";
+				continue;
+			}
+			if (act.StartsWith("D:", StringComparison.Ordinal))
+			{
+				string sub = act.Substring(2);
+				rel = string.IsNullOrEmpty(rel) ? sub : Path.Combine(rel, sub);
+				continue;
+			}
+
+			string path = Path.Combine(dir, act.Substring(2));
+			int bad;
+			string text = FormulaLibrary.LoadText(path, out bad);
+			if (string.IsNullOrWhiteSpace(text))
+			{
+				await page.DisplayAlert("载入失败", "这个文件里没有可读的公式：" + act.Substring(2), "好");
+				continue;
+			}
+			await page.DisplayAlert("已导入", act.Substring(2) + "\n共 " + FormulaLibrary.CountLines(text) + " 条公式", "好");
+			return text;
 		}
-		await page.DisplayAlert("已导入", shown[idx] + "\n共 " + FormulaLibrary.CountLines(text) + " 条公式", "好");
-		return text;
 	}
 
 	private static async Task<string> PickFolderTextAsync(Page page, string title)
