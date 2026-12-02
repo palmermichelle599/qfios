@@ -44,22 +44,9 @@ public static class ResultFormat
 				rest = rest.Substring(0, paren).Trim().TrimEnd(',');
 			}
 			string[] vals = rest.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-			if (vals.Length <= 8)
-			{
-				sb.Append(head).Append(' ').Append(string.Join(", ", vals)).Append(tail).Append('\n');
-				continue;
-			}
-			// 每行最多 8 个值，续行缩进，读起来是一块一块的
-			sb.Append(head).Append(" ");
-			for (int i = 0; i < vals.Length; i++)
-			{
-				if (i > 0) sb.Append(", ");
-				sb.Append(vals[i].Trim());
-				if ((i + 1) % 8 == 0 && i + 1 < vals.Length)
-				{
-					sb.Append(",\n    ");
-				}
-			}
+			// 同一「次」的数尽量放在同一行（不硬换行），间距留出来即可
+			sb.Append(head).Append(' ');
+			sb.Append(string.Join(", ", vals));
 			if (tail.Length > 0) sb.Append("  ").Append(tail);
 			sb.Append('\n');
 		}

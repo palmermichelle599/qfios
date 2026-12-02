@@ -42,22 +42,41 @@ internal static class ResultPanel
 		body.FormattedText = BuildColored(t);
 	}
 
-	/// <summary>按 ★/☆ 切段，星号用彩色 Span，其余保持正文色。</summary>
+	/// <summary>按 ★/☆ 切段，星号用彩色 Span；太长的行按长度缩小字号，尽量保持一行。</summary>
 	private static FormattedString BuildColored(string text)
 	{
 		FormattedString fs = new FormattedString();
 		if (string.IsNullOrEmpty(text)) return fs;
-		StringBuilder buf = new StringBuilder();
 		Color normal = Color.FromArgb("#1F2A36");
 		Color starFull = Color.FromArgb("#E5484D");   // ★ 开出的特码：红
 		Color starHollow = Color.FromArgb("#2F6BFF"); // ☆ 开出的平码：蓝
-		foreach (char ch in text)
+
+		string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+		for (int li = 0; li < lines.Length; li++)
+		{
+			string line = lines[li];
+			double size = 13;
+			// 手机一行大概放 38 个半角字符；超长就按比例缩字号（最小 7），尽量不换行
+			if (line.Length > 38)
+			{
+				size = Math.Max(7.0, Math.Min(13.0, 13.0 * 38.0 / line.Length));
+			}
+			AppendLineSpans(fs, line, size, normal, starFull, starHollow);
+			if (li < lines.Length - 1) fs.Spans.Add(new Span { Text = "\n", FontSize = size, LineHeight = 1.35 });
+		}
+		return fs;
+	}
+
+	private static void AppendLineSpans(FormattedString fs, string line, double size, Color normal, Color starFull, Color starHollow)
+	{
+		StringBuilder buf = new StringBuilder();
+		foreach (char ch in line)
 		{
 			if (ch == '★' || ch == '☆')
 			{
 				if (buf.Length > 0)
 				{
-					fs.Spans.Add(new Span { Text = buf.ToString(), TextColor = normal, FontSize = 13 });
+					fs.Spans.Add(new Span { Text = buf.ToString(), TextColor = normal, FontSize = size, LineHeight = 1.35 });
 					buf.Length = 0;
 				}
 				fs.Spans.Add(new Span
@@ -65,7 +84,7 @@ internal static class ResultPanel
 					Text = ch.ToString(),
 					TextColor = ch == '★' ? starFull : starHollow,
 					FontAttributes = FontAttributes.Bold,
-					FontSize = 15,
+					FontSize = Math.Min(size + 2, 15),
 					LineHeight = 1.35
 				});
 			}
@@ -74,8 +93,7 @@ internal static class ResultPanel
 				buf.Append(ch);
 			}
 		}
-		if (buf.Length > 0) fs.Spans.Add(new Span { Text = buf.ToString(), TextColor = normal, FontSize = 13 });
-		return fs;
+		if (buf.Length > 0) fs.Spans.Add(new Span { Text = buf.ToString(), TextColor = normal, FontSize = size, LineHeight = 1.35 });
 	}
 	private static string RawOf(Label body)
 	{
