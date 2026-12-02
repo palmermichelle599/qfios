@@ -136,11 +136,11 @@ public class PlanPage : ContentPage
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(10),
-			HeightRequest = 260
+			HeightRequest = 320
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
-		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 12, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 220 });
+		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 270 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -809,10 +809,10 @@ public class PlanPage : ContentPage
 			_flowList.Children.Add(new Label
 			{
 				Text = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path),
-				FontSize = 14,
+				FontSize = 16,
 				TextColor = TitleColor,
 				FontAttributes = FontAttributes.Bold,
-				Margin = new Thickness(2, 0, 2, 4)
+				Margin = new Thickness(2, 0, 2, 6)
 			});
 			for (int i = 0; i < steps.Count; i++)
 			{
@@ -824,7 +824,7 @@ public class PlanPage : ContentPage
 				Label lb = new Label
 				{
 					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
-					FontSize = 14,
+					FontSize = 16,
 					TextColor = invalid ? Colors.Red : TitleColor,
 					LineBreakMode = LineBreakMode.WordWrap
 				};
