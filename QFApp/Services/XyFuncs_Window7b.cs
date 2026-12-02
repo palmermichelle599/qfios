@@ -955,21 +955,28 @@ internal static class XyFanStepExec
 	public static XyZhu Settings(XyFanRun run, XyFanStep step)
 	{
 		XyZhu z = null;
-		if (step != null && step.PosXySetValue > 0 && run != null && run.Scheme != null
-			&& step.PosXySetValue < run.Scheme.SetValues.Count)
+		bool fromFan = step != null && run != null && run.Scheme != null
+			&& step.PosXySetValue >= 0 && step.PosXySetValue < run.Scheme.SetValues.Count;
+		if (fromFan)
 		{
+			// 严格按 .fan 里的「窗口设置」来算
 			z = run.Scheme.SetValues[step.PosXySetValue].Clone();
 		}
-		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length)
+		else if (run != null && step != null && run.LoadedWindows.Contains(step.Window))
 		{
-			// 只有 .fan 里读到过这个窗口的设置才允许回退；否则明确提示，不悄悄用默认值
-			if (!run.LoadedWindows.Contains(step.Window) && step.Window > 0 && run.WarnedWindows.Add(step.Window))
-			{
-				run.Gaps.Add("窗口" + step.Window + "：.fan 里没有找到「窗口设置」数据，这一步会按窗口默认值计算（请检查方案）");
-			}
+			// 这个窗口的设置是方案里「窗口设置」步骤写进来的，也算 fan 的条件
 			z = run.State.WinSet[step.Window].Clone();
 		}
-		if (z == null) z = new XyZhu();
+		else if (run != null && step != null && step.Window > 0)
+		{
+			// .fan 里没有这个窗口的设置：绝不套窗口默认值，直接记为缺口
+			if (run.WarnedWindows.Add(step.Window))
+			{
+				run.Gaps.Add("窗口" + step.Window + "：.fan 里没有找到「窗口设置」数据，这一步无法按方案计算");
+			}
+			z = XyFanText.Empty();
+		}
+		if (z == null) z = XyFanText.Empty();
 		z.F[1] = run.State.Dir;
 		z.F[10] = run.State.Pos;
 		return z;
@@ -978,7 +985,7 @@ internal static class XyFanStepExec
 	/// <summary>加载步骤的窗口设置值到 State.WinSet[窗口]，对应 ChuliFanganWindowN 的 workType==1 分支。</summary>
 	public static bool LoadSettings(XyFanRun run, XyFanStep step)
 	{
-		if (step.PosXySetValue <= 0 || step.PosXySetValue >= run.Scheme.SetValues.Count)
+		if (step.PosXySetValue < 0 || step.PosXySetValue >= run.Scheme.SetValues.Count)
 		{
 			run.Gaps.Add(Desc(step) + "：没有找到窗口" + step.Window + "的设置数据（m_iPosXySetValue="
 				+ step.PosXySetValue + "，方案里只有 " + run.Scheme.SetValues.Count + " 组）");
