@@ -641,9 +641,9 @@ public class WorkbenchPage : ContentPage
 		if (_paramARow != null) _paramARow.IsVisible = need >= 1;
 		if (_paramBRow != null) _paramBRow.IsVisible = need >= 2;
 		bool done = WindowSpecs.Implemented.Contains(func) || XyFuncRegistry.Has(WindowSpec.CleanName(func));
-		_funcNote.Text = done
-			? "本版已实现 · " + WindowSpec.CleanName(func)
-			: "⚠ 原版有此功能，本版尚未实现：" + WindowSpec.CleanName(func);
+		// 已实现的就不再显示「本版已实现 · 查询」这类提示，只有未实现才提示
+		_funcNote.IsVisible = !done;
+		_funcNote.Text = done ? "" : "⚠ 原版有此功能，本版尚未实现：" + WindowSpec.CleanName(func);
 		_funcNote.TextColor = done ? Theme.Success : Theme.Warning;
 	}
 
