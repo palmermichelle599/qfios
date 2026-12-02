@@ -61,6 +61,14 @@ internal static class WindowNav
 	/// <summary>固定顶部：窗口切换条一直显示，下面才是可滚动内容。</summary>
 	public static View Pin(Page page, int cur, View body)
 	{
+		// 导航栏标题和顶部切换条会重复显示同一个窗口名，只保留切换条
+		try
+		{
+			if (page != null) page.Title = "";
+		}
+		catch
+		{
+		}
 		Grid g = new Grid
 		{
 			RowDefinitions =
