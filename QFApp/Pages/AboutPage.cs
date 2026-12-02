@@ -60,12 +60,35 @@ public class AboutPage : ContentPage
 			try
 			{
 				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(xyDir);
-				await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://"));
 			}
 			catch
 			{
-				await DisplayAlert("打不开 Filza", "路径已复制，去 Filza 里粘贴打开。", "好");
 			}
+			// Filza 认 filza://<绝对路径>；先试直接定位到 XY 目录，不行再退回 Filza 首页
+			bool opened = false;
+			try
+			{
+				if (!string.IsNullOrEmpty(xyDir))
+				{
+					await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://" + xyDir));
+					opened = true;
+				}
+			}
+			catch
+			{
+			}
+			if (!opened)
+			{
+				try
+				{
+					await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://"));
+					opened = true;
+				}
+				catch
+				{
+				}
+			}
+			if (!opened) await DisplayAlert("打不开 Filza", "路径已复制：" + xyDir + "\n到 Filza 里粘贴即可。", "好");
 		};
 		HorizontalStackLayout fileBtns = new HorizontalStackLayout { Spacing = 8, Children = { copyBtn, filzaBtn } };
 		((VerticalStackLayout)fileCard.Content).Children.Add(fileBtns);

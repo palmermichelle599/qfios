@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Maui;
@@ -42,6 +42,7 @@ public class FilesPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
@@ -55,6 +56,9 @@ public class FilesPage : ContentPage
 		Button down = new Button { Text = "⤓", FontSize = 16, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		down.Clicked += delegate { _ = ImportAsync(); };
 		top.Add(down, 3, 0);
+		Button filza = new Button { Text = "Filza", FontSize = 12, WidthRequest = 52, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
+		filza.Clicked += delegate { _ = OpenFilzaAsync(); };
+		top.Add(filza, 4, 0);
 		root.Children.Add(top);
 
 		Grid crumbBar = new Grid
@@ -188,6 +192,38 @@ public class FilesPage : ContentPage
 		{
 			_list.Children.Add(new Label { Text = "这个目录是空的。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
 		}
+	}
+
+	/// <summary>用 Filza 打开本 App 的 XY 目录（路径先复制到剪贴板，打不开还能粘贴）。</summary>
+	private async System.Threading.Tasks.Task OpenFilzaAsync()
+	{
+		string dir = "";
+		try { XyDirs.Ensure(); dir = XyDirs.Root; } catch { }
+		try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(dir); } catch { }
+		bool ok = false;
+		try
+		{
+			if (!string.IsNullOrEmpty(dir))
+			{
+				await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://" + dir));
+				ok = true;
+			}
+		}
+		catch
+		{
+		}
+		if (!ok)
+		{
+			try
+			{
+				await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://"));
+				ok = true;
+			}
+			catch
+			{
+			}
+		}
+		if (!ok) await DisplayAlert("打不开 Filza", "路径已复制：" + dir + "\n到 Filza 里粘贴即可。", "好");
 	}
 
 	private View Row(string icon, string name, string size, Action onTap)
