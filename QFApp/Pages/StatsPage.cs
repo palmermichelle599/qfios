@@ -132,6 +132,7 @@ public class StatsPage : ContentPage
 		r4.Add(Btn("号码统计", false, delegate { _ = RunNamedAsync("不规则号码统计"); }), 1, 0);
 		r4.Add(Btn("单属性号码统计", false, delegate { _ = RunNamedAsync("不规则号码统计"); }), 2, 0);
 		r4.Add(Btn("执行", true, delegate { _ = ExecuteAsync(); }), 3, 0);
+		PageStop.Attach(this, r4);
 		formBody.Children.Add(r4);
 
 		HorizontalStackLayout ops = new HorizontalStackLayout { Spacing = 8 };

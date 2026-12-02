@@ -95,6 +95,7 @@ public class LuaPage : ContentPage
 		fv.Children.Add(_func);
 		r.Add(fv, 0, 0);
 		r.Add(Btn("执行", true, delegate { _ = ExecuteAsync(); }), 1, 0);
+		PageStop.Attach(this, r);
 		r.Add(Btn("清除", false, delegate { _script.Text = ""; _out.Text = ""; _hint.Text = ""; }), 2, 0);
 		r.Add(Btn("保存", false, delegate { _ = SaveAsync(); }), 3, 0);
 		root.Children.Add(r);

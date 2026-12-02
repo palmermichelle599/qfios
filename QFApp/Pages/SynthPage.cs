@@ -125,6 +125,7 @@ public class SynthPage : ContentPage
 		r4.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r4.Add(F("功能选择", _func), 0, 0);
 		r4.Add(Btn("执行", true, delegate { _ = ExecuteAsync(); }), 1, 0);
+		PageStop.Attach(this, r4);
 		r4.Add(Btn("清除", false, delegate { _input.Text = ""; _out.Text = ""; _hint.Text = ""; }), 2, 0);
 		r4.Add(Btn("保存", false, delegate { _ = SaveAsync(); }), 3, 0);
 		root.Children.Add(r4);

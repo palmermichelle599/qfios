@@ -112,6 +112,7 @@ public class BatchPage : ContentPage
 		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r2.Add(F("功能选择", _func), 0, 0);
 		r2.Add(Btn("执行", true, delegate { _ = ExecuteAsync(); }), 1, 0);
+		PageStop.Attach(this, r2);
 		r2.Add(Btn("清除", false, delegate { _input.Text = ""; _out.Text = ""; _hint.Text = ""; }), 2, 0);
 		r2.Add(Btn("保存", false, delegate { _ = SaveAsync(); }), 3, 0);
 		root.Children.Add(r2);

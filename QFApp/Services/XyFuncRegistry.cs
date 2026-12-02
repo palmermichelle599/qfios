@@ -133,7 +133,8 @@ public static class XyFuncRegistry
 		}
 		catch (OperationCanceledException)
 		{
-			throw;
+			// 各窗口不各自处理取消：统一返回一行提示，页面显示即可
+			return "已停止（你点了「停止」）。";
 		}
 		catch (Exception ex)
 		{

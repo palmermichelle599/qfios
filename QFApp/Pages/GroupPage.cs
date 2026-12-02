@@ -123,6 +123,7 @@ public class GroupPage : ContentPage
 		r3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r3.Add(F("功能选择", _func), 0, 0);
 		r3.Add(Btn("执行", true, delegate { _ = ExecuteAsync(); }), 1, 0);
+		PageStop.Attach(this, r3);
 		r3.Add(Btn("清除", false, delegate { _input.Text = ""; _out.Text = ""; _hint.Text = ""; }), 2, 0);
 		root.Children.Add(r3);
 
