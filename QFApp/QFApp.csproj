@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!-- 正式构建：net10.0-ios（GitHub Actions macOS runner）
@@ -40,6 +40,10 @@
     <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- 图标：传统散图方式（本工程的 actool/Assets.car 一直不生成） -->
     <BundleResource Include="Platforms\iOS\Icons\*.png" LogicalName="%(Filename)%(Extension)" />
+    <!-- Resources/Images 下的图（logo/放大图标）同样按散图放进 App 根目录，
+         ImageSource.FromFile("expand.png") 才找得到 -->
+    <BundleResource Include="Resources\Images\*.png" LogicalName="%(Filename)%(Extension)" />
+    <MauiImage Remove="Resources\Images\**" />
     <ImageAsset Include="Platforms\iOS\Assets.xcassets\**" />
   </ItemGroup>
 
