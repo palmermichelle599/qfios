@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -38,6 +38,9 @@ public class WorkbenchPage : ContentPage
 	private readonly Button _pickParams = new Button { Text = "已选 0 个", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Color.FromArgb("#F1F6FF"), TextColor = Color.FromArgb("#1E4FD8") };
 	private static bool s_sortSize = false;   // false=落球序，true=大小序
 	private static int s_level = 0;
+	private readonly Picker _stage = new Picker { Title = "阶段", WidthRequest = 78 };
+	private readonly Entry _stageN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 56 };
+	private static int s_stageKind = 0, s_stageN = 10;
 	private static int s_displayMode = 0;
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
@@ -105,14 +108,37 @@ public class WorkbenchPage : ContentPage
 		_sort.SelectedIndexChanged += delegate { s_sortSize = _sort.SelectedIndex == 1; };
 
 		// 公式级别
-		_level.Items.Add("不限");
+		// 公式级别：原版「公式查询参数」里那一整套（0..22，最后一项=未筛选）
 		_level.Items.Add("一级公式");
-		_level.Items.Add("10期全连准");
-		_level.Items.Add("连对3期");
-		_level.Items.Add("连错1期后连准3期");
-		_level.Items.Add("历史最多连对≥3");
-		_level.SelectedIndex = 2;
+		_level.Items.Add("X期内命中Y期");
+		_level.Items.Add("X期内不命中Y期");
+		_level.Items.Add("X期内只命中Y期");
+		_level.Items.Add("X期内只命中Y-Z期");
+		_level.Items.Add("二级公式");
+		_level.Items.Add("三级公式");
+		_level.Items.Add("四级公式");
+		_level.Items.Add("五级公式");
+		_level.Items.Add("六级公式");
+		_level.Items.Add("七级公式");
+		_level.Items.Add("八级公式");
+		_level.Items.Add("九级公式");
+		_level.Items.Add("十级公式");
+		_level.Items.Add("十一级公式");
+		_level.Items.Add("十二级公式");
+		_level.Items.Add("X期内只命中Y,再连对Z期");
+		_level.Items.Add("X期内只命中Y,再连错Z期");
+		_level.Items.Add("X期内只命中Y-Z期再连对M期");
+		_level.Items.Add("X期内只命中Y-Z期再连错M期");
+		_level.Items.Add("X期最大连中Y期,再连对Z期");
+		_level.Items.Add("X期最大连错Y期,再连错Z期");
+		_level.Items.Add("未筛选的顺序全公式集");
+		_level.SelectedIndex = _level.Items.Count - 1;
 		_level.SelectedIndexChanged += delegate { s_level = _level.SelectedIndex; };
+		_stage.Items.Add("连准");
+		_stage.Items.Add("连错");
+		_stage.SelectedIndex = 0;
+		_stage.SelectedIndexChanged += delegate { s_stageKind = _stage.SelectedIndex; };
+		_stageN.TextChanged += delegate { int v; if (int.TryParse((_stageN.Text ?? "").Trim(), out v) && v > 0) s_stageN = v; };
 
 		// 公式显示和保存
 		_display.Items.Add("无数值无结果");
@@ -205,7 +231,14 @@ public class WorkbenchPage : ContentPage
 		form.Children.Add(r1);
 
 		// ② 公式级别
-		form.Children.Add(Field("公式级别", _level));
+		Grid lv = new Grid { ColumnSpacing = 6 };
+		lv.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		lv.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		lv.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		lv.Add(Field("公式级别", _level), 0, 0);
+		lv.Add(Field("阶段", _stage), 1, 0);
+		lv.Add(Field("期数", _stageN), 2, 0);
+		form.Children.Add(lv);
 
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
@@ -818,7 +851,8 @@ public class WorkbenchPage : ContentPage
 			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
 			Dir = s_dir,
 			ParamA = _limitFind.IsChecked ? ParseInt(_findN.Text, 200) : ParseInt(_paramA.Text, 0),
-			ParamB = _excludeSame.IsChecked ? ParseInt(_excludeN.Text, 10) : ParseInt(_paramB.Text, 0),
+			// 窗口1：参数B 就是「公式级别」序号（0..22，最后一项=未筛选的顺序全公式集）
+			ParamB = _mode == "query" ? s_level : (_excludeSame.IsChecked ? ParseInt(_excludeN.Text, 10) : ParseInt(_paramB.Text, 0)),
 			ParamAText = pa,
 			ParamBText = _paramB.Text ?? "",
 			Left = s_left,
