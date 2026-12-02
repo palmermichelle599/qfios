@@ -413,6 +413,70 @@ internal static class XyFanText
 		return z;
 	}
 
+	/// <summary>
+	/// 把多期查询/方案结果文本拆成「每期一个 XyZhu」，并尽量从块里的「YYYY年第N期」找到期次下标。
+	/// 原版查询在历史分析模式下把 N 期结果整表 SendDataCeterDuoqi（BaseData.cpp 19533），
+	/// 数据中心后续的「组合处理」再用这 N 期做跨期条件。
+	/// </summary>
+	public static List<XyZhu> ParseAll(string text, int cls, int year, List<XyVerify.Row> rows)
+	{
+		List<XyZhu> list = new List<XyZhu>();
+		if (string.IsNullOrEmpty(text)) return list;
+
+		List<string> blocks = new List<string>();
+		StringBuilder cur = new StringBuilder();
+		string[] lines = text.Replace("\r", "").Split('\n');
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string line = lines[i];
+			bool start = line.StartsWith("本次查询条件") || line.StartsWith("方案:") || line.StartsWith("方案：");
+			if (start && cur.ToString().IndexOf('〖') >= 0)
+			{
+				blocks.Add(cur.ToString());
+				cur.Length = 0;
+			}
+			cur.Append(line).Append('\n');
+		}
+		if (cur.Length > 0) blocks.Add(cur.ToString());
+
+		for (int b = 0; b < blocks.Count; b++)
+		{
+			XyZhu z = Parse(blocks[b], cls, year);
+			if (z.F[XyZhu.FieldType] < 0) continue;
+			int pos = -1;
+			foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+				blocks[b], @"(\d{4})年第(\d+)期"))
+			{
+				int y, p;
+				if (!int.TryParse(m.Groups[1].Value, out y)) continue;
+				if (!int.TryParse(m.Groups[2].Value, out p)) continue;
+				pos = FindRow(rows, y, p);
+				if (pos >= 0) break;
+			}
+			if (pos < 0)
+			{
+				// 查询结果头 [FALS1409] = (pos + 1) 四位；块里没有期次文本时靠它定位
+				System.Text.RegularExpressions.Match fm = System.Text.RegularExpressions.Regex.Match(
+					blocks[b], @"FALS(\d+)");
+				int n;
+				if (fm.Success && int.TryParse(fm.Groups[1].Value, out n)) pos = n - 1;
+			}
+			z.F[XyZhu.FieldPos] = pos;
+			list.Add(z);
+		}
+		return list;
+	}
+
+	private static int FindRow(List<XyVerify.Row> rows, int year, int period)
+	{
+		if (rows == null) return -1;
+		for (int i = rows.Count - 1; i >= 0; i--)
+		{
+			if (rows[i] != null && rows[i].Year == year && rows[i].Period == period) return i;
+		}
+		return -1;
+	}
+
 	/// <summary>次数数组 → 「01,02,03,」（源码 m_NameSxValueDA1Xy 顺序，只列 &gt; 0 的项）。</summary>
 	public static string ValueList(XyZhu z, int cls, int year, int maxCount)
 	{
@@ -1113,6 +1177,23 @@ internal static class XyFanStepExec
 		string text;
 		if (!Call(run, step, name, "", paramText, out text)) return false;
 		int year = Year(run);
+		// 历史分析：一次查询会带出 N 期明细，原版整表 SendDataCeterDuoqi（BaseData.cpp 19533）
+		if (step.ResultMake == 14)
+		{
+			List<XyZhu> periods = XyFanText.ParseAll(text, -1, year, run.Rows);
+			if (periods.Count > 0)
+			{
+				run.State.DataCenter.Clear();
+				for (int i = 0; i < periods.Count; i++)
+				{
+					XyZhu pz = periods[i];
+					pz.F[XyZhu.FieldDir] = run.State.Dir;
+					if ((int)pz.F[XyZhu.FieldPos] < 0) pz.F[XyZhu.FieldPos] = run.State.Pos;
+					run.State.DataCenter.Add(pz);
+				}
+				return Store(run, step, text, XyFanText.Empty());
+			}
+		}
 		XyZhu z = XyFanText.Parse(text, -1, year);
 		if (z.F[XyZhu.FieldType] < 0)
 		{
