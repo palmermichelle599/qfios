@@ -48,6 +48,11 @@ public class PlanPage : ContentPage
 	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
 	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
+	// 流程表每一行（点选后整行上蓝色，便于看出当前在改哪一步）
+	private readonly List<Border> _flowRows = new List<Border>();
+	private readonly List<Label> _flowRowLabels = new List<Label>();
+	private readonly List<bool> _flowRowInvalid = new List<bool>();
+	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private Border _listBox;
 	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
@@ -131,11 +136,11 @@ public class PlanPage : ContentPage
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(10),
-			HeightRequest = 190
+			HeightRequest = 260
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 12, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 150 });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 220 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -512,6 +517,22 @@ public class PlanPage : ContentPage
 		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
 		_dNum1.Text = p1.ToString();
 		_dNum2.Text = p2.ToString();
+		HighlightFlow(index);
+	}
+
+	/// <summary>流程表里把当前步骤整行上蓝色（无效步骤保持红字），方便一眼看出在改哪一步。</summary>
+	private void HighlightFlow(int index)
+	{
+		for (int i = 0; i < _flowRows.Count; i++)
+		{
+			bool sel = i == index;
+			_flowRows[i].BackgroundColor = sel ? FlowSelBack : Colors.Transparent;
+			if (i < _flowRowLabels.Count)
+			{
+				bool invalid = i < _flowRowInvalid.Count && _flowRowInvalid[i];
+				_flowRowLabels[i].TextColor = sel ? Colors.White : (invalid ? Colors.Red : TitleColor);
+			}
+		}
 	}
 
 	private void ApplyDesign()
@@ -781,13 +802,17 @@ public class PlanPage : ContentPage
 
 			// 流程表：每行可点，点了就在「设计」页显示并改这一步骤
 			_flowList.Children.Clear();
+			_flowRows.Clear();
+			_flowRowLabels.Clear();
+			_flowRowInvalid.Clear();
 			_sel = -1;
 			_flowList.Children.Add(new Label
 			{
 				Text = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path),
-				FontSize = 12,
+				FontSize = 14,
 				TextColor = TitleColor,
-				FontAttributes = FontAttributes.Bold
+				FontAttributes = FontAttributes.Bold,
+				Margin = new Thickness(2, 0, 2, 4)
 			});
 			for (int i = 0; i < steps.Count; i++)
 			{
@@ -795,16 +820,29 @@ public class PlanPage : ContentPage
 				int captured = i;
 				string note = StepNote(st);
 				string line = (i == 0 ? "├ " : "│  ├--") + st.ClassName + "." + st.ActionName;
+				bool invalid = st.Sub == 0;
 				Label lb = new Label
 				{
 					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
-					FontSize = 11,
-					TextColor = st.Sub == 0 ? Colors.Red : Color.FromArgb("#2F6BFF")
+					FontSize = 14,
+					TextColor = invalid ? Colors.Red : TitleColor,
+					LineBreakMode = LineBreakMode.WordWrap
+				};
+				Border row = new Border
+				{
+					Padding = new Thickness(8, 6),
+					BackgroundColor = Colors.Transparent,
+					StrokeThickness = 0,
+					StrokeShape = new RoundRectangle { CornerRadius = 8 },
+					Content = lb
 				};
 				TapGestureRecognizer tap = new TapGestureRecognizer();
 				tap.Tapped += delegate { SelectStep(captured); };
-				lb.GestureRecognizers.Add(tap);
-				_flowList.Children.Add(lb);
+				row.GestureRecognizers.Add(tap);
+				_flowRows.Add(row);
+				_flowRowLabels.Add(lb);
+				_flowRowInvalid.Add(invalid);
+				_flowList.Children.Add(row);
 			}
 		}
 		catch (Exception ex)
