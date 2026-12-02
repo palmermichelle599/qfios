@@ -839,7 +839,7 @@ public class WorkbenchPage : ContentPage
 		string pa = _paramA.Text ?? "";
 		if (_mode == "query")
 		{
-			pa = "显示=" + s_displayMode + (_saveFormula.IsChecked ? ";保存公式" : "");
+			pa = "显示=0" + (_saveFormula.IsChecked ? ";保存公式" : "");
 		}
 
 		XyFuncContext ctx = new XyFuncContext
@@ -850,7 +850,7 @@ public class WorkbenchPage : ContentPage
 			Terms = Math.Max(0, to - from + 1),
 			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
 			Dir = s_dir,
-			ParamA = _limitFind.IsChecked ? ParseInt(_findN.Text, 200) : ParseInt(_paramA.Text, 0),
+			ParamA = _mode == "query" ? 0 : (_limitFind.IsChecked ? ParseInt(_findN.Text, 200) : ParseInt(_paramA.Text, 0)),
 			// 窗口1：参数B 就是「公式级别」序号（0..22，最后一项=未筛选的顺序全公式集）
 			ParamB = _mode == "query" ? s_level : (_excludeSame.IsChecked ? ParseInt(_excludeN.Text, 10) : ParseInt(_paramB.Text, 0)),
 			ParamAText = pa,
