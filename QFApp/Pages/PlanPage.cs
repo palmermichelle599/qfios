@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -95,7 +95,7 @@ public class PlanPage : ContentPage
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 12, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = new VerticalStackLayout { Children = { _flow } }, HeightRequest = 150 });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 150 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -629,6 +629,34 @@ public class PlanPage : ContentPage
 			_flow.HorizontalOptions = LayoutOptions.Fill;
 			_flow.VerticalOptions = LayoutOptions.Start;
 			_flow.HorizontalTextAlignment = TextAlignment.Start;
+
+			// 流程表：每行可点，点了就在「设计」页显示并改这一步骤
+			_flowList.Children.Clear();
+			_sel = -1;
+			_flowList.Children.Add(new Label
+			{
+				Text = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path),
+				FontSize = 12,
+				TextColor = TitleColor,
+				FontAttributes = FontAttributes.Bold
+			});
+			for (int i = 0; i < steps.Count; i++)
+			{
+				FanFile.Step st = steps[i];
+				int captured = i;
+				string note = StepNote(st);
+				string line = (i == 0 ? "├ " : "│  ├--") + st.ClassName + "." + st.ActionName;
+				Label lb = new Label
+				{
+					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
+					FontSize = 11,
+					TextColor = st.Sub == 0 ? Colors.Red : Color.FromArgb("#2F6BFF")
+				};
+				TapGestureRecognizer tap = new TapGestureRecognizer();
+				tap.Tapped += delegate { SelectStep(captured); };
+				lb.GestureRecognizers.Add(tap);
+				_flowList.Children.Add(lb);
+			}
 		}
 		catch (Exception ex)
 		{
