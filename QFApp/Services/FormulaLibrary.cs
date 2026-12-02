@@ -156,6 +156,19 @@ public static class FormulaLibrary
 
 	private static string DecodeText(byte[] bytes)
 	{
+		if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+		{
+			return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+		}
+		if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+		{
+			return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+		}
+		if (bytes.Length >= 4 && bytes[0] != 0 && bytes[1] == 0 && bytes[2] != 0 && bytes[3] == 0)
+		{
+			// 无 BOM 的 UTF-16LE（记事本「Unicode」常见）
+			return Encoding.Unicode.GetString(bytes);
+		}
 		if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
 		{
 			return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);

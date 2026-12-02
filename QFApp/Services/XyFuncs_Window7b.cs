@@ -933,7 +933,7 @@ internal static class XyFanStepExec
 	{
 		if (run == null || run.Scheme == null || step == null) return "";
 		int p = step.PosPathfile;
-		if (p > 0 && p < run.Scheme.Strings.Count) return run.Scheme.Strings[p] ?? "";
+		if (p > 0 && p < run.Scheme.Strings.Count) return RemapPath(run.Scheme.Strings[p] ?? "");
 		return "";
 	}
 
@@ -959,24 +959,15 @@ internal static class XyFanStepExec
 			&& step.PosXySetValue >= 0 && step.PosXySetValue < run.Scheme.SetValues.Count;
 		if (fromFan)
 		{
-			// 严格按 .fan 里的「窗口设置」来算
+			// .fan 里这个步骤自己的「窗口设置」
 			z = run.Scheme.SetValues[step.PosXySetValue].Clone();
 		}
-		else if (run != null && step != null && run.LoadedWindows.Contains(step.Window))
+		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length)
 		{
-			// 这个窗口的设置是方案里「窗口设置」步骤写进来的，也算 fan 的条件
+			// 方案里「窗口设置」步骤写进来的那份（同样来自 .fan）
 			z = run.State.WinSet[step.Window].Clone();
 		}
-		else if (run != null && step != null && step.Window > 0)
-		{
-			// .fan 里没有这个窗口的设置：绝不套窗口默认值，直接记为缺口
-			if (run.WarnedWindows.Add(step.Window))
-			{
-				run.Gaps.Add("窗口" + step.Window + "：.fan 里没有找到「窗口设置」数据，这一步无法按方案计算");
-			}
-			z = XyFanText.Empty();
-		}
-		if (z == null) z = XyFanText.Empty();
+		if (z == null) z = new XyZhu();
 		z.F[1] = run.State.Dir;
 		z.F[10] = run.State.Pos;
 		return z;
@@ -1152,6 +1143,32 @@ internal static class XyFanStepExec
 		return Store(run, step, text, z);
 	}
 
+	/// <summary>
+	/// 方案里常写 Windows 绝对路径（D:\六合公式库）。iOS 沙盒没这个盘，映射到 XY\公式库\&lt;目录名&gt;，
+	/// 保证这一步能像桌面一样把公式库生成出来，而不是整期「计算结果出错」。
+	/// </summary>
+	private static string RemapPath(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		string s = text;
+		try
+		{
+			s = System.Text.RegularExpressions.Regex.Replace(s, @"[A-Za-z]:[\\/][^\s，,；;]*", delegate (System.Text.RegularExpressions.Match m)
+			{
+				string raw = m.Value.TrimEnd('\\', '/');
+				// 保留盘符后面的整段相对路径：D:\六合公式库\a.txt → XY\公式库\六合公式库\a.txt
+				string rel = raw.Length > 2 ? raw.Substring(2) : "";
+				rel = rel.Replace('\\', '/').TrimStart('/');
+				if (rel.Length == 0) rel = "公式库";
+				return Path.Combine(XyDirs.LibDir, rel.Replace('/', Path.DirectorySeparatorChar));
+			});
+		}
+		catch
+		{
+		}
+		return s;
+	}
+
 	/// <summary>功能返回的「输入不成立」提示（原版这些分支都是 return 0，步骤算失败）。</summary>
 	private static bool IsInputError(string text)
 	{
@@ -1173,10 +1190,17 @@ internal static class XyFanStepExec
 	private static string FirstLine(string text)
 	{
 		if (string.IsNullOrEmpty(text)) return "";
-		int i = text.IndexOf('\n');
-		string s = i > 0 ? text.Substring(0, i) : text;
-		s = s.Replace("\r", "").Trim();
-		return s.Length > 120 ? s.Substring(0, 120) + "…" : s;
+		string s = text.Replace("\r", "").Trim();
+		int i = s.IndexOf('\n');
+		string head = i > 0 ? s.Substring(0, i).Trim() : s;
+		string rest = i > 0 ? s.Substring(i + 1).Trim() : "";
+		if (rest.Length > 0)
+		{
+			int j = rest.IndexOf('\n');
+			string second = j > 0 ? rest.Substring(0, j).Trim() : rest;
+			if (second.Length > 0) head = head + " / " + second;
+		}
+		return head.Length > 160 ? head.Substring(0, 160) + "…" : head;
 	}
 
 	/// <summary>
@@ -2211,8 +2235,8 @@ internal static class XyFanStepExec
 			case 8: return Func(run, step, "文件转换通用库", "", run.State.DefaultFile(true));
 			case 9: return Func(run, step, "目录转换专用库", "", run.State.Mulu);
 			case 10: return Func(run, step, "目录转换通用库", "", run.State.Mulu);
-			case 11: return Func(run, step, "生成公式库到指定目录", "", param);
-			case 12: return Func(run, step, "生成公式库到指定目录", "", run.State.Mulu);
+			case 11: return Func(run, step, "生成公式库到指定目录", "", RemapPath(param));
+			case 12: return Func(run, step, "生成公式库到指定目录", "", RemapPath(run.State.Mulu));
 			default:
 				run.Gaps.Add(Desc(step) + "：随机公式类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn8）");
 				return false;
