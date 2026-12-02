@@ -212,6 +212,20 @@ public class WorkbenchPage : ContentPage
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		root.Children.Add(win);
+		// 公式查询窗口上方：在线数据入口
+		Button onlineData = new Button
+		{
+			Text = "🌐 在线数据：读其它网站数据 → 统计 / 指定行加X",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			Padding = new Thickness(10, 0),
+			BackgroundColor = Color.FromArgb("#EEF4FF"),
+			TextColor = Color.FromArgb("#1E4FD8"),
+			HorizontalOptions = LayoutOptions.Start
+		};
+		onlineData.Clicked += delegate { _ = Navigation.PushAsync(new OnlineDataPage()); };
+		root.Children.Add(onlineData);
 		root.Children.Add(_info);
 
 		Border box = new Border
