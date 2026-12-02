@@ -465,14 +465,7 @@ public class PlanPage : ContentPage
 		int v1, v2;
 		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1)) _current.SetParam(_sel, 0, v1);
 		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(_sel, 1, v2);
-
-		try
-		{
-			if (!string.IsNullOrEmpty(_currentPath)) File.WriteAllBytes(_currentPath, _current.Save());
-		}
-		catch
-		{
-		}
+		// 方案步骤不自动写回：只有用户点「保存修改」才落盘，避免程序改动原方案
 	}
 
 	private void AddChildStep()
