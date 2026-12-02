@@ -66,6 +66,25 @@ public static class XyDirs
 			catch
 			{
 			}
+			// 还有一种老布局：Documents 下面直接就是 公式库/方案组/分公式…
+			// （Files 里能看到这些文件夹但前面没有 XY 目录），同样搬进 Documents/XY
+			try
+			{
+				string docs = Path.GetDirectoryName(Root);
+				if (!string.IsNullOrEmpty(docs) && !string.Equals(docs, Root, StringComparison.OrdinalIgnoreCase))
+				{
+					string[] legacy = { "方案组", "公式库", "分公式", "固定号码", "参数选择", "方案脚本" };
+					for (int i = 0; i < legacy.Length; i++)
+					{
+						string from = Path.Combine(docs, legacy[i]);
+						string to = Path.Combine(Root, legacy[i]);
+						if (Directory.Exists(from) && !Directory.Exists(to)) CopyTree(from, to);
+					}
+				}
+			}
+			catch
+			{
+			}
 
 			try
 			{
