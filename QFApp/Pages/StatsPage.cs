@@ -58,7 +58,7 @@ public class StatsPage : ContentPage
 		Grid inHead = Head("📄 属性输入框", out Button inImp, out Button inEx, out Button inMore);
 		inEx.Clicked += delegate { _input.HeightRequest = _input.HeightRequest > 200 ? 110 : 320; };
 		inMore.Clicked += delegate { _ = ShowInputMenu(); };
-		inImp.Clicked += delegate { _ = LibraryPicker.PickAsync(this, _input, "导入（号码统计）"); };
+		inImp.Clicked += delegate { _ = LibraryPicker.PickSystemAsync(this, _input, "导入（号码统计）"); };
 		inIn.Children.Add(inHead);
 		inIn.Children.Add(_input);
 		inBox.Content = inIn;
