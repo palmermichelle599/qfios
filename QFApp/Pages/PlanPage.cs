@@ -47,6 +47,7 @@ public class PlanPage : ContentPage
 	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
 	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
 	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
+	private string[] _makeNames = new string[0];
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
 	// 流程表每一行（点选后整行上蓝色，便于看出当前在改哪一步）
 	private readonly List<Border> _flowRows = new List<Border>();
@@ -399,14 +400,19 @@ public class PlanPage : ContentPage
 		foreach (KeyValuePair<int, string> kv in FanNames.ClassNames) _dType.Items.Add(kv.Key + " " + kv.Value);
 		_dType.SelectedIndexChanged += delegate { FillActs(); };
 
-		// 结果提取：原版 m_bResultMake 0..14 全套
-		_dTiqu.Items.Add("不提取");
-		for (int m = 1; m <= 14; m++) _dTiqu.Items.Add(XyFanNames.ResultMakeName(m));
+		// 结果提取：原版下拉的 15 项（与桌面版文字一致）
+		_makeNames = new[]
+		{
+			"不提取", "结果综合", "取百分比综合", "取最低位", "取最高位", "取两头",
+			"取非最低位", "取非最高位", "取非两头", "取定位", "取绝对定位",
+			"取最低位(只一项)", "取最高位(只一项)", "取次数", "直送数据中心"
+		};
+		foreach (string n in _makeNames) _dTiqu.Items.Add(n);
 		_dTiqu.SelectedIndex = 0;
 
-		// 上交方式：0 = 上交父步骤，1..11 = 暂存器
+		// 上交方式：0 = 上交父步骤，1..11 = 添加暂存器
 		_dSubmit.Items.Add("上交父步骤");
-		for (int k = 1; k <= 11; k++) _dSubmit.Items.Add("暂存器" + k);
+		for (int k = 1; k <= 11; k++) _dSubmit.Items.Add("添加暂存器" + k);
 		_dSubmit.SelectedIndex = 0;
 
 		_design.Children.Add(F("步骤类型", _dType));
