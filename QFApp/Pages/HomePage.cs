@@ -179,6 +179,10 @@ public class HomePage : ContentPage
 		root.Children.Add(DrawCard());
 
 		root.Children.Add(Section("计算"));
+		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
+		{
+			_ = Navigation.PushAsync(new OnlineDataPage());
+		}));
 		root.Children.Add(Row("🔍", "公式查询", "窗口1 · X 期内命中 Y 期 / 级别挑选", delegate { Open("query"); }));
 		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { _ = Navigation.PushAsync(new VerifyPage()); }));
 		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { _ = Navigation.PushAsync(new BatchPage()); }));
@@ -195,10 +199,6 @@ public class HomePage : ContentPage
 		root.Children.Add(Row("📜", "方案脚本", "窗口9 · 脚本编辑与执行", delegate { _ = Navigation.PushAsync(new LuaPage()); }));
 
 		root.Children.Add(Section("数据与设置"));
-		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
-		{
-			_ = Navigation.PushAsync(new OnlineDataPage());
-		}));
 		root.Children.Add(Row("🎱", "开奖数据", "全部历史记录（只读）", delegate
 		{
 			_ = Navigation.PushAsync(new ListPage("开奖数据", HpgData.GroupRecord));
