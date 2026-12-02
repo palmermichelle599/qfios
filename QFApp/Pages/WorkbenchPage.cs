@@ -840,7 +840,7 @@ public class WorkbenchPage : ContentPage
 		string pa = _paramA.Text ?? "";
 		if (_mode == "query")
 		{
-			pa = "显示=0" + (_saveFormula.IsChecked ? ";保存公式" : "");
+			pa = "显示=0;项数=" + (_terms.SelectedIndex + 1) + (_saveFormula.IsChecked ? ";保存公式" : "");
 		}
 
 		XyFuncContext ctx = new XyFuncContext
