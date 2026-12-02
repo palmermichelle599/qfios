@@ -1652,6 +1652,15 @@ internal static class XyFanStepExec
 		if (sv.F[9] != 0) sb.Append("显百分比;");
 		if (sv.F[17] != 0) sb.Append("显码次;");
 		if (sv.F[18] != 0) sb.Append("无连中;");
+		// 各级「连错」开关：[21] 一级，[22..32] 二级..十二级（对应级别 5..15）。
+		// 少了这一段，一级公式会用「连对」算，方案结果会完全不同（原版默认一级是连错）。
+		StringBuilder cuo = new StringBuilder();
+		if (sv.F[21] != 0) cuo.Append("0,");
+		for (int lv = 5; lv <= 15; lv++)
+		{
+			if (sv.F[22 + (lv - 5)] != 0) cuo.Append(lv).Append(',');
+		}
+		if (cuo.Length > 0) sb.Append("连错=").Append(cuo.ToString().TrimEnd(',')).Append(';');
 		if (sv.F[11] != 0) sb.Append("历史=").Append(Math.Max(2, (int)sv.F[12])).Append(';');
 		if (sv.F[16] != 0) sb.Append("保存公式;");
 		if (sv.F[14] != 0) sb.Append("专用格式;");
