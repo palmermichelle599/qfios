@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
@@ -25,9 +25,21 @@ public static class XyDirs
 
 	/// <summary>测试用：指定 XY 根目录（本地回归测试时避免依赖 MAUI FileSystem）。</summary>
 	public static string RootOverride;
+
+	/// <summary>
+	/// 数据根目录：iOS 放 Documents/XY（这样「文件」App 和 Filza 都能直接看到，
+	/// UIFileSharingEnabled 生效）；其它平台退化到 AppDataDirectory。
+	/// </summary>
 	public static string Root
 	{
-			get { return RootOverride != null ? RootOverride : Path.Combine(FileSystem.AppDataDirectory, "XY"); }
+		get
+		{
+			if (RootOverride != null) return RootOverride;
+			string docs = "";
+			try { docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); } catch { }
+			if (string.IsNullOrEmpty(docs)) docs = FileSystem.AppDataDirectory;
+			return Path.Combine(docs, "XY");
+		}
 	}
 
 	public static string PlanDir { get { return Path.Combine(Root, "方案组"); } }
@@ -40,6 +52,21 @@ public static class XyDirs
 	{
 		lock (Gate)
 		{
+			// 老版本数据在 Library/XY，升级后搬到 Documents/XY（只搬第一次）
+			try
+			{
+				string oldRoot = Path.Combine(FileSystem.AppDataDirectory, "XY");
+				if (!string.Equals(oldRoot, Root, StringComparison.OrdinalIgnoreCase)
+					&& Directory.Exists(oldRoot) && !Directory.Exists(Root))
+				{
+					CopyTree(oldRoot, Root);
+					LastImportInfo = "已把旧目录搬到 Documents/XY";
+				}
+			}
+			catch
+			{
+			}
+
 			try
 			{
 				Directory.CreateDirectory(PlanDir);
@@ -78,6 +105,20 @@ public static class XyDirs
 				LastImportInfo = "导入失败：" + ex.Message;
 				_ready = false;
 			}
+		}
+	}
+
+	/// <summary>整目录复制（搬旧数据用）。</summary>
+	private static void CopyTree(string from, string to)
+	{
+		Directory.CreateDirectory(to);
+		foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+		{
+			string rel = f.Substring(from.Length).TrimStart(Path.DirectorySeparatorChar);
+			string dst = Path.Combine(to, rel);
+			string dir = Path.GetDirectoryName(dst);
+			if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+			try { File.Copy(f, dst, true); } catch { }
 		}
 	}
 
