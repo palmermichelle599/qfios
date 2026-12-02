@@ -131,6 +131,10 @@ public static class XyFuncRegistry
 		{
 			return work.Result ?? "";
 		}
+		catch (OperationCanceledException)
+		{
+			throw;
+		}
 		catch (Exception ex)
 		{
 			return "执行出错：" + ex.Message;
@@ -144,6 +148,10 @@ public static class XyFuncRegistry
 		try
 		{
 			return f.Run(ctx) ?? "";
+		}
+		catch (OperationCanceledException)
+		{
+			throw;   // 用户点了「停止」，交给页面处理
 		}
 		catch (Exception ex)
 		{
@@ -177,10 +185,16 @@ public static class XyProgress
 	private static int _running;
 	private static readonly object Gate = new object();
 	private static DateTime _start = DateTime.Now;
+	private static int _cancel;
 
 	public static bool Running { get { return System.Threading.Volatile.Read(ref _running) == 1; } }
 	public static long Count { get { return System.Threading.Interlocked.Read(ref _count); } }
 	public static DateTime StartTime { get { return _start; } }
+
+	/// <summary>点了「停止」：内核下一次 Bump 就抛 OperationCanceledException 退出。</summary>
+	public static bool CancelRequested { get { return System.Threading.Volatile.Read(ref _cancel) == 1; } }
+	public static void RequestCancel() { System.Threading.Volatile.Write(ref _cancel, 1); }
+	public static void ResetCancel() { System.Threading.Volatile.Write(ref _cancel, 0); }
 
 	public static void Begin()
 	{
@@ -190,6 +204,7 @@ public static class XyProgress
 			{
 				System.Threading.Interlocked.Exchange(ref _count, 0);
 				_start = DateTime.Now;
+				System.Threading.Volatile.Write(ref _cancel, 0);
 			}
 			_depth++;
 			System.Threading.Volatile.Write(ref _running, 1);
@@ -208,6 +223,10 @@ public static class XyProgress
 	/// <summary>内核里每算一条候选就调一次（Interlocked，开销可忽略）。</summary>
 	public static void Bump(long n = 1)
 	{
+		if (System.Threading.Volatile.Read(ref _cancel) == 1)
+		{
+			throw new OperationCanceledException("已停止");
+		}
 		System.Threading.Interlocked.Add(ref _count, n);
 	}
 

@@ -44,6 +44,7 @@ public class WorkbenchPage : ContentPage
 	private static int s_stageKind = 0, s_stageN = 10;
 	private static int s_displayMode = 0;
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
+	private Button _stopBtn;
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
 	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
@@ -174,31 +175,8 @@ public class WorkbenchPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(16, 8, 16, 24) };
-		root.Children.Add(new Label
-		{
-			Text = TitleOf(mode),
-			FontSize = 22,
-			FontAttributes = FontAttributes.Bold,
-			TextColor = TitleColor
-		});
-		root.Children.Add(new Label { Text = DescOf(mode), FontSize = 12, TextColor = SubColor });
-
-		// 顶部：窗口切换（点开列表，当前窗口打勾）
 		root.Children.Add(WindowNav.Switcher(this, Array.IndexOf(WindowNav.Modes, _mode)));
-		// 公式查询窗口上方：在线数据入口
-		Button onlineData = new Button
-		{
-			Text = "🌐 在线数据：读其它网站数据 → 统计 / 指定行加X",
-			FontSize = 12,
-			HeightRequest = 34,
-			CornerRadius = 8,
-			Padding = new Thickness(10, 0),
-			BackgroundColor = Color.FromArgb("#EEF4FF"),
-			TextColor = Color.FromArgb("#1E4FD8"),
-			HorizontalOptions = LayoutOptions.Start
-		};
-		onlineData.Clicked += delegate { _ = Navigation.PushAsync(new OnlineDataPage()); };
-		root.Children.Add(onlineData);
+		root.Children.Add(new Label { Text = DescOf(mode), FontSize = 12, TextColor = SubColor });
 		root.Children.Add(_info);
 
 		Border box = new Border
@@ -299,6 +277,7 @@ public class WorkbenchPage : ContentPage
 			ColumnDefinitions =
 			{
 				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
@@ -315,6 +294,23 @@ public class WorkbenchPage : ContentPage
 		};
 		run.Clicked += delegate { _ = ComputeAsync(); };
 		r7.Add(run, 1, 0);
+		_stopBtn = new Button
+		{
+			Text = "⏹ 停止",
+			BackgroundColor = Color.FromArgb("#E5484D"),
+			TextColor = Colors.White,
+			CornerRadius = 10,
+			HeightRequest = 40,
+			IsVisible = false,
+			VerticalOptions = LayoutOptions.End,
+			Margin = new Thickness(6, 0, 0, 0)
+		};
+		_stopBtn.Clicked += delegate
+		{
+			XyProgress.RequestCancel();
+			if (_stopBtn != null) { _stopBtn.Text = "正在停止…"; _stopBtn.IsEnabled = false; }
+		};
+		r7.Add(_stopBtn, 2, 0);
 		form.Children.Add(r7);
 
 		form.Children.Add(_funcNote);
@@ -720,6 +716,7 @@ public class WorkbenchPage : ContentPage
 			await DisplayAlertAsync("提示", "开奖记录还没载入。", "好");
 			return;
 		}
+		XyProgress.ResetCancel();
 		// 查询期（下拉里是最近 60 期）+ 历史分析期数
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
@@ -752,6 +749,10 @@ public class WorkbenchPage : ContentPage
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
 				ResultPanel.Set(_out, ResultFormat.Tidy(outp));
+			}
+			catch (OperationCanceledException)
+			{
+				ResultPanel.Set(_out, "已停止（你点了「停止」）。");
 			}
 			finally
 			{
@@ -812,9 +813,22 @@ public class WorkbenchPage : ContentPage
 			ResultPanel.Set(_out, "计算超过 180 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。");
 			return;
 		}
+		bool cancelled = XyProgress.CancelRequested;
 		EndProgress();
 		ShowBusy(false);
-		ResultPanel.Set(_out, ResultFormat.Tidy(work.Result));
+		if (cancelled)
+		{
+			ResultPanel.Set(_out, "已停止（你点了「停止」）。");
+			return;
+		}
+		try
+		{
+			ResultPanel.Set(_out, ResultFormat.Tidy(work.Result));
+		}
+		catch (OperationCanceledException)
+		{
+			ResultPanel.Set(_out, "已停止（你点了「停止」）。");
+		}
 	}
 
 	/// <summary>计算转圈 + 进度条开关。</summary>
@@ -824,6 +838,12 @@ public class WorkbenchPage : ContentPage
 		_busy.IsVisible = on;
 		_pbar.IsVisible = on;
 		_pbar.Progress = on ? 0.1 : 0;
+		if (_stopBtn != null)
+		{
+			_stopBtn.IsVisible = on;
+			_stopBtn.IsEnabled = on;
+			if (on) _stopBtn.Text = "⏹ 停止";
+		}
 	}
 
 	/// <summary>状态栏「开始时间(HH:mm:ss), 正进行N次计算...」——400ms 刷新一次，不阻塞 UI。</summary>

@@ -37,6 +37,9 @@ public class SplashPage : ContentPage
 		_red = Piece("splash_red.png", 40, 210);
 		_blue = Piece("splash_blue.png", 210, -150);
 		_green = Piece("splash_green.png", -215, 40);
+		_red.Rotation = 140;
+		_blue.Rotation = -170;
+		_green.Rotation = 150;
 
 		Grid stack = new Grid();
 		stack.Children.Add(_red);
@@ -97,20 +100,28 @@ public class SplashPage : ContentPage
 		_started = true;
 		try
 		{
-			// 红/绿/蓝三块从三个方向飞进来，最后合成一个球
+			// 像 Win7 开机那样：三块带旋转、沿着弧线慢慢收拢，最后合成一个球
 			_ball.Opacity = 0;
 			await Task.WhenAll(
-				_green.TranslateTo(0, 0, 720, Easing.CubicOut),
-				_blue.TranslateTo(0, 0, 720, Easing.CubicOut),
-				_red.TranslateTo(0, 0, 720, Easing.CubicOut));
+				_green.TranslateTo(-60, 30, 520, Easing.CubicOut),
+				_blue.TranslateTo(50, -40, 520, Easing.CubicOut),
+				_red.TranslateTo(-20, 60, 520, Easing.CubicOut));
 			await Task.WhenAll(
-				_green.ScaleTo(1.02, 160, Easing.CubicOut),
-				_blue.ScaleTo(1.02, 160, Easing.CubicOut),
-				_red.ScaleTo(1.02, 160, Easing.CubicOut));
-			// 合成：三块淡出、完整球淡入
-			await Task.WhenAll(_red.FadeTo(0, 170), _blue.FadeTo(0, 170), _green.FadeTo(0, 170), _ball.FadeTo(1, 170));
-			await _ball.ScaleTo(1.0, 180, Easing.CubicOut);
-			await Task.Delay(480);
+				_green.TranslateTo(0, 0, 900, Easing.CubicInOut),
+				_blue.TranslateTo(0, 0, 900, Easing.CubicInOut),
+				_red.TranslateTo(0, 0, 900, Easing.CubicInOut),
+				_green.RotateTo(0, 900, Easing.CubicInOut),
+				_blue.RotateTo(0, 900, Easing.CubicInOut),
+				_red.RotateTo(0, 900, Easing.CubicInOut));
+			await Task.WhenAll(
+				_green.ScaleTo(1.05, 260, Easing.CubicOut),
+				_blue.ScaleTo(1.05, 260, Easing.CubicOut),
+				_red.ScaleTo(1.05, 260, Easing.CubicOut));
+			// 合成：三块淡出、完整球淡入，再轻轻弹一下
+			await Task.WhenAll(_red.FadeTo(0, 300), _blue.FadeTo(0, 300), _green.FadeTo(0, 300), _ball.FadeTo(1, 300));
+			await _ball.ScaleTo(1.06, 240, Easing.CubicOut);
+			await _ball.ScaleTo(1.0, 200, Easing.CubicInOut);
+			await Task.Delay(650);
 		}
 		catch
 		{
