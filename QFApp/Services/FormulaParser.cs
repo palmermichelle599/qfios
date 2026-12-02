@@ -40,11 +40,17 @@ public static class FormulaParser
 		badLines = 0;
 		if (string.IsNullOrEmpty(text)) return list;
 
+		// 从桌面/网页/微信粘过来的文本常带全角＋、全角减、全角空格、BOM，先统一成半角
+		text = text.Replace("\uFEFF", "").Replace('＋', '+').Replace('－', '-')
+			.Replace('\u3000', ' ').Replace("\r\n", "\n").Replace('\r', '\n');
+
 		foreach (string raw in text.Split('\n'))
 		{
-			string line = raw.Trim().TrimEnd('\r');
+			string line = raw.Trim();
 			if (line.Length == 0) continue;
 			if (line.StartsWith("#") || line.StartsWith("方案")) continue;
+			// 允许行尾的中文句号/逗号（有些网站复制出来会带）
+			line = line.TrimEnd('。', '，', ',', ';', '；', ' ');
 
 			int eq = line.LastIndexOf('=');
 			if (eq > 0 && eq < line.Length - 1)

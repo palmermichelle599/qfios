@@ -42,6 +42,22 @@ internal static class WindowNav
 		}
 	}
 
+	/// <summary>弹出九窗口列表并跳转（TopBar 里的窗口按钮也用它）。</summary>
+	public static async Task ShowListAsync(Page page, int cur)
+	{
+		if (page == null) return;
+		string[] items = new string[Names.Length];
+		for (int i = 0; i < Names.Length; i++) items[i] = (i == cur ? "✓ " : "   ") + Names[i];
+		string pick = await page.DisplayActionSheet("切换窗口", "取消", null, items);
+		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+		string clean = pick.TrimStart(' ', '✓');
+		int idx = Array.IndexOf(Names, clean);
+		if (idx < 0 || idx == cur) return;
+		Page target = PageFor(idx);
+		if (target == null) return;
+		await page.Navigation.PushAsync(target);
+	}
+
 	/// <summary>建一个「当前窗口 ▾」按钮，点开就是窗口列表。</summary>
 	public static View Switcher(Page page, int cur)
 	{
@@ -60,18 +76,7 @@ internal static class WindowNav
 		};
 		b.Clicked += async delegate
 		{
-			string[] items = new string[Names.Length];
-			for (int i = 0; i < Names.Length; i++) items[i] = (i == cur ? "✓ " : "   ") + Names[i];
-			string pick = await page.DisplayActionSheet("切换窗口", "取消", null, items);
-			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
-
-			string clean = pick.TrimStart(' ', '✓');
-			int idx = Array.IndexOf(Names, clean);
-			if (idx < 0 || idx == cur) return;
-
-			Page target = PageFor(idx);
-			if (target == null) return;
-			await page.Navigation.PushAsync(target);
+			await ShowListAsync(page, cur);
 		};
 		return b;
 	}
