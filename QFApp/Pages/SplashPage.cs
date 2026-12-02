@@ -13,9 +13,9 @@ namespace QFApp.Pages;
 /// </summary>
 public class SplashPage : ContentPage
 {
-	private readonly BoxView _red;
-	private readonly BoxView _blue;
-	private readonly BoxView _green;
+	private readonly Image _red;
+	private readonly Image _blue;
+	private readonly Image _green;
 	private readonly Image _ball;
 	private bool _started;
 
@@ -34,9 +34,9 @@ public class SplashPage : ContentPage
 			VerticalOptions = LayoutOptions.Center
 		};
 
-		_red = Dot(Color.FromArgb("#E23A3A"), -118, -86);
-		_blue = Dot(Color.FromArgb("#2F4FBF"), 118, -86);
-		_green = Dot(Color.FromArgb("#1BA36B"), 0, 112);
+		_red = Piece("splash_red.png", 40, 210);
+		_blue = Piece("splash_blue.png", 210, -150);
+		_green = Piece("splash_green.png", -215, 40);
 
 		Grid stack = new Grid();
 		stack.Children.Add(_red);
@@ -63,19 +63,19 @@ public class SplashPage : ContentPage
 		Content = root;
 	}
 
-	private static BoxView Dot(Color c, double tx, double ty)
+	private static Image Piece(string file, double tx, double ty)
 	{
-		return new BoxView
+		return new Image
 		{
-			Color = c,
-			WidthRequest = 74,
-			HeightRequest = 74,
-			CornerRadius = 37,
+			Source = ImageSource.FromFile(file),
+			WidthRequest = 190,
+			HeightRequest = 190,
 			HorizontalOptions = LayoutOptions.Center,
 			VerticalOptions = LayoutOptions.Center,
 			TranslationX = tx,
 			TranslationY = ty,
-			Opacity = 0.95
+			Scale = 0.92,
+			Opacity = 0.98
 		};
 	}
 
@@ -86,14 +86,20 @@ public class SplashPage : ContentPage
 		_started = true;
 		try
 		{
+			// 红/绿/蓝三块从三个方向飞进来，最后合成一个球
+			_ball.Opacity = 0;
 			await Task.WhenAll(
-				_red.TranslateTo(0, 0, 620, Easing.CubicIn),
-				_blue.TranslateTo(0, 0, 620, Easing.CubicIn),
-				_green.TranslateTo(0, 0, 620, Easing.CubicIn));
-			await Task.WhenAll(_red.FadeTo(0, 140), _blue.FadeTo(0, 140), _green.FadeTo(0, 140));
-			await _ball.FadeTo(1, 220);
+				_green.TranslateTo(0, 0, 720, Easing.CubicOut),
+				_blue.TranslateTo(0, 0, 720, Easing.CubicOut),
+				_red.TranslateTo(0, 0, 720, Easing.CubicOut));
+			await Task.WhenAll(
+				_green.ScaleTo(1.02, 160, Easing.CubicOut),
+				_blue.ScaleTo(1.02, 160, Easing.CubicOut),
+				_red.ScaleTo(1.02, 160, Easing.CubicOut));
+			// 合成：三块淡出、完整球淡入
+			await Task.WhenAll(_red.FadeTo(0, 170), _blue.FadeTo(0, 170), _green.FadeTo(0, 170), _ball.FadeTo(1, 170));
 			await _ball.ScaleTo(1.0, 180, Easing.CubicOut);
-			await Task.Delay(450);
+			await Task.Delay(480);
 		}
 		catch
 		{
