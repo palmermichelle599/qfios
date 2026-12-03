@@ -1016,6 +1016,7 @@ internal static class XyFanStepExec
 	public static int ClassOf(XyFanRun run, XyFanStep step, XyZhu sv)
 	{
 		int cls = run.ClassIdx;
+		try { System.Console.WriteLine("CLASSDBG win=" + step.Window + " F3=" + (sv == null ? -1 : (int)sv.F[3]) + " loaded=" + run.LoadedWindows.Count); } catch { }
 		if (sv != null)
 		{
 			if (step.Window == 1)
@@ -1243,11 +1244,14 @@ internal static class XyFanStepExec
 			if (periods.Count > 0)
 			{
 				run.State.DataCenter.Clear();
+				int qcls = ClassOf(run, step, Settings(run, step));
 				for (int i = 0; i < periods.Count; i++)
 				{
 					XyZhu pz = periods[i];
 					pz.F[XyZhu.FieldDir] = run.State.Dir;
 					if ((int)pz.F[XyZhu.FieldPos] < 0) pz.F[XyZhu.FieldPos] = run.State.Pos;
+					// 查询结果按「查询用的属性类」记录（桌面 MakeXy1ChaXun 输出的就是这类）
+					if (qcls >= 0 && qcls < 23) pz.F[XyZhu.FieldType] = qcls;
 					run.State.DataCenter.Add(pz);
 				}
 				return Store(run, step, text, XyFanText.Empty());
