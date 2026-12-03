@@ -147,22 +147,17 @@ public static class XyDirs
 	{
 		try
 		{
-			string[] dirs = { "公式库", "临时公式", "方案结果", "分公式", "数据" };
-			foreach (string name in dirs)
+			if (!Directory.Exists(Root)) return;
+			foreach (string f in Directory.GetFiles(Root, "*", SearchOption.AllDirectories))
 			{
-				string dir = Path.Combine(Root, name);
-				if (!Directory.Exists(dir)) continue;
-				foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+				if (Path.GetExtension(f).Length != 0) continue;
+				string dst = f + ".txt";
+				try
 				{
-					if (Path.GetExtension(f).Length != 0) continue;
-					string dst = f + ".txt";
-					try
-					{
-						if (!File.Exists(dst)) File.Move(f, dst);
-					}
-					catch
-					{
-					}
+					if (!File.Exists(dst)) File.Move(f, dst);
+				}
+				catch
+				{
 				}
 			}
 		}

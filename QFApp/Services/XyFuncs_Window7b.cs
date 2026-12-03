@@ -2605,7 +2605,9 @@ internal static class XyFanStepExec
 		int cls = (int)o.F[XyZhu.FieldType];
 		StringBuilder sb = new StringBuilder();
 		sb.Append(XyClassValue.NameOf(cls)).Append(':').Append(XyFanText.ValueList(o, cls, Year(run), 0)).Append('\n');
-		run.State.Set(41, sb.ToString());
+		// 目标框：步骤里 m_nWorkHelp2 指定（如 51），没指定才回落到 41
+		int outBox = step.WorkHelp2 > 0 ? step.WorkHelp2 : 41;
+		run.State.Set(outBox, sb.ToString());
 		return true;
 	}
 
