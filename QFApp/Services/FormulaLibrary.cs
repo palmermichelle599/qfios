@@ -48,6 +48,10 @@ public static class FormulaLibrary
 			foreach (string f in Directory.GetFiles(Dir, "*.*", SearchOption.AllDirectories))
 			{
 				string ext = Path.GetExtension(f).ToLowerInvariant();
+				if (ext == ".txt" || ext == ".xyk")
+				{
+					try { if (new FileInfo(f).Length <= 2) continue; } catch { }
+				}
 				if (ext.Length == 0)
 				{
 					// 以前写出来的无后缀文件：补上 .txt，手机「文件」里才认
@@ -228,6 +232,7 @@ public static class FormulaLibrary
 	/// <summary>把文本存进公式库（追加），返回实际路径。</summary>
 	public static string Save(string name, string text, bool append)
 	{
+		if (string.IsNullOrWhiteSpace(text)) return "";   // 空内容不建空文件
 		string file = Normalize(name);
 		string path = Path.Combine(Dir, file);
 		string dir = Path.GetDirectoryName(path);

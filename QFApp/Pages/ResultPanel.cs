@@ -353,6 +353,11 @@ internal static class ResultPanel
 			// 统一按生成时间自动命名（不再弹输入框）
 			string name = "公式_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
 			string path = Services.FormulaLibrary.Save(name, text ?? "", true);
+			if (string.IsNullOrEmpty(path))
+			{
+				await page.DisplayAlert("没有内容", "结果框里没有可保存的公式。", "好");
+				return;
+			}
 			await page.DisplayAlert("已存入公式库", path, "好");
 		}
 		catch (Exception ex)
