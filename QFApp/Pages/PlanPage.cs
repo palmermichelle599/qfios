@@ -896,7 +896,7 @@ public class PlanPage : ContentPage
 		_sel = index;
 		string pick = await DisplayActionSheet("步骤操作（第 " + (index + 1) + " 步）", "取消", null,
 			"结果数据", "详细设置", "返回设置", "添加子步骤", "添加前步骤", "添加后步骤",
-			"修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤");
+			"修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤", "查看查询参数表");
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 
 		switch (pick)
@@ -943,6 +943,9 @@ public class PlanPage : ContentPage
 			case "删除步骤":
 				DeleteStep(index);
 				break;
+			case "查看查询参数表":
+				ShowCanshuTable(index);
+				break;
 		}
 	}
 
@@ -970,6 +973,47 @@ public class PlanPage : ContentPage
 			return;
 		}
 		await Navigation.PushAsync(page);
+	}
+
+	/// <summary>把这一步在 .fan 里的 1024 字节查询参数表列出来（下标 + 名称）。</summary>
+	private void ShowCanshuTable(int index)
+	{
+		try
+		{
+			if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
+			Services.XyFanScheme scheme = Services.XyFanScheme.Load(_currentPath);
+			if (scheme == null || scheme.Flat == null || index < 0 || index >= scheme.Flat.Count)
+			{
+				_ = DisplayAlert("没有参数表", "读不到方案结构。", "好");
+				return;
+			}
+			Services.XyFanStep st = scheme.Flat[index];
+			int pos = st.PosCanshu;
+			if (pos <= 0 || scheme.Params == null || pos >= scheme.Params.Count)
+			{
+				_ = DisplayAlert("没有参数表",
+					"第 " + (index + 1) + " 步 m_iPosCanshu=" + pos + "，方案里参数表共 "
+					+ (scheme.Params == null ? 0 : scheme.Params.Count) + " 组。", "好");
+				return;
+			}
+			byte[] buf = scheme.Params[pos];
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			sb.Append("第 ").Append(index + 1).Append(" 步 · m_iPosCanshu=").Append(pos).Append(" · 1024 字节\n\n");
+			int n = 0;
+			for (int i = 0; i < buf.Length; i++)
+			{
+				if (buf[i] == 0) continue;
+				string name = i < Services.MxyEngine.Names.Length ? Services.MxyEngine.Names[i] : "参数#" + i;
+				sb.Append(i.ToString("000")).Append("  =").Append(buf[i].ToString("000")).Append("  ").Append(name).Append('\n');
+				n++;
+			}
+			if (n == 0) sb.Append("（全 0，没有勾选任何参数）");
+			_ = Navigation.PushAsync(new SelectCopyPage("查询参数表", sb.ToString()));
+		}
+		catch (Exception ex)
+		{
+			_ = DisplayAlert("读取失败", ex.Message, "好");
+		}
 	}
 
 	private void ShowStepDetail(int index)
