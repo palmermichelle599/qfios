@@ -971,10 +971,23 @@ internal static class XyFanStepExec
 			// .fan 里这个步骤自己的「窗口设置」
 			z = run.Scheme.SetValues[step.PosXySetValue].Clone();
 		}
-		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length)
+		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length
+			&& run.LoadedWindows.Contains(step.Window))
 		{
 			// 方案里「窗口设置」步骤写进来的那份（同样来自 .fan）
 			z = run.State.WinSet[step.Window].Clone();
+		}
+		if (z == null && run != null && run.Scheme != null && run.Scheme.SetValues.Count > 1)
+		{
+			// m_iPosXySetValue=0、本窗口又没有「设置」步骤：沿用方案里最后一份有效设置
+			// （桌面 ChuliFanganWindowN 取 m_XySetValueDA1[m_iPosXySetValue]，0 号是空表）
+			for (int i = run.Scheme.SetValues.Count - 1; i >= 1; i--)
+			{
+				XyZhu s = run.Scheme.SetValues[i];
+				if (s == null) continue;
+				int c = (int)s.F[3];
+				if (c >= 0 && c < 23) { z = s.Clone(); break; }
+			}
 		}
 		if (z == null) z = new XyZhu();
 		z.F[1] = run.State.Dir;
