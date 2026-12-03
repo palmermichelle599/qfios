@@ -91,6 +91,19 @@ public class AboutPage : ContentPage
 			if (!opened) await DisplayAlert("打不开 Filza", "路径已复制：" + xyDir + "\n到 Filza 里粘贴即可。", "好");
 		};
 		HorizontalStackLayout fileBtns = new HorizontalStackLayout { Spacing = 8, Children = { copyBtn, filzaBtn } };
+		Button backBtn = new Button { Text = "复制回跳链接", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+		backBtn.Clicked += async delegate
+		{
+			try
+			{
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync("xiaobo://");
+				await DisplayAlert("已复制", "在 Filza/浏览器里打开 xiaobo:// 就能跳回本 App；也可做成快捷指令/书签。", "好");
+			}
+			catch
+			{
+			}
+		};
+		fileBtns.Children.Add(backBtn);
 		((VerticalStackLayout)fileCard.Content).Children.Add(fileBtns);
 		root.Children.Add(fileCard);
 

@@ -62,5 +62,15 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<!-- 自定义 URL scheme：在 Filza/浏览器里打开 xiaobo:// 能跳回本 App -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>xiaobo</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
