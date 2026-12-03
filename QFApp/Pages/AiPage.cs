@@ -26,6 +26,7 @@ public class AiPage : ContentPage
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
+	private readonly Entry _base = new Entry { Text = "https://api.deepseek.com", FontSize = 12 };
 	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我验证这 200 条公式最近 10 期命中如何", HeightRequest = 90, FontSize = 13, BackgroundColor = Colors.White };
 	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4) };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
@@ -59,16 +60,20 @@ public class AiPage : ContentPage
 		VerticalStackLayout form = new VerticalStackLayout { Spacing = 8 };
 		form.Children.Add(new Label { Text = "API Key（可留空）", FontSize = 11, TextColor = SubColor });
 		form.Children.Add(_key);
+		form.Children.Add(new Label { Text = "服务地址（可换第三方/局域网模型服务）", FontSize = 11, TextColor = SubColor });
+		form.Children.Add(_base);
 		form.Children.Add(new Label { Text = "模型", FontSize = 11, TextColor = SubColor });
 		form.Children.Add(_model);
 
 		Grid btns = new Grid { ColumnSpacing = 8 };
 		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		Button save = Btn("💾 记住 Key", false, delegate
 		{
 			Microsoft.Maui.Storage.Preferences.Set("ai_key", _key.Text ?? "");
 			Microsoft.Maui.Storage.Preferences.Set("ai_model", _model.Text ?? "deepseek-chat");
+			Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
 			_ = DisplayAlert("已保存", "Key 只保存在本机。", "好");
 		});
 		Button web = Btn("🌐 网页版", false, delegate
@@ -77,6 +82,8 @@ public class AiPage : ContentPage
 		});
 		btns.Add(save, 0, 0);
 		btns.Add(web, 1, 0);
+		Button refresh = Btn("🔄 更新模型", false, delegate { _ = RefreshModelsAsync(); });
+		btns.Add(refresh, 2, 0);
 		form.Children.Add(btns);
 		card.Content = form;
 		root.Children.Add(card);
@@ -115,6 +122,7 @@ public class AiPage : ContentPage
 		{
 			_key.Text = Microsoft.Maui.Storage.Preferences.Get("ai_key", "");
 			_model.Text = Microsoft.Maui.Storage.Preferences.Get("ai_model", "deepseek-chat");
+			_base.Text = Microsoft.Maui.Storage.Preferences.Get("ai_base", "https://api.deepseek.com");
 		}
 		catch
 		{
@@ -213,7 +221,7 @@ public class AiPage : ContentPage
 				["stream"] = false
 			};
 
-			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "https://api.deepseek.com/chat/completions");
+			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, BaseUrl() + "/chat/completions");
 			req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
 			req.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
 			using HttpResponseMessage resp = await Http.SendAsync(req);
@@ -355,6 +363,71 @@ public class AiPage : ContentPage
 		catch (Exception ex)
 		{
 			return "工具执行失败：" + ex.Message;
+		}
+	}
+
+	private string BaseUrl()
+	{
+		string b = (_base.Text ?? "").Trim();
+		if (b.Length == 0) b = "https://api.deepseek.com";
+		return b.TrimEnd('/');
+	}
+
+	/// <summary>在线拉取模型列表（GET /models），选一个填进模型框。</summary>
+	private async Task RefreshModelsAsync()
+	{
+		string key = (_key.Text ?? "").Trim();
+		_busy.IsVisible = true;
+		_busy.IsRunning = true;
+		try
+		{
+			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, BaseUrl() + "/models");
+			if (key.Length > 0) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+			using HttpResponseMessage resp = await Http.SendAsync(req);
+			string body = await resp.Content.ReadAsStringAsync();
+			if (!resp.IsSuccessStatusCode)
+			{
+				await DisplayAlert("更新失败", "接口返回 " + (int)resp.StatusCode + "：" + Trunc(body, 200), "好");
+				return;
+			}
+			List<string> ids = new List<string>();
+			try
+			{
+				JsonNode root = JsonNode.Parse(body);
+				JsonArray data = root?["data"] as JsonArray;
+				if (data != null)
+				{
+					foreach (JsonNode it in data)
+					{
+						string id = it?["id"]?.GetValue<string>();
+						if (!string.IsNullOrEmpty(id)) ids.Add(id);
+					}
+				}
+			}
+			catch
+			{
+			}
+			if (ids.Count == 0)
+			{
+				await DisplayAlert("没有模型列表", "这个服务没有返回 /models，可直接手填模型名。", "好");
+				return;
+			}
+			string pick = await DisplayActionSheet("选择模型（来自 " + BaseUrl() + "）", "取消", null, ids.ToArray());
+			if (!string.IsNullOrEmpty(pick) && pick != "取消")
+			{
+				_model.Text = pick;
+				Microsoft.Maui.Storage.Preferences.Set("ai_model", pick);
+				Microsoft.Maui.Storage.Preferences.Set("ai_base", BaseUrl());
+			}
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("更新失败", ex.Message, "好");
+		}
+		finally
+		{
+			_busy.IsRunning = false;
+			_busy.IsVisible = false;
 		}
 	}
 
