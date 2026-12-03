@@ -3071,26 +3071,6 @@ internal static class XyFanStepExec
 				return false;
 			}
 			int posL = (int)last.F[XyZhu.FieldPos];
-			// 开出的那个值记 1 次（桌面：其余 0 次、开出的那个 1 次，并带 ★）
-			try
-			{
-				int clsL = (int)last.F[XyZhu.FieldType];
-				if (run.Rows != null && posL >= 0 && posL < run.Rows.Count && XyFanText.ValidClass(clsL))
-				{
-					XyVerify.Row rowL = run.Rows[posL];
-					string dirName = XyW2Engine.DirName(run.State.Dir);
-					int ballL = (dirName != null && dirName.IndexOf("特", StringComparison.Ordinal) >= 0) ? rowL.Balls[6] : rowL.Balls[0];
-					int drawn = XyClassValue.Of(clsL, ballL, Year(run));
-					if (drawn > 0 && drawn < last.F.Length)
-					{
-						for (int v = 1; v < 50 && v < last.F.Length; v++) last.F[v] = 0;
-						last.F[drawn] = 1;
-					}
-				}
-			}
-			catch
-			{
-			}
 			StringBuilder sbL = new StringBuilder();
 			sbL.Append("方案: ").Append(XyFanResult.ShortName(XyFanResult.CurrentFanPath(run)))
 			   .Append(' ').Append(Year(run)).Append("年").Append(posL.ToString("0000")).Append("期 ")
