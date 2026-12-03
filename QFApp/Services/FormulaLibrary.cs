@@ -236,7 +236,45 @@ public static class FormulaLibrary
 			File.AppendAllText(path, (text ?? "") + "\n");
 		else
 			File.WriteAllText(path, text ?? "");
+		// 同时输出一份专用库（.xyk），桌面版两种格式都能读
+		try
+		{
+			string zyk = Path.ChangeExtension(path, ".xyk");
+			WriteZyk(zyk, text ?? "");
+		}
+		catch
+		{
+		}
 		return path;
+	}
+
+	/// <summary>把一行一条的公式文本转成专用库 .xyk（120 字节记录）。</summary>
+	private static void WriteZyk(string path, string text)
+	{
+		int bad;
+		List<FormulaParser.Formula> list = FormulaParser.Parse(text, out bad);
+		if (list.Count == 0) return;
+		List<XyRec> recs = new List<XyRec>();
+		foreach (FormulaParser.Formula f in list)
+		{
+			int cls = XyClassValue.IndexOf(f.Tag);
+			if (cls < 0) continue;
+			XyRec r = new XyRec();
+			r.Sort = f.SizeOrder ? 1 : 0;
+			r.ClassIdx = cls;
+			int n = f.Terms == null ? 0 : f.Terms.Length;
+			if (n > 36) n = 36;
+			r.Count = n;
+			for (int i = 0; i < n; i++)
+			{
+				int v = f.Terms[i];
+				r.Items[i] = v < 0 ? -v : v;
+			}
+			r.Number = f.Const;
+			r.Dalei = 0;
+			recs.Add(r);
+		}
+		if (recs.Count > 0) XyGongshiIo.WriteZyk(path, recs);
 	}
 
 	/// <summary>把用户输入的名字规整成安全的文件名（保留子目录，去掉非法字符）。</summary>
