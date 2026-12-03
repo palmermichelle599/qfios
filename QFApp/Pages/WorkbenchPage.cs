@@ -926,6 +926,10 @@ public class WorkbenchPage : ContentPage
 		{
 			ResultPanel.Set(_out, "已停止（你点了「停止」）。");
 		}
+		catch (Exception ex)
+		{
+			ResultPanel.Set(_out, "执行出错：" + ex.GetType().Name + " " + ex.Message);
+		}
 	}
 
 	/// <summary>计算转圈 + 进度条开关。</summary>
