@@ -23,6 +23,7 @@ public class MainTabs : TabbedPage
 
 		Children.Add(Nav(new HomePage(), "数据大师", "▦"));
 		Children.Add(Nav(new FilesPage(), "文件", "📁"));
+		Children.Add(Nav(new AiPage(), "AI", "🤖"));
 		Children.Add(Nav(new AboutPage(), "关于", "ⓘ"));
 	}
 
