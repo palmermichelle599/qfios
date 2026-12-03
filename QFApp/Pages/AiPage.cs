@@ -4,17 +4,19 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
+using QFApp.Services;
 
 namespace QFApp.Pages;
 
 /// <summary>
-/// AI 助手：填入 DeepSeek 的 API Key 后，可在 App 里直接对话（问公式、问方案、问用法）。
-/// 不填 Key 也可以「复制问题 → 打开网页版」。
+/// AI 助手：接入 DeepSeek（OpenAI 兼容）对话，并带「本地运算」工具
+/// —— AI 可以调用 App 自己的验证/开奖数据，把真实结果算出来再回答。
 /// </summary>
 public class AiPage : ContentPage
 {
@@ -24,20 +26,27 @@ public class AiPage : ContentPage
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
-	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我看这个方案的步骤对不对…", HeightRequest = 90, FontSize = 13, BackgroundColor = Colors.White };
+	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我验证这 200 条公式最近 10 期命中如何", HeightRequest = 90, FontSize = 13, BackgroundColor = Colors.White };
 	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4) };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
-	private readonly List<(string Role, string Content)> _msgs = new List<(string, string)>();
-	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
+
+	// 给模型看的对话记录（含工具调用/结果），和界面上的气泡分开
+	private readonly List<JsonObject> _api = new List<JsonObject>();
 
 	public AiPage()
 	{
-		Title = "AI 助手";
+		Title = "AI";
 		BackgroundColor = Bg;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
-		root.Children.Add(new Label { Text = "填 DeepSeek API Key 后可直接对话；不填也能复制问题去网页版", FontSize = 11, TextColor = SubColor });
+		root.Children.Add(new Label
+		{
+			Text = "接入 DeepSeek 后可对话；它能调用本机的「验证公式 / 开奖数据」自己算，再回答你",
+			FontSize = 11,
+			TextColor = SubColor
+		});
 
 		Border card = new Border
 		{
@@ -62,7 +71,7 @@ public class AiPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set("ai_model", _model.Text ?? "deepseek-chat");
 			_ = DisplayAlert("已保存", "Key 只保存在本机。", "好");
 		});
-		Button web = Btn("🌐 打开网页版", false, delegate
+		Button web = Btn("🌐 网页版", false, delegate
 		{
 			_ = Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com"));
 		});
@@ -80,7 +89,7 @@ public class AiPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(10)
 		};
-		logBox.Content = new ScrollView { Content = _log, HeightRequest = 300 };
+		logBox.Content = new ScrollView { Content = _log, HeightRequest = 340 };
 		root.Children.Add(logBox);
 
 		root.Children.Add(_input);
@@ -91,7 +100,7 @@ public class AiPage : ContentPage
 		Button send = Btn("发送", true, delegate { _ = SendAsync(); });
 		Button clear = Btn("清空对话", false, delegate
 		{
-			_msgs.Clear();
+			_api.Clear();
 			_log.Children.Clear();
 			_input.Text = "";
 		});
@@ -110,7 +119,7 @@ public class AiPage : ContentPage
 		catch
 		{
 		}
-		AddBubble("assistant", "你好，我是数据大师里的 AI 助手。填了 API Key 就能直接问；没填可点「复制问题」，去网页版粘贴。");
+		AddBubble("assistant", "你好，我是数据大师的 AI 助手。填了 DeepSeek API Key 就能对话；要算公式/看开奖，直接说，我会调用本机功能算给你。");
 	}
 
 	private static Button Btn(string text, bool primary, EventHandler click)
@@ -140,15 +149,13 @@ public class AiPage : ContentPage
 			Padding = new Thickness(10, 8),
 			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
 		};
-		VerticalStackLayout inner = new VerticalStackLayout { Spacing = 4 };
-		inner.Children.Add(new Label
+		b.Content = new Label
 		{
 			Text = text ?? "",
 			FontSize = 13,
 			TextColor = TitleColor,
 			LineBreakMode = LineBreakMode.WordWrap
-		});
-		b.Content = inner;
+		};
 		_log.Children.Add(b);
 	}
 
@@ -158,50 +165,25 @@ public class AiPage : ContentPage
 		if (text.Length == 0) return;
 		string key = (_key.Text ?? "").Trim();
 		AddBubble("user", text);
-		_msgs.Add(("user", text));
 		_input.Text = "";
 
 		if (key.Length == 0)
 		{
-			_msgs.RemoveAt(_msgs.Count - 1);
-			AddBubble("assistant", "还没有填 API Key。可以点上面「打开网页版」把问题贴过去，或填入 Key 后重发。");
+			AddBubble("assistant", "还没有填 API Key。可以点「网页版」去问，或填入 Key 后重发。");
 			return;
 		}
 
+		_api.Add(new JsonObject { ["role"] = "user", ["content"] = text });
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		try
 		{
-			string model = string.IsNullOrWhiteSpace(_model.Text) ? "deepseek-chat" : _model.Text.Trim();
-			var payload = new
+			string reply = await ChatAsync(key);
+			if (!string.IsNullOrEmpty(reply))
 			{
-				model = model,
-				messages = BuildMessages(),
-				stream = false
-			};
-			string json = JsonSerializer.Serialize(payload);
-			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "https://api.deepseek.com/chat/completions");
-			req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-			req.Content = new StringContent(json, Encoding.UTF8, "application/json");
-			using HttpResponseMessage resp = await Http.SendAsync(req);
-			string body = await resp.Content.ReadAsStringAsync();
-			if (!resp.IsSuccessStatusCode)
-			{
-				AddBubble("assistant", "接口返回 " + (int)resp.StatusCode + "：" + Trunc(body, 300));
-				return;
+				AddBubble("assistant", reply);
+				_api.Add(new JsonObject { ["role"] = "assistant", ["content"] = reply });
 			}
-			string reply = "";
-			try
-			{
-				using JsonDocument doc = JsonDocument.Parse(body);
-				reply = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
-			}
-			catch
-			{
-				reply = "解析失败：" + Trunc(body, 300);
-			}
-			AddBubble("assistant", reply);
-			_msgs.Add(("assistant", reply));
 		}
 		catch (Exception ex)
 		{
@@ -214,15 +196,166 @@ public class AiPage : ContentPage
 		}
 	}
 
-	private List<object> BuildMessages()
+	/// <summary>一轮对话；模型要调用工具就本地执行，把结果喂回去，最多 3 轮。</summary>
+	private async Task<string> ChatAsync(string key)
 	{
-		List<object> list = new List<object>();
-		int start = Math.Max(0, _msgs.Count - 20);
-		for (int i = start; i < _msgs.Count; i++)
+		string model = string.IsNullOrWhiteSpace(_model.Text) ? "deepseek-chat" : _model.Text.Trim();
+		for (int round = 0; round < 3; round++)
 		{
-			list.Add(new { role = _msgs[i].Role, content = _msgs[i].Content });
+			JsonArray messages = new JsonArray();
+			foreach (JsonObject m in _api) messages.Add(m.DeepClone());
+			JsonObject payload = new JsonObject
+			{
+				["model"] = model,
+				["messages"] = messages,
+				["tools"] = Tools(),
+				["tool_choice"] = "auto",
+				["stream"] = false
+			};
+
+			using HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, "https://api.deepseek.com/chat/completions");
+			req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+			req.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+			using HttpResponseMessage resp = await Http.SendAsync(req);
+			string body = await resp.Content.ReadAsStringAsync();
+			if (!resp.IsSuccessStatusCode)
+			{
+				return "接口返回 " + (int)resp.StatusCode + "：" + Trunc(body, 300);
+			}
+			JsonNode root = JsonNode.Parse(body);
+			JsonNode msg = root?["choices"]?[0]?["message"];
+			if (msg == null) return "返回内容解析失败：" + Trunc(body, 300);
+
+			JsonArray calls = msg["tool_calls"] as JsonArray;
+			if (calls == null || calls.Count == 0)
+			{
+				return msg["content"]?.GetValue<string>() ?? "";
+			}
+
+			JsonObject assistant = new JsonObject
+			{
+				["role"] = "assistant",
+				["content"] = msg["content"]?.GetValue<string>() ?? "",
+				["tool_calls"] = calls.DeepClone()
+			};
+			_api.Add(assistant);
+			foreach (JsonNode call in calls)
+			{
+				string id = call?["id"]?.GetValue<string>() ?? "";
+				string name = call?["function"]?["name"]?.GetValue<string>() ?? "";
+				string args = call?["function"]?["arguments"]?.GetValue<string>() ?? "{}";
+				string result = await RunToolAsync(name, args);
+				AddBubble("assistant", "🛠 调用本机「" + name + "」\n" + Trunc(result, 500));
+				_api.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = result });
+			}
 		}
-		return list;
+		return "工具调用轮次过多，已停止。";
+	}
+
+	private static JsonArray Tools()
+	{
+		JsonArray arr = new JsonArray
+		{
+			new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = "verify_formulas",
+					["description"] = "用 App 的公式验证功能，验证一批公式最近 N 期的命中情况（一行一条公式，如 [L肖位类]特码波+平六波+00）",
+					["parameters"] = new JsonObject
+					{
+						["type"] = "object",
+						["properties"] = new JsonObject
+						{
+							["formulas"] = new JsonObject { ["type"] = "string", ["description"] = "公式文本，一行一条" },
+							["periods"] = new JsonObject { ["type"] = "integer", ["description"] = "验证最近多少期，默认 10" },
+							["dir"] = new JsonObject { ["type"] = "string", ["description"] = "方向：特别号 或 平码，默认特别号" }
+						},
+						["required"] = new JsonArray { "formulas" }
+					}
+				}
+			},
+			new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = "draw_data",
+					["description"] = "读取 App 里的开奖数据（最近 N 期）",
+					["parameters"] = new JsonObject
+					{
+						["type"] = "object",
+						["properties"] = new JsonObject
+						{
+							["count"] = new JsonObject { ["type"] = "integer", ["description"] = "最近多少期，默认 10，最多 50" }
+						}
+					}
+				}
+			}
+		};
+		return arr;
+	}
+
+	private async Task<string> RunToolAsync(string name, string argsJson)
+	{
+		try
+		{
+			JsonNode a = JsonNode.Parse(string.IsNullOrWhiteSpace(argsJson) ? "{}" : argsJson);
+			if (name == "draw_data")
+			{
+				int count = a?["count"]?.GetValue<int>() ?? 10;
+				if (count < 1) count = 1;
+				if (count > 50) count = 50;
+				await DrawStore.LoadAsync(false);
+				List<Draw> rows = DrawStore.Rows;
+				StringBuilder sb = new StringBuilder();
+				QFApp.Services.DrawType t = DrawRepo.Cur;
+				sb.Append("彩种：").Append(t.Name).Append("，共 ").Append(rows.Count).Append(" 期。最近 ").Append(count).Append(" 期：\n");
+				for (int i = Math.Max(0, rows.Count - count); i < rows.Count; i++)
+				{
+					Draw d = rows[i];
+					sb.Append(d.Date).Append(' ').Append(d.Period.ToString("000")).Append(' ');
+					for (int k = 0; k < 7; k++) sb.Append(d.Balls[k].ToString("00")).Append(' ');
+					sb.Append('\n');
+				}
+				return sb.ToString();
+			}
+			if (name == "verify_formulas")
+			{
+				string formulas = a?["formulas"]?.GetValue<string>() ?? "";
+				int periods = a?["periods"]?.GetValue<int>() ?? 10;
+				if (periods < 1) periods = 1;
+				if (periods > 60) periods = 60;
+				await DrawStore.LoadAsync(false);
+				List<XyVerify.Row> rows = new List<XyVerify.Row>();
+				foreach (Draw d in DrawStore.Rows)
+				{
+					int y;
+					int.TryParse(d.Date.Substring(0, 4), out y);
+					rows.Add(new XyVerify.Row { Year = y, Period = d.Period, Balls = d.Balls });
+				}
+				if (rows.Count == 0) return "开奖数据为空，先更新数据。";
+				string dirText = a?["dir"]?.GetValue<string>() ?? "特别号";
+				int dir = dirText.Contains("平") ? 0 : 6;
+				XyFuncContext ctx = new XyFuncContext
+				{
+					Input = formulas,
+					Rows = rows,
+					EndIndex = rows.Count - 1,
+					Terms = periods,
+					Dir = dir,
+					ParamAText = "AI 验证"
+				};
+				string outp = await XyFuncRegistry.RunOffThreadAsync("验证", ctx, 120000);
+				return Trunc(outp ?? "", 4000);
+			}
+			return "未知工具：" + name;
+		}
+		catch (Exception ex)
+		{
+			return "工具执行失败：" + ex.Message;
+		}
 	}
 
 	private static string Trunc(string s, int n)

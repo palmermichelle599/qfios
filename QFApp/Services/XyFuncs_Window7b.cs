@@ -340,7 +340,7 @@ internal static class XyFanText
 			if (c < 0) continue;
 			int n;
 			if (!int.TryParse(line.Substring(a + 1, b - a - 1).Trim(), out n)) continue;
-			if (n <= 0) continue;
+			if (n < 0) continue;
 			string data = line.Substring(c + 1);
 			int par = data.IndexOf('(');
 			if (par >= 0) data = data.Substring(0, par);
@@ -2507,7 +2507,7 @@ internal static class XyFanStepExec
 				dbg = nl > 0 ? dbg.Substring(0, nl) : dbg;
 			}
 			run.Gaps.Add(Desc(step) + "：文本框 " + box + " 里没有〖N次〗统计行，取不了最高/最低位"
-				+ (dbg.Length > 0 ? "；框里是：" + (dbg.Length > 80 ? dbg.Substring(0, 80) : dbg) : "；框是空的"));
+				+ (dbg.Length > 0 ? "；框里是：" + (dbg.Length > 80 ? dbg.Substring(0, 80) : dbg) + "；含〖=" + ((text ?? "").Contains("〖") ? "是" : "否") : "；框是空的"));
 			return false;
 		}
 		XyFanStep t = new XyFanStep();
