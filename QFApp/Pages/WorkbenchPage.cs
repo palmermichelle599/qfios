@@ -380,6 +380,103 @@ public class WorkbenchPage : ContentPage
 
 		Content = WindowNav.Pin(this, Array.IndexOf(WindowNav.Modes, _mode), new ScrollView { Content = root });
 		SyncFunc();
+		HookSettings();
+	}
+
+	// ---------- 记忆上次设置（公式查询等窗口） ----------
+	private string Sk(string name) { return "wset_" + _mode + "_" + name; }
+
+	private void HookSettings()
+	{
+		try
+		{
+			Picker[] picks = { _sort, _dir, _class, _level, _stage, _period, _terms, _display, _func };
+			foreach (Picker p in picks) p.SelectedIndexChanged += delegate { SaveSettings(); };
+			Entry[] edits = { _stageN, _excludeN, _findN, _historyN, _left, _right };
+			foreach (Entry e in edits) e.TextChanged += delegate { SaveSettings(); };
+			CheckBox[] checks = { _saveFormula, _zyk, _excludeSame, _forceParam, _limitFind, _history };
+			foreach (CheckBox c in checks) c.CheckedChanged += delegate { SaveSettings(); };
+			LoadSettings();
+		}
+		catch
+		{
+		}
+	}
+
+	private void SaveSettings()
+	{
+		try
+		{
+			Microsoft.Maui.Storage.Preferences.Set(Sk("sort"), _sort.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("dir"), _dir.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("class"), _class.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("level"), _level.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("stage"), _stage.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("period"), _period.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("terms"), _terms.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("display"), _display.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("func"), _func.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("stageN"), _stageN.Text ?? "");
+			Microsoft.Maui.Storage.Preferences.Set(Sk("exN"), _excludeN.Text ?? "");
+			Microsoft.Maui.Storage.Preferences.Set(Sk("findN"), _findN.Text ?? "");
+			Microsoft.Maui.Storage.Preferences.Set(Sk("histN"), _historyN.Text ?? "");
+			Microsoft.Maui.Storage.Preferences.Set(Sk("left"), _left.Text ?? "");
+			Microsoft.Maui.Storage.Preferences.Set(Sk("right"), _right.Text ?? "");
+			Microsoft.Maui.Storage.Preferences.Set(Sk("saveF"), _saveFormula.IsChecked);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("zyk"), _zyk.IsChecked);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("exSame"), _excludeSame.IsChecked);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("force"), _forceParam.IsChecked);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("limit"), _limitFind.IsChecked);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("hist"), _history.IsChecked);
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			foreach (int id in ParamPool.Selected) sb.Append(id).Append(',');
+			Microsoft.Maui.Storage.Preferences.Set(Sk("params"), sb.ToString());
+		}
+		catch
+		{
+		}
+	}
+
+	private void LoadSettings()
+	{
+		try
+		{
+			_sort.SelectedIndex = Math.Min(_sort.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("sort"), _sort.SelectedIndex)));
+			_dir.SelectedIndex = Math.Min(_dir.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("dir"), _dir.SelectedIndex)));
+			_class.SelectedIndex = Math.Min(_class.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("class"), _class.SelectedIndex)));
+			_level.SelectedIndex = Math.Min(_level.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("level"), _level.SelectedIndex)));
+			_stage.SelectedIndex = Math.Min(_stage.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("stage"), _stage.SelectedIndex)));
+			_period.SelectedIndex = Math.Min(_period.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("period"), _period.SelectedIndex)));
+			_terms.SelectedIndex = Math.Min(_terms.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("terms"), _terms.SelectedIndex)));
+			_display.SelectedIndex = Math.Min(_display.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("display"), _display.SelectedIndex)));
+			_func.SelectedIndex = Math.Min(_func.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("func"), _func.SelectedIndex)));
+			_stageN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("stageN"), _stageN.Text ?? "");
+			_excludeN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("exN"), _excludeN.Text ?? "");
+			_findN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("findN"), _findN.Text ?? "");
+			_historyN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("histN"), _historyN.Text ?? "");
+			_left.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("left"), _left.Text ?? "");
+			_right.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("right"), _right.Text ?? "");
+			_saveFormula.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("saveF"), _saveFormula.IsChecked);
+			_zyk.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("zyk"), _zyk.IsChecked);
+			_excludeSame.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("exSame"), _excludeSame.IsChecked);
+			_forceParam.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("force"), _forceParam.IsChecked);
+			_limitFind.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("limit"), _limitFind.IsChecked);
+			_history.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("hist"), _history.IsChecked);
+			string ids = Microsoft.Maui.Storage.Preferences.Get(Sk("params"), "");
+			if (ids.Length > 0)
+			{
+				ParamPool.Selected.Clear();
+				foreach (string s in ids.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+				{
+					int id;
+					if (int.TryParse(s, out id)) ParamPool.Selected.Add(id);
+				}
+				UpdateParamButton();
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private static View Stack(string label, View field)
