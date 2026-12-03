@@ -947,22 +947,35 @@ public class WorkbenchPage : ContentPage
 		}
 	}
 
-	/// <summary>状态栏「开始时间(HH:mm:ss), 正进行N次计算...」——400ms 刷新一次，不阻塞 UI。</summary>
+	/// <summary>状态栏「已用 mm:ss · 已算 N 次 · 开始时间」——独立后台泵每 300ms 刷新，不依赖 Dispatcher 计时器。</summary>
 	private void BeginProgress()
 	{
 		DateTime start = DateTime.Now;
 		_progText.IsVisible = true;
-		_progText.Text = "开始时间(" + start.ToString("HH:mm:ss") + "), 正进行0次计算...";
+		_progText.Text = "已用 00:00  ·  已算 0 次  ·  开始 " + start.ToString("HH:mm:ss");
+		_ = PumpProgressAsync(start);
+	}
+
+	private async System.Threading.Tasks.Task PumpProgressAsync(DateTime start)
+	{
 		try
 		{
-			_progTimer = Dispatcher.CreateTimer();
-			_progTimer.Interval = TimeSpan.FromMilliseconds(400);
-			_progTimer.Tick += delegate { _progText.Text = XyProgress.Line(start); };
-			_progTimer.Start();
+			while (_busy.IsVisible)
+			{
+				string line = XyProgress.Line(start);
+				try
+				{
+					Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(delegate { _progText.Text = line; });
+				}
+				catch
+				{
+					_progText.Text = line;
+				}
+				await System.Threading.Tasks.Task.Delay(300);
+			}
 		}
 		catch
 		{
-			// 某些平台拿不到 Dispatcher 时退化为不刷新，不影响计算
 		}
 	}
 

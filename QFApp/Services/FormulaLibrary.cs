@@ -236,15 +236,19 @@ public static class FormulaLibrary
 			File.AppendAllText(path, (text ?? "") + "\n");
 		else
 			File.WriteAllText(path, text ?? "");
-		// 同时输出一份专用库（.xyk），桌面版两种格式都能读
-		try
-		{
-			string zyk = Path.ChangeExtension(path, ".xyk");
-			WriteZyk(zyk, text ?? "");
-		}
-		catch
-		{
-		}
+		return path;
+	}
+
+	/// <summary>另存为专用库 .xyk（120 字节记录）。</summary>
+	public static string SaveZyk(string name, string text)
+	{
+		string file = Normalize(name);
+		if (file.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) file = file.Substring(0, file.Length - 4);
+		if (!file.EndsWith(".xyk", StringComparison.OrdinalIgnoreCase)) file += ".xyk";
+		string path = Path.Combine(Dir, file);
+		string dir = Path.GetDirectoryName(path);
+		if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+		WriteZyk(path, text ?? "");
 		return path;
 	}
 

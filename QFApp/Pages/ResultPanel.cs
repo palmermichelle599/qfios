@@ -256,6 +256,7 @@ internal static class ResultPanel
 			"复制全部",
 			"另存为",
 			"存入公式库",
+			"存入公式库（专用 .xyk）",
 			"清除结果"
 		};
 		string pick = await page.DisplayActionSheet(title + " · 结果操作", "取消", null, items);
@@ -307,6 +308,17 @@ internal static class ResultPanel
 				break;
 			case "存入公式库":
 				await SaveToLibAsync(page, body.Text, libFileName);
+				break;
+			case "存入公式库（专用 .xyk）":
+				try
+				{
+					string path = Services.FormulaLibrary.SaveZyk("公式_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"), RawOf(body));
+					await page.DisplayAlert("已存入公式库", path, "好");
+				}
+				catch (Exception ex)
+				{
+					await page.DisplayAlert("存入失败", ex.Message, "好");
+				}
 				break;
 			case "清除结果":
 				body.Text = "";
