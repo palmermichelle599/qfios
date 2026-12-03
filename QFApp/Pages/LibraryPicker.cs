@@ -189,10 +189,27 @@ internal static class LibraryPicker
 	/// </summary>
 	private static async Task<string> PickFileTextAsync(Page page, string title)
 	{
+		// 用 App 自带的文件夹选择页（照原版文件对话框：面包屑 + 文件夹/文件 + 大小）
+		string picked = await FolderPickerPage.PickAsync(page, title ?? "从公式库选文件");
+		if (string.IsNullOrEmpty(picked)) return "";
+		int bad0;
+		string pickedText = FormulaLibrary.LoadText(picked, out bad0);
+		if (string.IsNullOrWhiteSpace(pickedText))
+		{
+			await page.DisplayAlert("载入失败", "这个文件里没有可读的公式：" + Path.GetFileName(picked), "好");
+			return "";
+		}
+		await page.DisplayAlert("已导入", Path.GetFileName(picked) + "\n共 " + FormulaLibrary.CountLines(pickedText) + " 条公式", "好");
+		return pickedText;
+	}
+
+	private static async Task<string> PickFileTextOldAsync(Page page, string title)
+	{
 		string rel = "";
 		while (true)
 		{
-			string dir = string.IsNullOrEmpty(rel) ? FormulaLibrary.Dir : Path.Combine(FormulaLibrary.Dir, rel);
+			// 自己写的文件夹浏览：从 XY 根目录开始，可以进任意子目录（公式库/开奖数据/方案组…）
+			string dir = string.IsNullOrEmpty(rel) ? XyDirs.Root : Path.Combine(XyDirs.Root, rel);
 			List<string> dirs = new List<string>();
 			List<string> files = new List<string>();
 			try
