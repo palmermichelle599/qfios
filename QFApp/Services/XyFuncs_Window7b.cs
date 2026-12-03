@@ -965,7 +965,7 @@ internal static class XyFanStepExec
 	{
 		XyZhu z = null;
 		bool fromFan = step != null && run != null && run.Scheme != null
-			&& step.PosXySetValue >= 0 && step.PosXySetValue < run.Scheme.SetValues.Count;
+			&& step.PosXySetValue > 0 && step.PosXySetValue < run.Scheme.SetValues.Count;
 		if (fromFan)
 		{
 			// .fan 里这个步骤自己的「窗口设置」
@@ -985,7 +985,7 @@ internal static class XyFanStepExec
 	/// <summary>加载步骤的窗口设置值到 State.WinSet[窗口]，对应 ChuliFanganWindowN 的 workType==1 分支。</summary>
 	public static bool LoadSettings(XyFanRun run, XyFanStep step)
 	{
-		if (step.PosXySetValue < 0 || step.PosXySetValue >= run.Scheme.SetValues.Count)
+		if (step.PosXySetValue <= 0 || step.PosXySetValue >= run.Scheme.SetValues.Count)
 		{
 			run.Gaps.Add(Desc(step) + "：没有找到窗口" + step.Window + "的设置数据（m_iPosXySetValue="
 				+ step.PosXySetValue + "，方案里只有 " + run.Scheme.SetValues.Count + " 组）");
@@ -3036,6 +3036,31 @@ internal static class XyFanStepExec
 		{
 			run.Gaps.Add(Desc(step) + "：数据中心是空的（要先有「送数据中心」的步骤）");
 			return false;
+		}
+		// 「近期定位出最多」这类条件：桌面是把数据中心最近一期的结果直接统计成 〖N次〗，
+		// 不再做取值筛选（条件里的数字是统计期数）。
+		if ((param ?? "").IndexOf("定位出最多", StringComparison.Ordinal) >= 0
+			|| (param ?? "").IndexOf("出最多", StringComparison.Ordinal) >= 0)
+		{
+			XyZhu last = null;
+			for (int i = run.State.DataCenter.Count - 1; i >= 0; i--)
+			{
+				XyZhu z = run.State.DataCenter[i];
+				if (z != null && z.F[XyZhu.FieldType] >= 0) { last = z; break; }
+			}
+			if (last == null)
+			{
+				run.Gaps.Add(Desc(step) + "：数据中心里没有可统计的结果");
+				return false;
+			}
+			int posL = (int)last.F[XyZhu.FieldPos];
+			StringBuilder sbL = new StringBuilder();
+			sbL.Append("方案: ").Append(XyFanResult.ShortName(XyFanResult.CurrentFanPath(run)))
+			   .Append(' ').Append(Year(run)).Append("年").Append(posL.ToString("0000")).Append("期 ")
+			   .Append(XyClassValue.NameOf((int)last.F[XyZhu.FieldType])).Append(' ')
+			   .Append(XyW2Engine.DirName(run.State.Dir)).Append("方向 计算结果\n");
+			sbL.Append(XyFanTiqu.ShowTongji(last, run.Rows, posL, true, true));
+			return Store(run, step, sbL.ToString(), last.Clone());
 		}
 		List<List<Xy6Tiaojian>> tj = Xy6Zuhe.Parse(param ?? "");
 		if (tj.Count == 0)

@@ -48,6 +48,7 @@ public class BatchPage : ContentPage
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
+	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
 	private Border _formBox;
 
 	public BatchPage()
