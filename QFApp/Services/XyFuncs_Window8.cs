@@ -269,6 +269,14 @@ internal static class XyW8Core
 				}
 			}
 
+			// 一条都没生成就别留 0 字节的空文件（用户看到会以为算坏了）
+			if (recs.Count == 0)
+			{
+				sb.Append("第").Append(ku).Append("库没有符合条件的公式（过滤了 ").Append(guolued)
+					.Append(" 条、排除了 ").Append(paichued).Append(" 条），跳过不写空文件。").AppendLine();
+				continue;
+			}
+
 			try
 			{
 				if (zyk) XyGongshiIo.WriteZyk(path, recs);
