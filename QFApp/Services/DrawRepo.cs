@@ -55,7 +55,40 @@ public static class DrawRepo
 
 	public static string LocalPath(DrawType t)
 	{
-		return Path.Combine(FileSystem.AppDataDirectory, t.CacheName);
+		// 和桌面版一样放在 XY\开奖数据\新澳门记录.txt / 香港彩记录.txt
+		try
+		{
+			Services.XyDirs.Ensure();
+			return Path.Combine(Services.XyDirs.DrawDir, t.Name + "记录.txt");
+		}
+		catch
+		{
+			return Path.Combine(FileSystem.AppDataDirectory, t.CacheName);
+		}
+	}
+
+	/// <summary>把数据整理成桌面版开奖记录格式：日期 期号 7个号码（空格分隔，一行一期）。</summary>
+	public static string ToRecordFormat(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		System.Text.StringBuilder sb = new System.Text.StringBuilder(text.Length);
+		foreach (string raw in text.Replace("\r", "").Split('\n'))
+		{
+			string line = raw.Trim();
+			if (line.Length < 12) continue;
+			string[] p = line.Replace(',', ' ').Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+			if (p.Length < 9) continue;
+			if (p[0].Length < 8) continue;
+			int v;
+			if (!int.TryParse(p[1], out v)) continue;
+			bool ok = true;
+			for (int i = 2; i < 9; i++) if (!int.TryParse(p[i], out v)) { ok = false; break; }
+			if (!ok) continue;
+			sb.Append(p[0]).Append(' ').Append(p[1]);
+			for (int i = 2; i < 9; i++) sb.Append(' ').Append(p[i]);
+			sb.Append('\n');
+		}
+		return sb.ToString();
 	}
 
 	/// <summary>读当前彩种数据：本地缓存优先，其次包内。</summary>
@@ -78,7 +111,19 @@ public static class DrawRepo
 		{
 			using Stream stream = await FileSystem.OpenAppPackageFileAsync(t.Asset);
 			using StreamReader reader = new StreamReader(stream);
-			return await reader.ReadToEndAsync();
+			string builtin = await reader.ReadToEndAsync();
+			// 把包内数据落到 XY\开奖数据\xxx记录.txt，和桌面版目录一致（用户可直接替换）
+			try
+			{
+				string p = LocalPath(t);
+				string dir = Path.GetDirectoryName(p);
+				if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+				await File.WriteAllTextAsync(p, ToRecordFormat(builtin));
+			}
+			catch
+			{
+			}
+			return builtin;
 		}
 		catch
 		{
@@ -174,7 +219,7 @@ public static class DrawRepo
 		}
 		try
 		{
-			await File.WriteAllTextAsync(LocalPath(t), text);
+			await File.WriteAllTextAsync(LocalPath(t), ToRecordFormat(text));
 			DrawData.LastSource = t.Name;
 			return true;
 		}

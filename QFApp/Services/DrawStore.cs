@@ -46,7 +46,8 @@ public static class DrawStore
 		{
 			string line = raw.Trim();
 			if (line.Length < 12) continue;
-			string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+			// 兼容两种格式：逗号 CSV（网站/内置）和空格分隔（桌面版 开奖数据\新澳门记录.txt）
+			string[] parts = line.Replace(',', ' ').Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
 			if (parts.Length < 9) continue;
 			int period;
 			if (!int.TryParse(parts[1], out period)) continue;
