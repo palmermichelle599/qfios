@@ -901,6 +901,16 @@ internal static class W1Kit
 			string name = d.NianQi(d.Pos) + d.ClassName + (d.P.SaveZy ? ".xyk" : ".txt");
 			string path = Path.Combine(dir, name);
 			File.AppendAllText(path, content, Encoding.UTF8);
+			// 同时写一份到 XY\公式库，导入窗口里能直接选（完整保存查询到的公式）
+			try
+			{
+				string libDir = XyDirs.LibDir;
+				if (!Directory.Exists(libDir)) Directory.CreateDirectory(libDir);
+				File.AppendAllText(Path.Combine(libDir, name), content, Encoding.UTF8);
+			}
+			catch
+			{
+			}
 		}
 		catch (Exception)
 		{
