@@ -143,18 +143,23 @@ public static class XyDirs
 	}
 
 	/// <summary>把公式库/临时公式/方案结果等目录里没有后缀的文本文件补上 .txt（老版本留下的）。</summary>
-	public static void FixExtensions()
+	public static int FixExtensions()
 	{
+		int fixedCount = 0;
 		try
 		{
-			if (!Directory.Exists(Root)) return;
+			if (!Directory.Exists(Root)) return 0;
 			foreach (string f in Directory.GetFiles(Root, "*", SearchOption.AllDirectories))
 			{
 				if (Path.GetExtension(f).Length != 0) continue;
 				string dst = f + ".txt";
 				try
 				{
-					if (!File.Exists(dst)) File.Move(f, dst);
+					if (!File.Exists(dst))
+					{
+						File.Move(f, dst);
+						fixedCount++;
+					}
 				}
 				catch
 				{
@@ -164,6 +169,7 @@ public static class XyDirs
 		catch
 		{
 		}
+		return fixedCount;
 	}
 
 	/// <summary>整目录复制（搬旧数据用）。</summary>

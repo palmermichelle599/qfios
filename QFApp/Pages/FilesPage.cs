@@ -56,6 +56,14 @@ public class FilesPage : ContentPage
 		Button down = new Button { Text = "⤓", FontSize = 16, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		down.Clicked += delegate { _ = ImportAsync(); };
 		top.Add(down, 3, 0);
+		Button fixExt = new Button { Text = "修后缀", FontSize = 11, WidthRequest = 56, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
+		fixExt.Clicked += delegate
+		{
+			int n = XyDirs.FixExtensions();
+			_ = DisplayAlert("修复后缀", n > 0 ? ("已给 " + n + " 个无后缀文件补上 .txt") : "没有发现无后缀文件（都已带后缀）", "好");
+			Refresh();
+		};
+		top.Add(fixExt, 5, 0);
 		Button filza = new Button { Text = "Filza", FontSize = 12, WidthRequest = 52, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
 		filza.Clicked += delegate { _ = OpenFilzaAsync(); };
 		top.Add(filza, 4, 0);
