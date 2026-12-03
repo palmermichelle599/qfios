@@ -1245,6 +1245,17 @@ internal static class XyFanStepExec
 			{
 				run.State.DataCenter.Clear();
 				int qcls = ClassOf(run, step, Settings(run, step));
+				// 只留公式行给批量（去掉表头/统计行），否则批量算不出次数
+				StringBuilder ftxt = new StringBuilder();
+				foreach (string ln in (text ?? "").Split('\n'))
+				{
+					string t2 = ln.Trim();
+					if (t2.Length < 6) continue;
+					if (t2.IndexOf('〖') >= 0) continue;
+					if (t2.StartsWith("方案")) continue;
+					if (t2.IndexOf('[') >= 0 && t2.IndexOf(']') > 0) ftxt.Append(t2).Append('\n');
+				}
+				string fonly = ftxt.Length > 0 ? ftxt.ToString() : text;
 				for (int i = 0; i < periods.Count; i++)
 				{
 					XyZhu pz = periods[i];
@@ -1261,7 +1272,7 @@ internal static class XyFanStepExec
 						cb.Dir = XyW2Engine.NormDir(run.State.Dir);
 						cb.ClassIdx = qcls;
 						cb.Terms = 1;
-						cb.Input = text;
+						cb.Input = fonly;
 						cb.SizeOrder = true;
 						string bt = XyFuncRegistry.Run("批量", cb);
 						XyZhu bz = string.IsNullOrEmpty(bt) ? null : XyFanText.Parse(bt, -1, year);
