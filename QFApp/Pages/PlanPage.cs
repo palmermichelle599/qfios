@@ -356,10 +356,15 @@ public class PlanPage : ContentPage
 			// 默认选「下一期」（最新已开奖+1）= 预测期，和电脑/安卓一致
 			if (_opPeriod.Items.Count > 0)
 			{
+				// 期次标签形如 2026年337期 或 2026337：提取末尾数字 +1 作为预测期
 				string lastPeriod = _opPeriod.Items[_opPeriod.Items.Count - 1];
+				System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(lastPeriod, "(\\d+)(?!.*\\d)");
 				int lastNo;
-				if (int.TryParse(lastPeriod, out lastNo) && !_opPeriod.Items.Contains((lastNo + 1).ToString()))
-					_opPeriod.Items.Add((lastNo + 1).ToString());
+				if (mm.Success && int.TryParse(mm.Value, out lastNo))
+				{
+					string nextLabel = lastPeriod.Substring(0, mm.Index) + (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0') + lastPeriod.Substring(mm.Index + mm.Length);
+					if (!_opPeriod.Items.Contains(nextLabel)) _opPeriod.Items.Add(nextLabel);
+				}
 			}
 			_opPeriod.SelectedIndex = _opPeriod.Items.Count - 1;
 		}
