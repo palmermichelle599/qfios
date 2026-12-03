@@ -331,6 +331,7 @@ public class SynthPage : ContentPage
 		if (pick == "清空") _input.Text = "";
 		else if (pick == "从文件 App 选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（结果综合）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（结果综合）");
+		else if (pick == "用 Filza 打开公式库") await LibraryPicker.OpenFilzaAsync(this);
 		else if (pick == "粘贴")
 		{
 			try

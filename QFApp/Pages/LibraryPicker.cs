@@ -39,6 +39,31 @@ internal static class LibraryPicker
 		return await PickFileTextAsync(page, title);
 	}
 
+	/// <summary>用 Filza 打开 App 的公式库目录（路径同时复制到剪贴板）。</summary>
+	public static async Task OpenFilzaAsync(Page page)
+	{
+		try
+		{
+			XyDirs.Ensure();
+			string dir = XyDirs.LibDir;
+			try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(dir); } catch { }
+			bool ok = false;
+			try { await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://" + dir)); ok = true; } catch { }
+			if (!ok)
+			{
+				try { await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://")); ok = true; } catch { }
+			}
+			if (page != null)
+			{
+				await page.DisplayAlert(ok ? "已用 Filza 打开公式库" : "打不开 Filza",
+					"目录：" + dir + "\n\n在 Filza 里把文件复制到这个目录，回到 App 点「从公式库选文件」就能选到。", "好");
+			}
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>系统文件选择 → 填进输入框。</summary>
 	public static async Task<bool> PickSystemAsync(Page page, Editor target, string title)
 	{
