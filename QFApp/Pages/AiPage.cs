@@ -385,6 +385,15 @@ public class AiPage : ContentPage
 			if (key.Length > 0) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
 			using HttpResponseMessage resp = await Http.SendAsync(req);
 			string body = await resp.Content.ReadAsStringAsync();
+			if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+			{
+				// 没填/填错 Key 时 /models 会 401：退回内置模型列表，仍可选
+				string[] builtin = { "deepseek-chat", "deepseek-reasoner" };
+				string pick0 = await DisplayActionSheet("需要有效的 API Key 才能在线更新；先选内置模型", "取消", null, builtin);
+				if (!string.IsNullOrEmpty(pick0) && pick0 != "取消") { _model.Text = pick0; }
+				await DisplayAlert("提示", "服务地址没问题，但 Key 没填或无效（401）。\\n填好 Key 后点「💾 记住 Key」再更新即可。", "好");
+				return;
+			}
 			if (!resp.IsSuccessStatusCode)
 			{
 				await DisplayAlert("更新失败", "接口返回 " + (int)resp.StatusCode + "：" + Trunc(body, 200), "好");
