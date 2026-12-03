@@ -48,7 +48,19 @@ public static class FormulaLibrary
 			foreach (string f in Directory.GetFiles(Dir, "*.*", SearchOption.AllDirectories))
 			{
 				string ext = Path.GetExtension(f).ToLowerInvariant();
-				if (ext == ".txt" || ext == ".xyk" || ext.Length == 0) list.Add(f);
+				if (ext.Length == 0)
+				{
+					// 以前写出来的无后缀文件：补上 .txt，手机「文件」里才认
+					try
+					{
+						string fixedPath = f + ".txt";
+						if (!File.Exists(fixedPath)) { File.Move(f, fixedPath); list.Add(fixedPath); continue; }
+					}
+					catch
+					{
+					}
+				}
+				if (ext == ".txt" || ext == ".xyk") list.Add(f);
 			}
 		}
 		catch

@@ -403,6 +403,7 @@ internal static class XyGongshiIo
 
 	internal static void WriteZyk(string path, List<XyRec> recs)
 	{
+		if (Path.GetExtension(path).Length == 0) path += ".xyk";
 		List<byte> all = new List<byte>(recs.Count * RecBytes);
 		foreach (XyRec r in recs)
 		{
@@ -414,6 +415,7 @@ internal static class XyGongshiIo
 
 	internal static void WriteTxt(string path, List<XyRec> recs, bool append)
 	{
+		if (Path.GetExtension(path).Length == 0) path += ".txt";
 		StringBuilder sb = new StringBuilder();
 		foreach (XyRec r in recs) sb.Append(Text(r)).Append('\n');
 		byte[] bytes = new UTF8Encoding(false).GetBytes(sb.ToString());
