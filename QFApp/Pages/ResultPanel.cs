@@ -252,6 +252,7 @@ internal static class ResultPanel
 			(ShowPercent ? "✓ " : "  ") + "显示百分比",
 			(ShowMaCi ? "✓ " : "  ") + "显示码次",
 			(MarkStar ? "✓ " : "  ") + "本期☆标记",
+			"选择复制（可选中一段）",
 			"复制全部",
 			"另存为",
 			"存入公式库",
@@ -275,6 +276,9 @@ internal static class ResultPanel
 			case "本期☆标记":
 				MarkStar = !MarkStar;
 				redraw = true;
+				break;
+			case "选择复制（可选中一段）":
+				await page.Navigation.PushAsync(new SelectCopyPage(title, RawOf(body)));
 				break;
 			case "复制全部":
 				try
