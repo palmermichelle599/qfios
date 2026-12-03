@@ -138,10 +138,13 @@ public class WorkbenchPage : ContentPage
 		_stageN.TextChanged += delegate { int v; if (int.TryParse((_stageN.Text ?? "").Trim(), out v) && v > 0) s_stageN = v; };
 
 		// 公式显示和保存
+		_display.Items.Add("带数值带结果");
+		_display.Items.Add("带数值无结果");
+		_display.Items.Add("无数值带结果");
 		_display.Items.Add("无数值无结果");
-		_display.Items.Add("公式在结果框显示");
-		_display.Items.Add("只保存不显示");
-		_display.SelectedIndex = 0;
+		_display.Items.Add("不显示公式");
+		_display.Items.Add("只分析不显示");
+		_display.SelectedIndex = 3;
 		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; };
 
 		// 参数按钮
