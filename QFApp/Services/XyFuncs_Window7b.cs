@@ -937,6 +937,15 @@ internal static class XyFanStepExec
 		return "";
 	}
 
+	/// <summary>步骤的查询参数表（1024 字节原始数据）。</summary>
+	public static byte[] CanshuBytes(XyFanRun run, XyFanStep step)
+	{
+		if (run == null || run.Scheme == null || step == null) return null;
+		int p = step.PosCanshu;
+		if (p <= 0 || p >= run.Scheme.Params.Count) return null;
+		return run.Scheme.Params[p];
+	}
+
 	/// <summary>步骤的查询参数表（1024 字节）文本。</summary>
 	public static string CanshuText(XyFanRun run, XyFanStep step)
 	{
@@ -1677,16 +1686,22 @@ internal static class XyFanStepExec
 		string param = ParamText(run, step);
 		switch (step.WorkType)
 		{
-			case 0:   // 选择公式查询参数
+			case 0:   // 选择公式查询参数：1024 字节表按属性下标勾选（与桌面 m_anChaxunCanshuYushuan 一致）
 			{
-				string t = CanshuText(run, step);
-				if (t.Length == 0)
+				byte[] buf = CanshuBytes(run, step);
+				if (buf == null || buf.Length == 0)
 				{
 					run.Gaps.Add(Desc(step) + "：没有查询参数（m_iPosCanshu=" + step.PosCanshu + "）");
 					return false;
 				}
-				run.State.QueryCanshu = t;
-				run.Notes.Add(Desc(step) + "：本版查询用「设置值 + 参数A/B」，不使用 .fan 里的 1024 字节查询参数表");
+				System.Collections.Generic.List<int> ids = new System.Collections.Generic.List<int>();
+				for (int i = 0; i < buf.Length; i++)
+				{
+					if (buf[i] > 0 && i < MxyEngine.Names.Length) ids.Add(i);
+				}
+				W1Kit.CanshuOverride = ids.Count > 0 ? ids.ToArray() : null;
+				run.State.QueryCanshu = ids.Count + " 个参数（.fan 参数表）";
+				run.Notes.Add(Desc(step) + "：按 .fan 的 1024 字节查询参数表选参数（" + ids.Count + " 个）");
 				return true;
 			}
 			case 1:   // 设置窗口1的控件值
@@ -2165,7 +2180,9 @@ internal static class XyFanStepExec
 				string text = DirectGroupText(input, groupSize, minCount);
 				if (string.IsNullOrEmpty(text))
 				{
-					run.Gaps.Add(Desc(step) + "：直接分组统计没有可统计的号码（输入里找不到 1~49）");
+					string dbg = (input ?? "").Replace("\r", "").Trim();
+					if (dbg.Length > 100) dbg = dbg.Substring(0, 100);
+					run.Gaps.Add(Desc(step) + "：直接分组统计没有可统计的号码（输入里找不到 1~49）；输入 " + (input == null ? 0 : input.Length) + " 字：" + dbg);
 					return false;
 				}
 				XyZhu z = XyFanText.Parse(text, -1, Year(run));

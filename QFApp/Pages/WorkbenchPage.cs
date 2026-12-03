@@ -814,6 +814,7 @@ public class WorkbenchPage : ContentPage
 			return;
 		}
 		XyProgress.ResetCancel();
+		W1Kit.CanshuOverride = null;   // 单窗口查询不沿用方案里的参数表
 		// 查询期（下拉里是最近 60 期）+ 历史分析期数
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);

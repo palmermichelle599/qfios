@@ -668,6 +668,9 @@ internal static class W1Kit
 		return value.ToString("00");
 	}
 
+	/// <summary>方案执行时由 .fan 的 1024 字节「查询参数表」指定的参数下标（null = 用界面参数池）。</summary>
+	public static int[] CanshuOverride;
+
 	/// <summary>候选公式：输入框里的公式，否则按参数池的项数组合枚举（同 CalXy1DataNew 的组合生成）。</summary>
 	public static IEnumerable<W1F> Formulas(W1D d)
 	{

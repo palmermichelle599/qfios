@@ -440,6 +440,7 @@ internal sealed class XyFanRun
 	public XyZhu Run(int pos, int dir)
 	{
 		if (Scheme == null || Scheme.Root == null) return null;
+		try { W1Kit.CanshuOverride = null; } catch { }
 		EnsureSpace(Scheme.Root, 0);
 		for (int i = 0; i < Space.Count; i++) Space[i] = XyFanText.Empty();
 		Gaps.Clear();
