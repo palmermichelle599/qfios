@@ -1802,8 +1802,6 @@ internal static class XyFanStepExec
 		{
 			sb.Append('\n').Append(extra);
 		}
-		if (run.State.QueryCanshu.Length > 0 && !run.Notes.Contains("查询参数表按设置值近似"))
-			run.Notes.Add("查询参数表按设置值近似");
 		return sb.ToString();
 	}
 
