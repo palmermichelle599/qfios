@@ -113,6 +113,13 @@ public class AiPage : ContentPage
 		attachRow.Add(Btn("📤 分享回复", false, delegate { _ = ShareLastAsync(); }), 2, 0);
 		root.Children.Add(attachRow);
 
+		Grid scriptRow = new Grid { ColumnSpacing = 8 };
+		scriptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		scriptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		scriptRow.Add(Btn("💾 存为脚本", false, delegate { _ = SaveLastScriptAsync(); }), 0, 0);
+		scriptRow.Add(Btn("🐍 在 Pythonista 打开", false, delegate { _ = OpenLastScriptAsync(); }), 1, 0);
+		root.Children.Add(scriptRow);
+
 		Grid sendRow = new Grid { ColumnSpacing = 8 };
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -457,6 +464,71 @@ public class AiPage : ContentPage
 		catch (Exception ex)
 		{
 			await DisplayAlert("分享失败", ex.Message, "好");
+		}
+	}
+
+	private string _lastScriptPath = "";
+
+	/// <summary>把 AI 最后一条回复里的代码（或全文）存到 XY/脚本/，返回保存路径。</summary>
+	private string SaveLastScript()
+	{
+		try
+		{
+			if (string.IsNullOrWhiteSpace(_lastReply)) return "";
+			string text = _lastReply;
+			int a = text.IndexOf("```");
+			if (a >= 0)
+			{
+				int bl = text.IndexOf('\n', a);
+				int b = text.IndexOf("```", bl > 0 ? bl : a + 3);
+				if (bl > 0 && b > bl) text = text.Substring(bl + 1, b - bl - 1);
+			}
+			string ext = (text.IndexOf("import ") >= 0 || text.IndexOf("def ") >= 0) ? ".py"
+				: (text.IndexOf("预测下一期") >= 0 || text.IndexOf("数据暂存") >= 0) ? ".nq" : ".txt";
+			string dir = System.IO.Path.Combine(Services.XyDirs.Root, "脚本");
+			if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+			string file = System.IO.Path.Combine(dir, "AI_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ext);
+			File.WriteAllText(file, text, new UTF8Encoding(false));
+			_lastScriptPath = file;
+			return file;
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	private async Task SaveLastScriptAsync()
+	{
+		string f = SaveLastScript();
+		if (string.IsNullOrEmpty(f))
+		{
+			await DisplayAlert("没有可保存的内容", "先让 AI 回答一次（最好带代码块）。", "好");
+			return;
+		}
+		await DisplayAlert("已保存", f, "好");
+	}
+
+	private async Task OpenLastScriptAsync()
+	{
+		string f = string.IsNullOrEmpty(_lastScriptPath) ? SaveLastScript() : _lastScriptPath;
+		if (string.IsNullOrEmpty(f) || !File.Exists(f))
+		{
+			await DisplayAlert("没有脚本", "先点「存为脚本」。", "好");
+			return;
+		}
+		try
+		{
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+				new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
+				{
+					Title = "在 Pythonista 中打开",
+					File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(f)
+				});
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("打开失败", ex.Message, "好");
 		}
 	}
 
