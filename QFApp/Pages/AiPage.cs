@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using Microsoft.Maui.Devices;
+using Microsoft.Maui.Storage;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -100,6 +103,16 @@ public class AiPage : ContentPage
 		root.Children.Add(logBox);
 
 		root.Children.Add(_input);
+
+		Grid attachRow = new Grid { ColumnSpacing = 8 };
+		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		attachRow.Add(Btn("📎 文件", false, delegate { _ = AttachFileAsync(); }), 0, 0);
+		attachRow.Add(Btn("🖼 图片", false, delegate { _ = ShareImageAsync(); }), 1, 0);
+		attachRow.Add(Btn("📤 分享回复", false, delegate { _ = ShareLastAsync(); }), 2, 0);
+		root.Children.Add(attachRow);
+
 		Grid sendRow = new Grid { ColumnSpacing = 8 };
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -129,6 +142,8 @@ public class AiPage : ContentPage
 		}
 		AddBubble("assistant", "你好，我是数据大师的 AI 助手。填了 DeepSeek API Key 就能对话；要算公式/看开奖，直接说，我会调用本机功能算给你。");
 	}
+
+	private string _lastReply = "";
 
 	private static Button Btn(string text, bool primary, EventHandler click)
 	{
@@ -190,6 +205,7 @@ public class AiPage : ContentPage
 			if (!string.IsNullOrEmpty(reply))
 			{
 				AddBubble("assistant", reply);
+				_lastReply = reply;
 				_api.Add(new JsonObject { ["role"] = "assistant", ["content"] = reply });
 			}
 		}
@@ -363,6 +379,84 @@ public class AiPage : ContentPage
 		catch (Exception ex)
 		{
 			return "工具执行失败：" + ex.Message;
+		}
+	}
+
+	/// <summary>选一个文件，把内容（文本）附到输入框里发给 AI。</summary>
+	private async Task AttachFileAsync()
+	{
+		try
+		{
+			FileResult fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择要发送的文件" });
+			if (fr == null) return;
+			byte[] bytes;
+			using (Stream s = await fr.OpenReadAsync())
+			{
+				using MemoryStream ms = new MemoryStream();
+				await s.CopyToAsync(ms);
+				bytes = ms.ToArray();
+			}
+			string text;
+			try { text = new UTF8Encoding(false, true).GetString(bytes); }
+			catch { try { Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); text = Encoding.GetEncoding(936).GetString(bytes); } catch { text = Encoding.Latin1.GetString(bytes); } }
+			if (text.Length > 20000) text = text.Substring(0, 20000) + "\n…（已截断）";
+			_input.Text = (string.IsNullOrEmpty(_input.Text) ? "" : _input.Text + "\n") + "【文件 " + fr.FileName + "】\n" + text;
+			AddBubble("assistant", "📎 已把「" + fr.FileName + "」（" + bytes.Length + " 字节）附到输入框，可编辑后再发送。");
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("选文件失败", ex.Message, "好");
+		}
+	}
+
+	/// <summary>选一张图片，直接用系统分享发到微信/其它 App。</summary>
+	private async Task ShareImageAsync()
+	{
+		try
+		{
+			FilePickerFileType type = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+			{
+				{ DevicePlatform.iOS, new[] { "public.image" } },
+				{ DevicePlatform.Android, new[] { "image/*" } },
+				{ DevicePlatform.WinUI, new[] { ".png", ".jpg", ".jpeg" } }
+			});
+			FileResult fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择图片", FileTypes = type });
+			if (fr == null) return;
+			string path = System.IO.Path.Combine(FileSystem.CacheDirectory, fr.FileName);
+			using (Stream src = await fr.OpenReadAsync())
+			using (FileStream dst = File.Create(path))
+			{
+				await src.CopyToAsync(dst);
+			}
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+				new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
+				{
+					Title = "分享图片",
+					File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(path)
+				});
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("分享图片失败", ex.Message, "好");
+		}
+	}
+
+	/// <summary>把上一条 AI 回复分享出去。</summary>
+	private async Task ShareLastAsync()
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(_lastReply))
+			{
+				await DisplayAlert("没有可分享的回复", "先让 AI 回答一次。", "好");
+				return;
+			}
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+				new Microsoft.Maui.ApplicationModel.DataTransfer.ShareTextRequest { Text = _lastReply, Title = "AI 回复" });
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("分享失败", ex.Message, "好");
 		}
 	}
 
