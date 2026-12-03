@@ -2153,9 +2153,24 @@ internal static class XyFanStepExec
 					+ "在 XyFuncRegistry 里没有对应功能名");
 				return false;
 			case 4:   // 直接分组统计 MakeXy5ZhijieFenzu（每组 m_nWorkHelp1 行）
-				run.Gaps.Add(Desc(step) + "：动作码 4（直接分组统计 MakeXy5ZhijieFenzu 46271）在界面层"
-					+ "WorkbenchPage.DoSynth 里实现，XyFuncRegistry 没有同名功能，方案步骤调不到");
-				return false;
+			{
+				string input = InputOf(run, 5, "结果综合");
+				if (string.IsNullOrEmpty(input))
+				{
+					run.Gaps.Add(Desc(step) + "：直接分组统计没有输入（结果综合框是空的）");
+					return false;
+				}
+				int groupSize = step.WorkHelp1 > 0 ? step.WorkHelp1 : 10;
+				int minCount = step.WorkHelp2 > 0 ? step.WorkHelp2 : 1;
+				string text = DirectGroupText(input, groupSize, minCount);
+				if (string.IsNullOrEmpty(text))
+				{
+					run.Gaps.Add(Desc(step) + "：直接分组统计没有可统计的号码（输入里找不到 1~49）");
+					return false;
+				}
+				XyZhu z = XyFanText.Parse(text, -1, Year(run));
+				return Store(run, step, text, z);
+			}
 			case 5:   // 旋转分组统计 MakeXy5XuanjuanFenzu（框 m_nWorkHelp1，每组 m_nWorkHelp2 行）
 				return Func(run, step, "旋转分组统计",
 					run.State.Get(step.WorkHelp1 > 0 ? step.WorkHelp1 : 51), param);
@@ -2163,6 +2178,58 @@ internal static class XyFanStepExec
 				run.Gaps.Add(Desc(step) + "：结果综合类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn5）");
 				return false;
 		}
+	}
+
+	/// <summary>
+	/// 直接分组统计：把输入按每 groupSize 行一组，组内某号码出现 ≥ minCount 次就记「这一组命中」，
+	/// 跨组累计后输出 〖k次〗:号码列表。
+	/// </summary>
+	private static string DirectGroupText(string input, int groupSize, int minCount)
+	{
+		if (groupSize < 1) groupSize = 1;
+		if (minCount < 1) minCount = 1;
+		List<List<int>> lines = new List<List<int>>();
+		foreach (string raw in input.Replace("\r", "").Split('\n'))
+		{
+			string line = raw.Trim();
+			if (line.Length == 0) continue;
+			List<int> nums = new List<int>();
+			foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(line, @"\d{1,2}"))
+			{
+				int v;
+				if (int.TryParse(m.Value, out v) && v >= 1 && v <= 49) nums.Add(v);
+			}
+			if (nums.Count > 0) lines.Add(nums);
+		}
+		if (lines.Count == 0) return "";
+
+		int[] total = new int[50];
+		for (int start = 0; start < lines.Count; start += groupSize)
+		{
+			int end = Math.Min(lines.Count, start + groupSize);
+			int[] cnt = new int[50];
+			for (int i = start; i < end; i++)
+			{
+				List<int> nums = lines[i];
+				for (int k = 0; k < nums.Count; k++) cnt[nums[k]]++;
+			}
+			for (int n = 1; n <= 49; n++) if (cnt[n] >= minCount) total[n]++;
+		}
+
+		StringBuilder sb = new StringBuilder();
+		List<int> kinds = new List<int>();
+		for (int n = 1; n <= 49; n++) if (total[n] > 0 && !kinds.Contains(total[n])) kinds.Add(total[n]);
+		kinds.Sort(delegate (int a, int b) { return b.CompareTo(a); });
+		foreach (int k in kinds)
+		{
+			List<string> vals = new List<string>();
+			for (int n = 1; n <= 49; n++) if (total[n] == k) vals.Add(n.ToString("00"));
+			sb.Append('〖').Append(k).Append("次〗:");
+			sb.Append(string.Join(",", vals));
+			sb.Append(" (").Append(vals.Count).Append("码)");
+			sb.AppendLine();
+		}
+		return sb.ToString();
 	}
 
 	// ------------------------------------------------------- 分组功能类（窗口6）
