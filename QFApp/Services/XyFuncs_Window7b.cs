@@ -1250,8 +1250,32 @@ internal static class XyFanStepExec
 					XyZhu pz = periods[i];
 					pz.F[XyZhu.FieldDir] = run.State.Dir;
 					if ((int)pz.F[XyZhu.FieldPos] < 0) pz.F[XyZhu.FieldPos] = run.State.Pos;
-					// 查询结果按「查询用的属性类」记录（桌面 MakeXy1ChaXun 输出的就是这类）
 					if (qcls >= 0 && qcls < 23) pz.F[XyZhu.FieldType] = qcls;
+					// 每期用「批量」口径补一份“各属性值出现次数”（桌面就是这样把带次数的结果送数据中心）
+					try
+					{
+						int pzp = (int)pz.F[XyZhu.FieldPos];
+						XyFuncContext cb = new XyFuncContext();
+						cb.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
+						cb.EndIndex = Math.Min(Math.Max(0, pzp), Math.Max(0, cb.Rows.Count - 1));
+						cb.Dir = XyW2Engine.NormDir(run.State.Dir);
+						cb.ClassIdx = qcls;
+						cb.Terms = 1;
+						cb.Input = text;
+						cb.SizeOrder = true;
+						string bt = XyFuncRegistry.Run("批量", cb);
+						XyZhu bz = string.IsNullOrEmpty(bt) ? null : XyFanText.Parse(bt, -1, year);
+						if (bz != null && bz.F[XyZhu.FieldType] >= 0)
+						{
+							bz.F[XyZhu.FieldDir] = run.State.Dir;
+							bz.F[XyZhu.FieldPos] = pzp;
+							if (qcls >= 0 && qcls < 23) bz.F[XyZhu.FieldType] = qcls;
+							pz = bz;
+						}
+					}
+					catch
+					{
+					}
 					run.State.DataCenter.Add(pz);
 				}
 				return Store(run, step, text, XyFanText.Empty());
@@ -3071,6 +3095,63 @@ internal static class XyFanStepExec
 				return false;
 			}
 			int posL = (int)last.F[XyZhu.FieldPos];
+			try
+			{
+				// 文档：定位=结果按次数从小到大编号（相同次数同号）；近期定位出最多=N：
+				// 统计前 N 期「开奖值所在定位编号」的出现次数，取最多的编号，本期取该编号上的值。
+				int nWin = 29;
+				int eq = (param ?? "").IndexOf('=');
+				if (eq >= 0)
+				{
+					int k = eq + 1;
+					while (k < param.Length && (param[k] < '0' || param[k] > '9')) k++;
+					int j = k;
+					while (j < param.Length && param[j] >= '0' && param[j] <= '9') j++;
+					if (j > k) int.TryParse(param.Substring(k, j - k), out nWin);
+				}
+				if (nWin < 2 || nWin > 99) nWin = 29;
+				int clsL = (int)last.F[XyZhu.FieldType];
+				Func<XyZhu, int, int> RankOf = delegate (XyZhu zz, int v)
+				{
+					int c = (int)zz.F[v];
+					int r = 1;
+					for (int u = 1; u < 50 && u < zz.F.Length; u++)
+						if ((int)zz.F[u] < c) r++;
+					return r;
+				};
+				Func<XyZhu, int> DrawnRank = delegate (XyZhu zz)
+				{
+					int pz = (int)zz.F[XyZhu.FieldPos];
+					if (run.Rows == null || pz < 0 || pz >= run.Rows.Count) return 0;
+					XyVerify.Row row = run.Rows[pz];
+					string dn = XyW2Engine.DirName(run.State.Dir);
+					int ball = (dn != null && dn.IndexOf("特", StringComparison.Ordinal) >= 0) ? row.Balls[6] : row.Balls[0];
+					int d = XyClassValue.Of(clsL, ball, Year(run));
+					if (d <= 0 || d >= zz.F.Length) return 0;
+					return RankOf(zz, d);
+				};
+				int[] rc = new int[64];
+				int got = 0;
+				for (int i = run.State.DataCenter.Count - 1; i >= 0 && got < nWin; i--)
+				{
+					XyZhu zz = run.State.DataCenter[i];
+					if (zz == null || zz.F[XyZhu.FieldType] < 0) continue;
+					got++;
+					int r = DrawnRank(zz);
+					if (r > 0 && r < rc.Length) rc[r]++;
+				}
+				int bestRank = 0, bestCount = 0;
+				for (int r = 1; r < rc.Length; r++)
+					if (rc[r] > bestCount) { bestCount = rc[r]; bestRank = r; }
+				if (bestRank > 0)
+				{
+					for (int v = 1; v < 50 && v < last.F.Length; v++) last.F[v] = (RankOf(last, v) == bestRank) ? 1 : 0;
+					run.Notes.Add(Desc(step) + "：近期定位出最多=" + nWin + "，出最多的定位编号=" + bestRank + "（" + bestCount + " 次）");
+				}
+			}
+			catch
+			{
+			}
 			StringBuilder sbL = new StringBuilder();
 			sbL.Append("方案: ").Append(XyFanResult.ShortName(XyFanResult.CurrentFanPath(run)))
 			   .Append(' ').Append(Year(run)).Append("年").Append(posL.ToString("0000")).Append("期 ")
