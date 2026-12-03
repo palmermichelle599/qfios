@@ -237,6 +237,6 @@ public static class XyProgress
 		TimeSpan el = DateTime.Now - start;
 		if (el.TotalMilliseconds < 0) el = TimeSpan.Zero;
 		string used = ((int)el.TotalMinutes).ToString("00") + ":" + el.Seconds.ToString("00");
-		return "开始时间(" + start.ToString("HH:mm:ss") + ") 已用 " + used + ", 正进行" + Count + "次计算...";
+		return "已用 " + used + "  ·  已算 " + Count.ToString("N0") + " 次  ·  开始 " + start.ToString("HH:mm:ss");
 	}
 }
