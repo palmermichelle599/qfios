@@ -40,7 +40,7 @@ internal static class LibraryPicker
 	}
 
 	/// <summary>用 Filza 打开 App 的公式库目录（路径同时复制到剪贴板）。</summary>
-	public static async Task OpenFilzaAsync(Page page)
+	public static async Task OpenFilzaAsync(Page page, Editor target = null)
 	{
 		try
 		{
@@ -53,10 +53,43 @@ internal static class LibraryPicker
 			{
 				try { await Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("filza://")); ok = true; } catch { }
 			}
-			if (page != null)
+			if (!ok && page != null)
 			{
-				await page.DisplayAlert(ok ? "已用 Filza 打开公式库" : "打不开 Filza",
-					"目录：" + dir + "\n\n在 Filza 里把文件复制到这个目录，回到 App 点「从公式库选文件」就能选到。", "好");
+				await page.DisplayAlert("打不开 Filza",
+					"目录：" + dir + "\n\n可以手动打开 Filza 复制文件，或点「从公式库选文件」。", "好");
+			}
+			// 从 Filza 切回来时自动弹出公式库选择
+			try
+			{
+				Microsoft.Maui.Controls.Window win = Microsoft.Maui.Controls.Application.Current != null
+					&& Microsoft.Maui.Controls.Application.Current.Windows.Count > 0
+					? Microsoft.Maui.Controls.Application.Current.Windows[0] : null;
+				if (win != null)
+				{
+					EventHandler h = null;
+					h = async delegate
+					{
+						win.Resumed -= h;
+						try
+						{
+							if (target != null)
+							{
+								await PickFileAsync(page, target, "从公式库选文件（已从 Filza 返回）");
+							}
+							else if (page != null)
+							{
+								await page.DisplayAlert("已回到 App", "现在点「从公式库选文件」即可。", "好");
+							}
+						}
+						catch
+						{
+						}
+					};
+					win.Resumed += h;
+				}
+			}
+			catch
+			{
 			}
 		}
 		catch
