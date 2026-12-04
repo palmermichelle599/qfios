@@ -163,6 +163,9 @@ public class SynthPage : ContentPage
 
 		_dir.Items.Add("特别号");
 		for (int i = 1; i <= 6; i++) _dir.Items.Add("平码" + "一二三四五六"[i - 1]);
+		// 原版计算方向共 9 项：特别号(6)、平码一~六(0~5)、纯平码(7)、平特码(8)
+		_dir.Items.Add("纯平码");
+		_dir.Items.Add("平特码");
 		_dir.SelectedIndex = 0;
 		foreach (string f in WindowSpecs.Of("synth").Funcs) _func.Items.Add(f);
 		_func.SelectedIndex = 0;
@@ -290,7 +293,7 @@ public class SynthPage : ContentPage
 			Rows = rows,
 			EndIndex = end,
 			Terms = 10,
-			Dir = _dir.SelectedIndex <= 0 ? 6 : _dir.SelectedIndex - 1,
+			Dir = _dir.SelectedIndex <= 0 ? 6 : (_dir.SelectedIndex <= 6 ? _dir.SelectedIndex - 1 : _dir.SelectedIndex),
 			ParamA = ParseInt(_groups.Text, 10),
 			ParamB = ParseInt(_paramB.Text, 1),
 			ParamAText = (_maCi.IsChecked ? "显码次;" : "") + (_detail.IsChecked ? "详细;" : "") + (_force.IsChecked ? "强制号码;" : "") + "组数=" + ParseInt(_groups.Text, 10) + ";",
