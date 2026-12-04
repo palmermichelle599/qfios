@@ -455,8 +455,8 @@ public class PlanPage : ContentPage
 		_infoPanel.Children.Add(new Label { Text = "步骤详情", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 8, 0, 0) });
 
 		Grid head = new Grid { ColumnSpacing = 6 };
-		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2" };
-		double[] widths = { 46, 96, 130, 52, 52 };
+		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2", "详情" };
+		double[] widths = { 40, 46, 128, 46, 46, 46 };
 		for (int i = 0; i < cols.Length; i++)
 		{
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[i] });
@@ -467,16 +467,97 @@ public class PlanPage : ContentPage
 		for (int i = 0; i < _current.Steps.Count; i++)
 		{
 			FanFile.Step st = _current.Steps[i];
-			Grid row = new Grid { ColumnSpacing = 6 };
+			int captured = i;
+			Grid row = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 4) };
 			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
 			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
 			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
 			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
 			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
 			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
+			row.Add(new Label { Text = "查看 ›", FontSize = 11, TextColor = Color.FromArgb("#2F6BFF") }, 5, 0);
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate { ShowStepDetailDialog(captured); };
+			row.GestureRecognizers.Add(tap);
 			_infoPanel.Children.Add(row);
 			_infoPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
+	}
+
+	// 窗口设置快照（XIAZHU 的 55 个字段）名字，照桌面版「窗口设置快照」的顺序
+	private static readonly string[] SetValueNames =
+	{
+		"球序", "方向", "级别", "属性", "排除相同", "排除期数", "项数", "数字项",
+		"显示模式", "码次", "期次", "日期行", "历史分析", "输出", "保存格式", "默认值",
+		"保存开关", "显码次", "无连中", "强制参数", "过滤", "对错1", "连对1", "对错2",
+		"连对2", "对错3", "连对3", "对错4", "连对4", "对错5", "连对5", "对错6",
+		"连对6", "右界", "期数1", "期数2", "期数3", "期数4", "期数5", "期数6",
+		"期数7", "期数8", "期数9", "期数10", "期数11", "期数12", "左界", "[47]",
+		"[48]", "[49]", "[50]", "保留", "[52]", "[53]", "[54]"
+	};
+
+	/// <summary>点「查看」：把这一步的基本参数、窗口设置快照、查询参数都摊开（照桌面版详情窗）。</summary>
+	private async void ShowStepDetailDialog(int index)
+	{
+		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
+		if (index < 0 || index >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[index];
+		StringBuilder sb = new StringBuilder();
+		sb.Append("窗口：").Append(st.Sub).Append("    工作类型：").Append(st.Act).Append('\n');
+		sb.Append("数字参数1：").Append(st.Params.Length > 0 ? st.Params[0] : 0)
+		  .Append("    数字参数2：").Append(st.Params.Length > 1 ? st.Params[1] : 0).Append('\n');
+		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
+		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
+		sb.Append("结果提取：").Append(rm).Append("    上交方式：").Append(rs == 0 ? "交父步骤" : ("暂存器" + rs)).Append('\n');
+		try
+		{
+			XyFanScheme sc = XyFanScheme.Load(_currentPath);
+			if (sc != null && sc.Flat != null && index < sc.Flat.Count)
+			{
+				XyFanStep fs = sc.Flat[index];
+				sb.Append("详细参数：").Append(fs.HasXiangxi != 0 ? "有" : "无")
+				  .Append("    有效性：").Append(fs.ValidStep == 2 ? "有效" : ("无效(" + fs.ValidStep + ")")).Append('\n');
+
+				if (fs.PosXySetValue > 0 && fs.PosXySetValue < sc.SetValues.Count)
+				{
+					long[] f = sc.SetValues[fs.PosXySetValue].F;
+					sb.Append("\n窗口设置快照（设置#").Append(fs.PosXySetValue).Append("）\n");
+					int per = 2;                                        // 手机窄，一行两列
+					for (int i = 0; i < SetValueNames.Length && i < f.Length; i++)
+					{
+						sb.Append(SetValueNames[i]).Append('=').Append(f[i]);
+						sb.Append((i % per == per - 1) ? '\n' : "   ");
+					}
+					sb.Append('\n');
+				}
+
+				if (fs.PosCanshu > 0 && fs.PosCanshu < sc.Params.Count)
+				{
+					byte[] raw = sc.Params[fs.PosCanshu];
+					int n = raw.Length / 4;
+					int[] vals = new int[n];
+					Buffer.BlockCopy(raw, 0, vals, 0, n * 4);
+					int nonZero = 0;
+					for (int i = 0; i < n; i++) if (vals[i] != 0) nonZero++;
+					sb.Append("\n查询参数（表#").Append(fs.PosCanshu).Append("，")
+					  .Append(raw.Length).Append(" 字节）\n");
+					int shown = 0;
+					for (int i = 0; i < n && shown < 24; i++)
+					{
+						if (vals[i] == 0) continue;
+						sb.Append(vals[i]);
+						shown++;
+						sb.Append(shown % 12 == 0 ? '\n' : ", ");
+					}
+					sb.Append("\n共 ").Append(nonZero).Append(" 个非零项");
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			sb.Append("\n读取方案失败：").Append(ex.Message);
+		}
+		await DisplayAlert(st.ClassName + "." + st.ActionName, sb.ToString(), "关闭");
 	}
 
 	private void InfoRow(string key, string val)
