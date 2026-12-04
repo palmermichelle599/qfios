@@ -1264,11 +1264,9 @@ public class PlanPage : ContentPage
 		}
 		if (page == null)
 		{
-			SelectStep(index);      // 直接选中这一步，参数（含文本参数）就在下面的设计页里
-			await DisplayAlert("这类步骤没有独立窗口",
-				"第 " + (index + 1) + " 步是「" + _current.Steps[index].ClassName + "」，"
-				+ "属于方案内部的循环/基本操作/后期处理，没有对应的窗口页。\n\n"
-				+ "它的参数直接在下方「设计」里改（文本参数/数字参数/结果提取/上交方式），改完点「保存修改」。", "好");
+			// 没有独立窗口的步骤（循环/基本操作/后期处理）：不弹窗，直接选中它，
+			// 参数就在下方设计区里（文本参数 / 数字参数 / 窗口设置 / 结果提取 / 上交方式）
+			SelectStep(index);
 			return;
 		}
 		await Navigation.PushAsync(page);
