@@ -181,12 +181,15 @@ public static class MxyEngine
         names.Add("总分合");                                          // 79
         names.Add("期数合");                                          // 80
 
-        for (int gi = 0; gi < PartitionData.Count; gi++)
+        // 自定参数：源码 59826-59848 —— 81 之后按「每条参数 7 个位置(一..六/特)」逐个编号，
+        // g_nXyCanshuTotal = 81 + 参数条数 × 7。用 XyTables 里的 108 条参数（= 参数.json），
+        // 原来这里是手写的 22 组近似（只有 154 个位置），参数空间因此少了一大半。
+        for (int q = 0; q < XyTables.ParamCount; q++)
         {
             for (int pi = 0; pi < 7; pi++)
             {
-                names.Add(PartitionData.Groups[gi] + "-" + (pi < 6 ? CN[pi] : "特"));
-                ExtPart.Add(gi);
+                names.Add(XyAttr.ParamPosName(q, pi));
+                ExtPart.Add(q);
                 ExtPos.Add(pi);
             }
         }
@@ -308,7 +311,7 @@ public static class MxyEngine
         {
             int pos = ExtPos[k];
             int num = pos < 6 ? flat[pos] : special;
-            v[extBase + k] = PartitionData.Maps[ExtPart[k]][num];
+            v[extBase + k] = XyAttr.ParamValue(ExtPart[k], pos, num);
         }
         return v;
     }
