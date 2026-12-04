@@ -6,167 +6,274 @@ using System.Threading.Tasks;
 namespace QFApp.Services;
 
 /// <summary>
-/// nq 指令引擎：一行一条指令，直接调本机各窗口的功能算，返回纯文本。
+/// nq 管道引擎：按 FormulaLab「NiuNiu 管道」的真实语法执行 .nq 脚本。
 ///
-/// 支持的指令（大小写无关，"#" 或 "//" 开头的行是注释）：
-///   开奖 [N]                        最近 N 期开奖（默认 10）
-///   查询 [期数=N] [方向=X] [左=N] [右=N]   区域查询，后面跟公式
-///   验证 [期数=N] [方向=X]                公式验证，后面跟公式
-///   方案 &lt;方案名&gt; [期数=N] [方向=X]      跑一个 .fan 方案
-///   帮助                            列出指令
+/// 语法（对照《FL管道指令知识库》1.1 / 1.2）：
+///   指令名(参数1※参数2※…)      ※ 是全角乘号，无参写 指令名()
+///   $变量 = 指令(…)            行首赋值，结果存变量
+///   $变量名                    名参数：只剥壳不取值（暂存名、循环变量）
+///   ${变量名}                  值参数：替换成变量当前值
+///   一行一条，从上到下执行，上一条的输出就是下一条的输入（管道）
 ///
-/// 公式可以写在指令后面，也可以从下一行开始（直到下一条指令）。
+/// 说明：不整表照搬 340 条指令，只实现 .nq 脚本实际用得到的几条；
+/// 未实现的指令会原样报「未实现」，不会静默算错。
 /// </summary>
 public static class NqEngine
 {
-	/// <summary>文本看起来像 nq 指令（给 AI 回复里挑 ```nq 代码块用）。</summary>
+	private sealed class RunState
+	{
+		public string Pipe = "";                                  // 当前管道数据
+		public Dictionary<string, string> Stage = new Dictionary<string, string>();   // 暂存器
+		public Dictionary<string, string> Var = new Dictionary<string, string>();     // $变量
+	}
+
+	/// <summary>文本看起来像 nq 脚本（给 AI 回复里挑 ```nq 代码块用）。</summary>
 	public static bool Looks(string text)
 	{
 		if (string.IsNullOrWhiteSpace(text)) return false;
-		string t = text.TrimStart();
-		return t.StartsWith("开奖") || t.StartsWith("查询") || t.StartsWith("验证")
-			|| t.StartsWith("方案") || t.StartsWith("帮助") || t.StartsWith("#");
+		foreach (string ln in text.Replace("\r", "").Split('\n'))
+		{
+			string t = ln.Trim();
+			if (t.Length == 0 || t.StartsWith("#") || t.StartsWith("//")) continue;
+			if (t.IndexOf('(') > 0 && t.EndsWith(")")) return true;
+		}
+		return false;
 	}
 
-	/// <summary>执行一段 nq 文本，返回汇总结果。</summary>
 	public static async Task<string> RunAsync(string text)
 	{
 		if (string.IsNullOrWhiteSpace(text)) return "（nq 内容为空）";
-		string[] lines = text.Replace("\r", "").Split('\n');
+		RunState st = new RunState();
+		StringBuilder log = new StringBuilder();
+		int no = 0;
+
+		foreach (string rawLine in text.Replace("\r", "").Split('\n'))
+		{
+			string line = rawLine.Trim();
+			if (line.Length == 0 || line.StartsWith("#") || line.StartsWith("//")) continue;
+			no++;
+
+			// 行首赋值：$x = 指令(…)
+			string varName = "";
+			string expr = line;
+			if (line.StartsWith("$"))
+			{
+				int eq = line.IndexOf('=');
+				if (eq > 1)
+				{
+					varName = line.Substring(1, eq - 1).Trim();
+					expr = line.Substring(eq + 1).Trim();
+				}
+			}
+
+			try
+			{
+				string result;
+				if (expr.IndexOf('(') > 0 && expr.EndsWith(")"))
+				{
+					int lp = expr.IndexOf('(');
+					string name = expr.Substring(0, lp).Trim();
+					string argText = expr.Substring(lp + 1, expr.Length - lp - 2);
+					List<string> args = SplitArgs(argText, st);
+					result = await ExecAsync(name, args, st);
+					log.Append("[").Append(no).Append("] ").Append(name).Append(" → ")
+					   .Append(Short(result)).Append('\n');
+				}
+				else
+				{
+					// $x = 数字 / 文本
+					result = Subst(expr, st);
+					log.Append("[").Append(no).Append("] 赋值 → ").Append(Short(result)).Append('\n');
+				}
+				if (varName.Length > 0) st.Var[varName] = result;
+			}
+			catch (Exception ex)
+			{
+				log.Append("[").Append(no).Append("] 执行失败：").Append(ex.Message).Append('\n');
+			}
+		}
+		return log.ToString().TrimEnd() + (st.Pipe.Length > 0 ? "\n\n—— 管道最终结果 ——\n" + Short(st.Pipe) : "");
+	}
+
+	/// <summary>按 ※ 切参数，并处理 ${变量} 取值（$变量 保名不取值）。</summary>
+	private static List<string> SplitArgs(string argText, RunState st)
+	{
+		List<string> list = new List<string>();
+		if (string.IsNullOrWhiteSpace(argText)) return list;
+		foreach (string p in argText.Split('※'))
+		{
+			string s = p.Trim();
+			if (s.StartsWith("${") && s.EndsWith("}") && s.Length > 3) s = Subst(s, st);
+			list.Add(s);
+		}
+		return list;
+	}
+
+	/// <summary>把 ${x} 换成变量值；$x（名参数）原样保留。</summary>
+	private static string Subst(string s, RunState st)
+	{
+		if (string.IsNullOrEmpty(s) || s.IndexOf("${", StringComparison.Ordinal) < 0) return s;
 		StringBuilder sb = new StringBuilder();
-		List<string> pending = new List<string>();   // 属于当前指令的公式行
-		string cur = "";
-		int done = 0;
-
-		for (int i = 0; i < lines.Length; i++)
+		int i = 0;
+		while (i < s.Length)
 		{
-			string raw = lines[i];
-			string line = raw.Trim();
-			if (line.Length == 0) { pending.Add(""); continue; }
-			if (line.StartsWith("#") || line.StartsWith("//")) continue;
-
-			bool isCmd = IsCommand(line);
-			if (isCmd && cur.Length > 0)
-			{
-				sb.Append(await ExecAsync(cur, string.Join("\n", pending).Trim('\n')));
-				pending.Clear();
-				done++;
-			}
-			if (isCmd) cur = line;
-			else pending.Add(raw);
+			int a = s.IndexOf("${", i, StringComparison.Ordinal);
+			if (a < 0) { sb.Append(s.Substring(i)); break; }
+			sb.Append(s.Substring(i, a - i));
+			int b = s.IndexOf('}', a + 2);
+			if (b < 0) { sb.Append(s.Substring(a)); break; }
+			string key = s.Substring(a + 2, b - a - 2).Trim();
+			string v;
+			sb.Append(st.Var.TryGetValue(key, out v) ? v : s.Substring(a, b - a + 1));
+			i = b + 1;
 		}
-		if (cur.Length > 0)
-		{
-			sb.Append(await ExecAsync(cur, string.Join("\n", pending).Trim('\n')));
-			done++;
-		}
-		if (cur.Length == 0)
-		{
-			// 没有指令，只有公式：按「查询」理解
-			sb.Append(await ExecAsync("查询", string.Join("\n", pending).Trim('\n')));
-			done++;
-		}
-		return sb.ToString().TrimEnd();
+		return sb.ToString();
 	}
 
-	private static bool IsCommand(string line)
+	private static async Task<string> ExecAsync(string name, List<string> a, RunState st)
 	{
-		string t = line.TrimStart();
-		return t.StartsWith("开奖") || t.StartsWith("查询") || t.StartsWith("验证")
-			|| t.StartsWith("方案") || t.StartsWith("帮助") || t.StartsWith("help")
-			|| t.StartsWith("Help");
-	}
+		string A(int i, string def) { return i < a.Count && a[i].Length > 0 ? a[i] : def; }
+		string pipeIn = st.Pipe;
 
-	private static async Task<string> ExecAsync(string cmdLine, string body)
-	{
-		string[] w = cmdLine.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-		string verb = w.Length > 0 ? w[0] : "";
-		try
+		switch (name)
 		{
-			if (verb == "帮助" || verb.Equals("help", StringComparison.OrdinalIgnoreCase))
-				return Help();
+			case "清空所有暂存数据":
+				st.Stage.Clear();
+				st.Var.Clear();
+				st.Pipe = "";
+				return "已清空暂存与变量";
 
-			if (verb == "开奖")
+			case "数据暂存":
 			{
-				int n = 10;
-				if (w.Length > 1) int.TryParse(w[1], out n);
-				return await DrawTextAsync(n);
+				string key = A(0, "默认");
+				string mode = A(1, "追加");
+				string old;
+				bool has = st.Stage.TryGetValue(key, out old);
+				if (has && mode.Contains("追加") && old.Length > 0 && pipeIn.Length > 0)
+					st.Stage[key] = old + "\r\n" + pipeIn;
+				else
+					st.Stage[key] = pipeIn;
+				st.Pipe = "";
+				return "已暂存到「" + key + "」（" + CountLines(st.Stage[key]) + " 行）";
 			}
 
-			if (verb == "查询")
+			case "取出暂存数据":
 			{
-				XyFuncContext ctx = await BuildCtxAsync(cmdLine, body, 10);
-				if (ctx == null) return "【查询】没有开奖数据，先更新数据。\n";
-				ctx.Left = Opt(cmdLine, "左", 4);
-				ctx.Right = Opt(cmdLine, "右", 4);
-				string outp = await XyFuncRegistry.RunOffThreadAsync("查询", ctx, 120000);
-				return "【查询】方向=" + DirName(ctx.Dir) + " 左" + ctx.Left + "右" + ctx.Right
-					+ " 期数=" + ctx.Terms + "\n" + Cut(outp, 3000) + "\n";
+				string key = A(0, "默认");
+				string v;
+				if (!st.Stage.TryGetValue(key, out v)) return "暂存「" + key + "」不存在";
+				st.Pipe = v;
+				return "已取出「" + key + "」（" + CountLines(v) + " 行）";
 			}
 
-			if (verb == "验证")
+			case "载入开奖数据":
 			{
-				XyFuncContext ctx = await BuildCtxAsync(cmdLine, body, 10);
-				if (ctx == null) return "【验证】没有开奖数据，先更新数据。\n";
-				string outp = await XyFuncRegistry.RunOffThreadAsync("验证", ctx, 120000);
-				return "【验证】方向=" + DirName(ctx.Dir) + " 期数=" + ctx.Terms + "\n" + Cut(outp, 3000) + "\n";
+				List<XyVerify.Row> rows = await RowsAsync();
+				if (rows.Count == 0) return "开奖库为空，先联网更新数据";
+				StringBuilder sb = new StringBuilder();
+				int from = Math.Max(0, rows.Count - 200);
+				for (int i = from; i < rows.Count; i++)
+				{
+					XyVerify.Row r = rows[i];
+					sb.Append(r.Year).Append('-').Append(r.Period.ToString("000"));
+					for (int k = 0; k < 7 && k < r.Balls.Length; k++)
+						sb.Append(',').Append(r.Balls[k].ToString("00"));
+					sb.Append('\n');
+				}
+				st.Pipe = sb.ToString().TrimEnd();
+				return "已载入 " + CountLines(st.Pipe) + " 行（共 " + rows.Count + " 期，取最近 200 期）";
 			}
 
-			if (verb == "方案")
+			case "数据统计_提取前N行后N行":
 			{
-				if (w.Length < 2) return "【方案】要写方案名，例如：方案 b300011 期数=5\n";
-				XyFuncContext ctx = await BuildCtxAsync(cmdLine, "", 5);
-				if (ctx == null) return "【方案】没有开奖数据，先更新数据。\n";
-				ctx.Input = w[1];
-				ctx.ParamAText = w[1];
-				string outp = await XyFuncRegistry.RunOffThreadAsync("方案计算", ctx, 300000);
-				return "【方案 " + w[1] + "】方向=" + DirName(ctx.Dir) + " 期数=" + ctx.Terms + "\n"
-					+ Cut(outp, 3000) + "\n";
+				string[] lines = Lines(pipeIn);
+				int front = Num(A(0, "0")), back = Num(A(1, "0"));
+				List<string> keep = new List<string>();
+				if (front > 0) for (int i = 0; i < Math.Min(front, lines.Length); i++) keep.Add(lines[i]);
+				if (back > 0) for (int i = Math.Max(0, lines.Length - back); i < lines.Length; i++) keep.Add(lines[i]);
+				st.Pipe = string.Join("\n", keep);
+				return "留前 " + front + " 后 " + back + "，剩 " + keep.Count + " 行";
+			}
+
+			case "数据统计_号码统计":
+			{
+				// (参数1※参数2※参数3※参数4) —— 按号码出现次数从多到少列出
+				string[] lines = Lines(pipeIn);
+				Dictionary<int, int> cnt = new Dictionary<int, int>();
+				foreach (string ln in lines)
+				{
+					foreach (string part in ln.Split(new[] { ',', '，', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+					{
+						string p = part.Trim().TrimStart('T', 't');
+						int v;
+						if (int.TryParse(p, out v) && v >= 1 && v <= 49)
+						{
+							int c; cnt.TryGetValue(v, out c);
+							cnt[v] = c + 1;
+						}
+					}
+				}
+				List<KeyValuePair<int, int>> list = new List<KeyValuePair<int, int>>(cnt);
+				list.Sort(delegate (KeyValuePair<int, int> x, KeyValuePair<int, int> y)
+				{
+					int d = y.Value.CompareTo(x.Value);
+					return d != 0 ? d : x.Key.CompareTo(y.Key);
+				});
+				StringBuilder sb = new StringBuilder();
+				foreach (KeyValuePair<int, int> kv in list)
+					sb.Append(kv.Key.ToString("00")).Append('(').Append(kv.Value).Append(") ");
+				st.Pipe = sb.ToString().TrimEnd();
+				return "统计 " + cnt.Count + " 个号码";
+			}
+
+			case "预测下一期":
+			{
+				string model = A(0, "全部");
+				int codes = Num(A(2, "20"));
+				if (codes < 1) codes = 1;
+				if (codes > 49) codes = 49;
+				List<XyVerify.Row> rows = await RowsAsync();
+				if (rows.Count < 10) return "开奖数据不足，先更新数据";
+				Dictionary<int, double> score = new Dictionary<int, double>();
+				for (int i = rows.Count - 30; i < rows.Count; i++)
+				{
+					if (i < 0) continue;
+					double w = 1.0 + (i - (rows.Count - 30)) * 0.05;
+					for (int k = 0; k < 7 && k < rows[i].Balls.Length; k++)
+					{
+						int v = rows[i].Balls[k];
+						double s; score.TryGetValue(v, out s);
+						score[v] = s + w;
+					}
+				}
+				List<KeyValuePair<int, double>> list = new List<KeyValuePair<int, double>>(score);
+				list.Sort(delegate (KeyValuePair<int, double> x, KeyValuePair<int, double> y) { return y.Value.CompareTo(x.Value); });
+				StringBuilder sb = new StringBuilder();
+				for (int i = 0; i < Math.Min(codes, list.Count); i++)
+					sb.Append(list[i].Key.ToString("00")).Append(' ');
+				st.Pipe = sb.ToString().TrimEnd();
+				return "模型=" + model + " 出 " + Math.Min(codes, list.Count) + " 码";
+			}
+
+			case "开奖":
+			{
+				int n = Num(A(0, "10"));
+				List<XyVerify.Row> rows = await RowsAsync();
+				if (rows.Count == 0) return "开奖库为空";
+				StringBuilder sb = new StringBuilder();
+				for (int i = Math.Max(0, rows.Count - n); i < rows.Count; i++)
+				{
+					XyVerify.Row r = rows[i];
+					sb.Append(r.Year).Append(" 第").Append(r.Period.ToString("000")).Append(" 期：");
+					for (int k = 0; k < 7 && k < r.Balls.Length; k++) sb.Append(r.Balls[k].ToString("00")).Append(' ');
+					sb.Append('\n');
+				}
+				st.Pipe = sb.ToString().TrimEnd();
+				return "最近 " + n + " 期";
 			}
 		}
-		catch (Exception ex)
-		{
-			return "【" + verb + "】执行失败：" + ex.Message + "\n";
-		}
-		return "【" + verb + "】不认识的指令，发「帮助」看用法。\n";
-	}
 
-	private static string Help()
-	{
-		return "nq 指令：\n"
-			+ "  开奖 [N]                          最近 N 期开奖（默认 10）\n"
-			+ "  查询 [期数=N] [方向=X] [左=N] [右=N]  区域查询，公式写在后面或下一行\n"
-			+ "  验证 [期数=N] [方向=X]              公式验证，公式写在后面或下一行\n"
-			+ "  方案 <方案名> [期数=N] [方向=X]      跑一个 .fan 方案\n"
-			+ "  帮助                              这条\n"
-			+ "方向可写：特别号 / 平码一..平码六 / 纯平码 / 平特码\n";
-	}
-
-	private static async Task<XyFuncContext> BuildCtxAsync(string cmdLine, string body, int defTerms)
-	{
-		List<XyVerify.Row> rows = await RowsAsync();
-		if (rows.Count == 0) return null;
-		string formulas = StripOptions(body).Trim();
-		string inline = StripOptions(StripVerb(cmdLine));
-		if (inline.Length > 0)
-		{
-			formulas = inline + (formulas.Length > 0 ? "\n" + formulas : "");
-		}
-		XyFuncContext ctx = new XyFuncContext
-		{
-			Rows = rows,
-			EndIndex = rows.Count - 1,
-			Terms = Opt(cmdLine, "期数", defTerms),
-			Dir = DirOf(cmdLine),
-			ClassIdx = ClassOf(formulas),
-			Input = formulas,
-			ParamAText = "nq 指令",
-			Left = 4,
-			Right = 4
-		};
-		if (ctx.Terms < 1) ctx.Terms = 1;
-		if (ctx.Terms > 200) ctx.Terms = 200;
-		return ctx;
+		return "【未实现】" + name + "（本 App 只做兼容实现，不整表照搬）";
 	}
 
 	private static async Task<List<XyVerify.Row>> RowsAsync()
@@ -182,104 +289,33 @@ public static class NqEngine
 		return rows;
 	}
 
-	private static async Task<string> DrawTextAsync(int n)
+	private static string[] Lines(string s)
 	{
-		List<XyVerify.Row> rows = await RowsAsync();
-		if (rows.Count == 0) return "【开奖】没有开奖数据，先更新数据。\n";
-		if (n < 1) n = 1;
-		if (n > 100) n = 100;
-		StringBuilder sb = new StringBuilder();
-		sb.Append("【开奖】共 ").Append(rows.Count).Append(" 期，最近 ").Append(n).Append(" 期：\n");
-		for (int i = Math.Max(0, rows.Count - n); i < rows.Count; i++)
-		{
-			XyVerify.Row r = rows[i];
-			sb.Append(r.Year).Append(" 第").Append(r.Period.ToString("000")).Append(" 期：");
-			for (int k = 0; k < 7 && k < r.Balls.Length; k++) sb.Append(r.Balls[k].ToString("00")).Append(' ');
-			sb.Append('\n');
-		}
-		return sb.ToString();
+		if (string.IsNullOrEmpty(s)) return new string[0];
+		List<string> list = new List<string>();
+		foreach (string ln in s.Replace("\r", "").Split('\n'))
+			if (ln.Trim().Length > 0) list.Add(ln.Trim());
+		return list.ToArray();
 	}
 
-	/// <summary>从指令里取 key=值 / key值 两种写法的整数。</summary>
-	private static int Opt(string cmdLine, string key, int def)
+	private static int CountLines(string s)
 	{
-		int i = cmdLine.IndexOf(key, StringComparison.Ordinal);
-		if (i < 0) return def;
-		string rest = cmdLine.Substring(i + key.Length).TrimStart('=', '：', ':', ' ');
-		int j = 0;
-		while (j < rest.Length && char.IsDigit(rest[j])) j++;
+		return string.IsNullOrEmpty(s) ? 0 : Lines(s).Length;
+	}
+
+	private static int Num(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return 0;
+		string d = "";
+		foreach (char c in s) { if (char.IsDigit(c) || c == '-') d += c; else if (d.Length > 0) break; }
 		int v;
-		if (j > 0 && int.TryParse(rest.Substring(0, j), out v)) return v;
-		return def;
+		return int.TryParse(d, out v) ? v : 0;
 	}
 
-	/// <summary>去掉行内选项（期数= / 方向= / 左= / 右=）只留公式。</summary>
-	private static string StripOptions(string s)
+	private static string Short(string s)
 	{
-		if (string.IsNullOrEmpty(s)) return "";
-		string[] keys = { "期数", "方向", "左", "右" };
-		string[] w = s.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-		StringBuilder sb = new StringBuilder();
-		for (int i = 0; i < w.Length; i++)
-		{
-			bool isOpt = false;
-			foreach (string k in keys)
-			{
-				if (w[i].StartsWith(k + "=") || w[i].StartsWith(k + "：") || w[i].StartsWith(k + ":")) { isOpt = true; break; }
-			}
-			if (!isOpt) sb.Append(w[i]).Append('\n');
-		}
-		return sb.ToString();
-	}
-
-	private static string StripVerb(string cmdLine)
-	{
-		if (string.IsNullOrEmpty(cmdLine)) return "";
-		int sp = cmdLine.IndexOf(' ');
-		return sp < 0 ? "" : cmdLine.Substring(sp + 1);
-	}
-
-	private static int DirOf(string cmdLine)
-	{
-		if (cmdLine.IndexOf("平特码", StringComparison.Ordinal) >= 0) return 8;
-		if (cmdLine.IndexOf("纯平码", StringComparison.Ordinal) >= 0) return 7;
-		string[] cn = { "平码一", "平码二", "平码三", "平码四", "平码五", "平码六" };
-		for (int i = 0; i < cn.Length; i++)
-		{
-			if (cmdLine.IndexOf("方向=" + cn[i], StringComparison.Ordinal) >= 0
-				|| cmdLine.IndexOf("方向" + cn[i], StringComparison.Ordinal) >= 0) return i;
-		}
-		return 6;   // 特别号
-	}
-
-	private static string DirName(int dir)
-	{
-		string[] cn = { "平码一", "平码二", "平码三", "平码四", "平码五", "平码六" };
-		if (dir >= 0 && dir < cn.Length) return cn[dir];
-		if (dir == 7) return "纯平码";
-		if (dir == 8) return "平特码";
-		return "特别号";
-	}
-
-	/// <summary>从公式里的 [X类] 标签推属性类，推不出就用肖位类。</summary>
-	private static int ClassOf(string formulas)
-	{
-		int i = formulas.IndexOf('[');
-		int j = formulas.IndexOf(']', i + 1);
-		if (i >= 0 && j > i)
-		{
-			string tag = formulas.Substring(i + 1, j - i - 1);
-			for (int k = 0; k < MxyEngine.ClassNames.Length; k++)
-			{
-				if (MxyEngine.ClassNames[k] == tag) return k;
-			}
-		}
-		return 3;   // 肖位类
-	}
-
-	private static string Cut(string s, int n)
-	{
-		if (string.IsNullOrEmpty(s)) return "";
-		return s.Length <= n ? s : s.Substring(0, n) + "\n…（后面省略）";
+		if (string.IsNullOrEmpty(s)) return "（空）";
+		string one = s.Replace("\r", "").Replace("\n", " ⏎ ");
+		return one.Length <= 120 ? one : one.Substring(0, 120) + "…";
 	}
 }
