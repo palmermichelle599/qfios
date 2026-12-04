@@ -1889,13 +1889,23 @@ internal static class XyFanStepExec
 					return false;
 				}
 				System.Collections.Generic.List<int> ids = new System.Collections.Generic.List<int>();
+				int dropped = 0;
 				for (int i = 0; i < buf.Length; i++)
 				{
-					if (buf[i] > 0 && i < MxyEngine.Names.Length) ids.Add(i);
+					if (buf[i] <= 0) continue;
+					if (i < MxyEngine.Names.Length) ids.Add(i);
+					else dropped++;                 // 超出本版参数空间（81 基础 + 154 自定）
 				}
 				W1Kit.CanshuOverride = ids.Count > 0 ? ids.ToArray() : null;
 				run.State.QueryCanshu = ids.Count + " 个参数（.fan 参数表）";
 				run.Notes.Add(Desc(step) + "：按 .fan 的 1024 字节查询参数表选参数（" + ids.Count + " 个）");
+				if (dropped > 0)
+				{
+					// 本版参数空间只有 81 基础 + 154 自定（235 项），电脑端可达 452 项以上。
+					// 超出部分只能忽略 —— 但必须说出来，否则结果会「安静地不一样」。
+					run.Notes.Add(Desc(step) + "：参数表里另有 " + dropped + " 项超出本版参数空间（本版 "
+						+ MxyEngine.Names.Length + " 项），这些参数没有参与计算，结果可能与电脑端不同");
+				}
 				return true;
 			}
 			case 1:   // 设置窗口1的控件值
