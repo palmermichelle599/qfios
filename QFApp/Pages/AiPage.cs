@@ -252,12 +252,38 @@ public class AiPage : ContentPage
 	}
 
 	/// <summary>一轮对话；模型要调用工具就本地执行，把结果喂回去，最多 3 轮。</summary>
+	/// <summary>系统提示词：告诉模型自己是谁、有哪些工具、nq 怎么写。缺了这段模型就会乱猜。</summary>
+	private static string SysPrompt()
+	{
+		return "你是「数据大师」App 内置的彩析助手，能直接操作本机功能，也能联网。\n"
+			+ "【可用工具】\n"
+			+ "1) draw_data：读本机开奖数据（参数 count）\n"
+			+ "2) refresh_draws：联网更新开奖数据到最新一期\n"
+			+ "3) web_fetch：联网抓网页/接口，返回纯文本（参数 url、max_chars）\n"
+			+ "4) verify_formulas：本机公式验证（参数 formulas、periods、dir）\n"
+			+ "5) run_nq：执行 nq 指令\n"
+			+ "【nq 指令语法（一行一条）】\n"
+			+ "  开奖 [N]\n"
+			+ "  查询 [期数=N] [方向=X] [左=N] [右=N]  后面跟公式\n"
+			+ "  验证 [期数=N] [方向=X]  后面跟公式\n"
+			+ "  方案 <方案名> [期数=N] [方向=X]\n"
+			+ "  方向可写：特别号 / 平码一..平码六 / 纯平码 / 平特码\n"
+			+ "  示例：查询 期数=10 方向=特别号 左=10 右=0\n"
+			+ "        [L肖位类]平码三+平码二+平码一+00\n"
+			+ "【行为要求】\n"
+			+ "- 需要最新开奖或外部资料时，先 refresh_draws / web_fetch，不要凭记忆编数字。\n"
+			+ "- 要用本机算的时候优先 run_nq，比你自己推更准。\n"
+			+ "- 也可以直接回 ```nq 代码块，App 会弹窗让用户一键执行。\n"
+			+ "- 中文回答，先给结论再给依据，别长篇大论。";
+	}
+
 	private async Task<string> ChatAsync(string key)
 	{
 		string model = string.IsNullOrWhiteSpace(_model.Text) ? "deepseek-chat" : _model.Text.Trim();
-		for (int round = 0; round < 3; round++)
+		for (int round = 0; round < 6; round++)
 		{
 			JsonArray messages = new JsonArray();
+			messages.Add(new JsonObject { ["role"] = "system", ["content"] = SysPrompt() });
 			foreach (JsonObject m in _api) messages.Add(m.DeepClone());
 			JsonObject payload = new JsonObject
 			{
