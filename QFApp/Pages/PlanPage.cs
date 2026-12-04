@@ -1128,6 +1128,24 @@ public class PlanPage : ContentPage
 		if (selectIndex >= 0 && selectIndex < _current.Steps.Count) SelectStep(selectIndex);
 	}
 
+	/// <summary>
+	/// 按原版格式把步骤树写进文本框：父步骤下一层缩 2 格，
+	/// 每行「类.动作 〖提取方式〗 上交父步骤 / 存暂存器N」，和有详细参数的标记。
+	/// </summary>
+	private static void AppendTreeText(StringBuilder sb, XyFanStep s, int d, Dictionary<int, int> dep)
+	{
+		if (s == null || d > 40) return;
+		dep[s.Index] = d;
+		sb.Append(d == 0 ? "├ " : new string(' ', d * 2) + "└ ")
+		  .Append(s.ClassName).Append('.').Append(s.ActionName);
+		if (s.ResultMake > 0) sb.Append(" 〖").Append(XyFanNames.ResultMakeName(s.ResultMake)).Append('〗');
+		sb.Append(s.ResultSaveTo > 0 ? (" 存暂存器" + s.ResultSaveTo) : " 上交父步骤");
+		if (s.HasXiangxi != 0) sb.Append(" (有详细参数)");
+		sb.Append('\n');
+		AppendTreeText(sb, s.LChild, d + 1, dep);
+		AppendTreeText(sb, s.RChild, d, dep);
+	}
+
 	private void LoadPlan(string path)
 	{
 		try
@@ -1137,28 +1155,24 @@ public class PlanPage : ContentPage
 			_currentPath = path;
 
 			// 步骤树：照原版「- 公式查询类.查询 // 直送数据中心 上交给父步骤」
-			// 照原版：先「方案名称：xxx」，再 ├ └ 树形展开步骤
+			// 照原版：先「方案名称：xxx」，再按父子层级缩进展开（父步骤下一层缩 2 格）
 			StringBuilder sb = new StringBuilder();
 			sb.Append("方案名称：").Append(System.IO.Path.GetFileNameWithoutExtension(path)).Append('\n');
 
 			List<FanFile.Step> steps = _current.Steps;
-			for (int i = 0; i < steps.Count; i++)
+			Dictionary<int, int> dep = new Dictionary<int, int>();
+			XyFanScheme tree = XyFanScheme.LoadBytes(data);
+			if (tree != null && tree.Root != null)
 			{
-				FanFile.Step st = steps[i];
-				bool last = i == steps.Count - 1;
-				string branch = i == 0 ? "├ " : (last ? "└ " : "├ ");
-				string indent = i == 0 ? "" : "│  ├--";
-
-				sb.Append(i == 0 ? "├ " : indent)
-				  .Append(st.ClassName).Append('.').Append(st.ActionName);
-
-				bool hasParam = false;
-				foreach (int v in st.Params) { if (v != 0) { hasParam = true; break; } }
-				if (hasParam) sb.Append(" (有详细参数)");
-
-				string note = StepNote(st);
-				if (note.Length > 0) sb.Append(" // ").Append(note);
-				sb.Append('\n');
+				AppendTreeText(sb, tree.Root, 0, dep);
+			}
+			else
+			{
+				for (int i = 0; i < steps.Count; i++)
+				{
+					dep[i] = 0;
+					sb.Append("├ ").Append(steps[i].ClassName).Append('.').Append(steps[i].ActionName).Append('\n');
+				}
 			}
 			_flow.Text = sb.ToString();
 			_flow.HorizontalOptions = LayoutOptions.Fill;
@@ -1184,7 +1198,9 @@ public class PlanPage : ContentPage
 				FanFile.Step st = steps[i];
 				int captured = i;
 				string note = StepNote(st);
-				string line = (i == 0 ? "├ " : "│  ├--") + st.ClassName + "." + st.ActionName;
+				int d0;
+				if (!dep.TryGetValue(i, out d0)) d0 = 0;
+				string line = new string(' ', d0 * 2) + (d0 == 0 ? "├ " : "└ ") + st.ClassName + "." + st.ActionName;
 				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
 				Label lb = new Label
 				{
