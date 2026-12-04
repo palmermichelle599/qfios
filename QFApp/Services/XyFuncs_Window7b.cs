@@ -1199,9 +1199,28 @@ internal static class XyFanStepExec
 		XyFuncContext c = new XyFuncContext();
 		c.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
 		int end = 0;
+		// 方案内每一步的基准期就是当前循环期次 State.Pos（电脑端 [FALSnnnn] 同义）。
+		// 曾经为了绕开 ChaXunMulti 的尾部截断在这里 +1，截断修好后必须退回 0：
+		// +1 会让最后两块落到同一行，338/339 两期就永远对不上。
+		int bump = 0;
+		{
+			int b2;
+			if (int.TryParse(Environment.GetEnvironmentVariable("QFAPP_BUMP"), out b2) && b2 >= -6 && b2 <= 6) bump = b2;
+		}
 		if (run.Rows != null && run.Rows.Count > 0)
-			end = Math.Min(Math.Max(0, run.State.Pos), run.Rows.Count - 1);
+			end = Math.Min(Math.Max(0, run.State.Pos + bump), run.Rows.Count - 1);
 		c.EndIndex = end;
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				System.Console.Error.WriteLine("[ctx] StatePos=" + run.State.Pos + " bump=" + bump
+					+ " end=" + end + " rows=" + run.Rows.Count + " step=" + (step == null ? "null" : step.ActionName));
+			}
+			catch
+			{
+			}
+		}
 		c.Dir = XyW2Engine.NormDir(run.State.Dir);
 		c.Input = input == null ? "" : input;
 		c.ClassIdx = ClassOf(run, step, sv);
