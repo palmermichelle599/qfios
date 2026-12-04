@@ -75,6 +75,9 @@ public class PlanPage : ContentPage
 	private void StopRun()
 	{
 		try { _cts?.Cancel(); } catch { }
+		// 光取消 _cts 停不住后台计算（RunOffThreadAsync 不看它），必须让内核自己退出：
+		// 每次 Bump 都会检查这个标志并抛 OperationCanceledException。
+		try { XyProgress.RequestCancel(); } catch { }
 		_running = false;
 		if (_execBtn != null) _execBtn.Text = "执行";
 		_busy.IsRunning = false;
@@ -1282,7 +1285,9 @@ public class PlanPage : ContentPage
 			};
 
 			System.Threading.CancellationToken token = _cts.Token;
-			outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx);
+			// 方案运算不设超时（timeoutMs = 0）：重方案（数字循环套幸运同位）单期就要十几分钟，
+			// 只靠「停止」按钮中断（StopRun → XyProgress.RequestCancel）。
+			outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx, 0);
 			if (token.IsCancellationRequested) outp = "已停止。";
 			_progress.Progress = 1.0;
 		}

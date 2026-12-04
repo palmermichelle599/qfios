@@ -435,6 +435,23 @@ internal static class Xy6Tiqu
 			bool ok = mode == 1 ? rank[v] > nRow : rank[v] <= nRow;
 			if (ok) Mark(mask, v, ref ret);
 		}
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				StringBuilder sb = new StringBuilder();
+				for (int v = 1; v <= mod; v++)
+				{
+					sb.Append(v.ToString("00")).Append(":c").Append(cur.Count[v]).Append("/r").Append(rank[v])
+					  .Append(rank[v] > nRow ? "*" : "").Append(' ');
+				}
+				System.Console.Error.WriteLine("[最高绝对定位] data=" + data + " mod=" + mod + " nRow=" + nRow
+					+ " mode=" + mode + " 标记=" + ret + "  " + sb.ToString());
+			}
+			catch
+			{
+			}
+		}
 		return ret;
 	}
 
@@ -1062,6 +1079,19 @@ internal sealed class Xy6FenzuEngine
 				}
 				int[] m = new int[50];
 				int nHas = Xy6Tiqu.Apply(recs, c, m);
+				if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+				{
+					try
+					{
+						StringBuilder dbg = new StringBuilder();
+						for (int v = 1; v <= mod; v++) if (m[v] > 0) dbg.Append(v.ToString("00")).Append(' ');
+						System.Console.Error.WriteLine("[条件" + li + "." + ci + "] type=" + c.Type + " mode=" + c.Mode
+							+ " data=" + c.Data + " 命中=" + nHas + " 候选=" + dbg.ToString());
+					}
+					catch
+					{
+					}
+				}
 				if (nHas > 0)
 				{
 					for (int v = 1; v <= mod; v++)

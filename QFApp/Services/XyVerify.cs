@@ -20,6 +20,10 @@ public static class XyVerify
 	public sealed class Row
 	{
 		public int Year;
+		/// <summary>开奖月（1..12）。原来只有年，导致「开奖月/开奖日」类属性一律按 1/1 算。</summary>
+		public int Month = 1;
+		/// <summary>开奖日（1..31）。</summary>
+		public int Day = 1;
 		public int Period;
 		public int[] Balls = new int[7];   // 落球序 6 平码 + 特码
 	}

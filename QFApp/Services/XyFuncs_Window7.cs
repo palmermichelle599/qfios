@@ -351,10 +351,10 @@ internal sealed class XyFanScheme
 		int n = 0;
 		while (n < size && data[off + n] != 0) n++;
 		if (n == 0) return "";
-		// 原版是 GBK 串；XyFanText.Gbk 会先注册 CodePagesEncodingProvider，取不到 936 时逐字节退化
+		// 原版写的是 GBK 串，但也有 UTF-8 导出的方案；DecodeText 两种都认
 		byte[] raw = new byte[n];
 		Array.Copy(data, off, raw, 0, n);
-		return XyFanText.Gbk(raw);
+		return XyFanText.DecodeText(raw);
 	}
 
 	/// <summary>把某个窗口设置值写进内存副本（自动方案计算用），只改 55 个 long 里指定的字段。</summary>
@@ -403,9 +403,18 @@ internal sealed class XyFanRun
 	public int Terms = 10;
 	public int ClassIdx;
 
-	/// <summary>超时保护：执行开始计时，超过 TimeoutMs 就中止（默认 30 秒）。</summary>
+	/// <summary>超时计时器（TimeoutMs &gt; 0 时才用）。</summary>
 	public System.Diagnostics.Stopwatch Deadline;
-	public int TimeoutMs = 180000;   // 复杂方案（目录循环/多次查询）需要更久，界面另有「停止」
+
+	/// <summary>
+	/// 超时保护：执行开始计时，超过 TimeoutMs 就中止。默认 0 = **不限制**，只靠界面「停止」按钮
+	/// （XyProgress.RequestCancel，内核每次 Bump 都会检查）。重方案（数字循环套幸运同位，
+	/// q00111 是 1176 次搜索/期、约 11 分钟/期）需要这样才跑得完；
+	/// 想临时设上限可用环境变量 QFAPP_FAN_TIMEOUT_MS。
+	/// </summary>
+	public int TimeoutMs;
+
+	/// <summary>本次是否因为超时被中止（TimeoutMs &lt;= 0 时永远为 false）。</summary>
 	public bool TimedOut;
 
 	/// <summary>步骤数据空间（下标 = m_iDataSpace；0 是方案基准，源码 BuildDataSpace 414 从 1 开始分配）。</summary>
@@ -512,9 +521,8 @@ internal sealed class XyFanRun
 		if (step == null) return false;
 		XyProgress.Bump();   // 方案运算的「正进行 N 次计算」按步骤计
 
-		// 超时保护：目录/数字循环套查询时可能跑很久，超时就中止并如实报告，
-		// 避免界面看起来「卡死」。
-		if (Deadline != null && Deadline.ElapsedMilliseconds > TimeoutMs)
+		// 超时保护：TimeoutMs <= 0 表示不限制（默认），此时只靠「停止」按钮经 XyProgress 中断。
+		if (TimeoutMs > 0 && Deadline != null && Deadline.ElapsedMilliseconds > TimeoutMs)
 		{
 			TimedOut = true;
 			Gaps.Add("执行超过 " + (TimeoutMs / 1000) + " 秒，已中止（可把期数/循环范围调小后重算）");
@@ -669,6 +677,20 @@ internal static class XyFanTiqu
 			else if (minTimes > a[c]) minTimes = a[c];
 		}
 		bool hasDiff = maxTimes > minTimes && minTimes >= 0;
+
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1" && mode >= 3 && mode <= 6)
+		{
+			try
+			{
+				StringBuilder dbg = new StringBuilder();
+				for (int c = 1; c <= mog && c <= 8; c++) dbg.Append(a[c]).Append(',');
+				System.Console.Error.WriteLine("[tiqu] mode=" + mode + " mog=" + mog + " max=" + maxTimes
+					+ " min=" + minTimes + " hasDiff=" + hasDiff + " 前8个次数=" + dbg);
+			}
+			catch
+			{
+			}
+		}
 
 		switch (mode)
 		{
@@ -892,6 +914,19 @@ internal static class XyFanTiqu
 	}
 
 	/// <summary>
+	/// 取值显示名：优先用和「查询结果」同一套取名函数（W1Kit.ValueName），
+	/// 这样汇总框里的写法跟桌面一致——尾数类显示「1尾…9尾,0尾」而不是 01..10。
+	/// 取不到再退回 XyW2Engine.ValueText。
+	/// </summary>
+	public static string ValueNameOf(int cls, int value, int year)
+	{
+		string n = null;
+		try { n = W1Kit.ValueName(cls, value, year); } catch { n = null; }
+		if (!string.IsNullOrEmpty(n) && n != "—") return n;
+		return XyW2Engine.ValueText(cls, value, year);
+	}
+
+	/// <summary>
 	/// ShowXyTongjiShuju(37570)：把次数数组变成 〖N次〗 行。
 	/// 次数分组按「先出现先列出」（源码 InsertDwordData 的插入顺序）。
 	/// </summary>
@@ -926,7 +961,7 @@ internal static class XyFanTiqu
 			{
 				if (z.F[c] != times) continue;
 				if (marks[c] > 0) line.Append(marks[c] == 2 ? "★" : "☆");
-				line.Append(XyW2Engine.ValueText(type, c, rows != null && pos >= 0 && pos < rows.Count ? rows[pos].Year : DateTime.Now.Year));
+				line.Append(ValueNameOf(type, c, rows != null && pos >= 0 && pos < rows.Count ? rows[pos].Year : DateTime.Now.Year));
 				line.Append(',');
 				count++;
 			}
@@ -1229,6 +1264,18 @@ internal static class XyFanganOps
 
 		XyFanRun run = new XyFanRun();
 		run.Deadline = System.Diagnostics.Stopwatch.StartNew();
+		// 每期预算：默认 180 秒（界面另有「停止」）。重方案（数字循环 × 数字循环，
+		// 例如幸运同位 q00111 是 56×21=1176 次搜索/期）在慢机器上会撞这个上限，
+		// 需要时用环境变量 QFAPP_FAN_TIMEOUT_MS 放大（自检台/桌面排障用）。
+		try
+		{
+			string tmo = Environment.GetEnvironmentVariable("QFAPP_FAN_TIMEOUT_MS");
+			int ms;
+			if (!string.IsNullOrEmpty(tmo) && int.TryParse(tmo, out ms) && ms >= 1000) run.TimeoutMs = ms;
+		}
+		catch
+		{
+		}
 		run.Rows = rows;
 		run.EndIndex = end;
 		run.Dir = dir;
@@ -1253,7 +1300,7 @@ internal static class XyFanganOps
 		{
 			run.Gaps.Clear();
 			XyZhu z = run.Run(pos, dir);
-			string cur = XyW2Engine.PeriodText(rows[pos]);
+			string cur = PredictPeriodText(rows, pos);
 			// 源码 FanganComputer 的文本：方案名 + 期次 + 结果
 			sb.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append(' ');
 			CollectGaps(gaps, run.Gaps);
@@ -1337,6 +1384,19 @@ internal static class XyFanganOps
 			sb.Append(gaps);
 		}
 		return sb.ToString();
+	}
+
+	/// <summary>
+	/// 方案输出里标的期次：电脑端标的是**被预测的那一期**——用 P 期的数据算，就标 P+1 期
+	/// （最新一期时标下一期的期号，即使还没开奖）。本版原来标的是输入期 P，与桌面整整差一期，
+	/// 逐行对比时全部错位。原始期次位置仍由 [FALSnnnn]（= pos）承载，读写不受影响。
+	/// </summary>
+	private static string PredictPeriodText(List<XyVerify.Row> rows, int pos)
+	{
+		if (rows == null || pos < 0 || pos >= rows.Count) return "";
+		if (pos + 1 < rows.Count) return XyW2Engine.PeriodText(rows[pos + 1]);
+		XyVerify.Row r = rows[pos];
+		return r.Year + "年第" + (r.Period + 1).ToString("000") + "期";
 	}
 
 	/// <summary>把本期的失败原因汇总去重（跨期只留一条）。</summary>
@@ -1561,7 +1621,7 @@ internal static class XyFanganOps
 					parent.F[XyZhu.FieldType] = t.F[XyZhu.FieldType];
 				}
 			}
-			string cur = XyW2Engine.PeriodText(rows[pos]);
+			string cur = PredictPeriodText(rows, pos);
 			sb.Append(cur).Append("[目录方案连算,共有").Append(files.Count).Append("个方案,")
 			  .Append(fanganCount).Append("个有效,").Append(tiquCount).Append("个能提取,提取结果:\n");
 			if (parent.F[XyZhu.FieldType] >= 0)

@@ -205,6 +205,35 @@ internal static class XyFanText
 	}
 
 	/// <summary>
+	/// 方案文件里的字符串解码。桌面版（C++/ANSI）写的是 GBK，但有些方案是被 UTF-8 工具导出/另存的
+	/// （实测 <c>Downloads\001.fan</c> 整份字符串都是 UTF-8，按 GBK 解出来是「缁濆瀹氫綅&gt;=1」这种乱码，
+	/// 组合条件就永远解析不出来）。这里先按 UTF-8 **严格**解码：成功且含多字节序列就用 UTF-8，
+	/// 否则回到原来的 GBK。纯 ASCII 两种结果相同，所以老方案不受影响。
+	/// </summary>
+	public static string DecodeText(byte[] raw)
+	{
+		if (raw == null || raw.Length == 0) return "";
+		bool hasHigh = false;
+		for (int i = 0; i < raw.Length; i++)
+		{
+			if (raw[i] >= 0x80) { hasHigh = true; break; }
+		}
+		if (hasHigh)
+		{
+			try
+			{
+				string s = new UTF8Encoding(false, true).GetString(raw);
+				if (!string.IsNullOrEmpty(s)) return s;
+			}
+			catch (Exception)
+			{
+				// 不是合法 UTF-8（正常的老方案都走这里）
+			}
+		}
+		return Gbk(raw);
+	}
+
+	/// <summary>
 	/// GBK(936) 解码。.NET 里要先注册 CodePagesEncodingProvider 才能取到 936
 	/// （XykParamMap 也做这件事，但方案文件可能在它之前被读，所以这里自己保证注册过）；
 	/// 注册不上就退化成逐字节。
@@ -305,6 +334,30 @@ internal static class XyFanText
 				if (!string.IsNullOrEmpty(names[i]) && string.Equals(names[i], tail, StringComparison.Ordinal)) return i;
 			}
 		}
+		// 取值名常带单位后缀：查询结果框写「2尾」「3头」「0尾」，而取值名表里是「02」「03」这种纯数字。
+		// 不认这类写法的话，整段统计行会被解析成 0 次（222 条 方案组\尾属性 全 0 次就是这个原因）。
+		// 先用「显示用取名函数」反查一遍 —— 它是产出这些文本的同一个函数，映射最可靠
+		// （尾数类 1..9 → 1尾..9尾，第 10 个是 0尾；头数类第 5 个是 0头）。
+		bool hasNonDigit = false;
+		for (int i = 0; i < t.Length; i++)
+		{
+			if (t[i] < '0' || t[i] > '9') { hasNonDigit = true; break; }
+		}
+		if (hasNonDigit)
+		{
+			int cm = ModOf(cls);
+			for (int vv = 1; vv <= cm; vv++)
+			{
+				if (string.Equals(W1Kit.ValueName(cls, vv, year), t, StringComparison.Ordinal)) return vv;
+			}
+		}
+		// 最后兜底：数字在前（2尾 / 3头 / 12生肖）或数字在后（尾2）
+		int lead = 0;
+		while (lead < t.Length && t[lead] >= '0' && t[lead] <= '9') lead++;
+		if (lead > 0 && lead <= 2 && int.TryParse(t.Substring(0, lead), out v) && v >= 1 && v <= 49) return v;
+		int trail = 0;
+		while (trail < t.Length && t[t.Length - 1 - trail] >= '0' && t[t.Length - 1 - trail] <= '9') trail++;
+		if (trail > 0 && trail <= 2 && int.TryParse(t.Substring(t.Length - trail), out v) && v >= 1 && v <= 49) return v;
 		return 0;
 	}
 
@@ -364,8 +417,21 @@ internal static class XyFanText
 		}
 		if (times.Count == 0) return z;
 
+		// 调用方给了类提示时先验一遍：这批 token 在提示的类下都能解析就用它，否则退回自动识别。
+		// 这样「传对了类」的场景不会因为表头没有类名而丢次数，传错了也不会因此解析失败。
 		int use = cls;
-		if (!ValidClass(use))
+		bool hintOk = ValidClass(use);
+		if (hintOk)
+		{
+			for (int i = 0; i < toks.Count && hintOk; i++)
+			{
+				for (int k = 0; k < toks[i].Count; k++)
+				{
+					if (ValueOf(toks[i][k], use, year) <= 0) { hintOk = false; break; }
+				}
+			}
+		}
+		if (!hintOk)
 		{
 			bool allNum = true;
 			for (int i = 0; i < toks.Count && allNum; i++)
@@ -660,6 +726,7 @@ internal static class XyFanResult
 		{
 			int pos = blocks[i].Key;
 			if (pos < basePos || pos > posEnd) continue;
+			// 这里就是要「自己认出类」再校验各期一致，不能给提示
 			XyZhu z = XyFanText.Parse(blocks[i].Value, -1, year);
 			if (z.F[XyZhu.FieldType] < 0) continue;
 			periods[pos - basePos] = z;
@@ -1012,11 +1079,14 @@ internal static class XyFanStepExec
 		return true;
 	}
 
-	/// <summary>公式类：窗口1 用 [3]、窗口4 用 [4]，其余沿用方案的计算方向类（ClassIdx）。</summary>
+	/// <summary>
+	/// 公式属性类：窗口1 取 [3]、窗口4 取 [4]；两者都没有时，取方案里已载入的窗口1 设置
+	/// （那也是方案自己的参数，不是界面默认值）；只有方案完全没给才退回外部默认，并记执行说明，
+	/// 避免「悄悄按界面默认值算」。
+	/// </summary>
 	public static int ClassOf(XyFanRun run, XyFanStep step, XyZhu sv)
 	{
-		int cls = run.ClassIdx;
-		try { System.Console.WriteLine("CLASSDBG win=" + step.Window + " F3=" + (sv == null ? -1 : (int)sv.F[3]) + " loaded=" + run.LoadedWindows.Count); } catch { }
+		int cls = -1;
 		if (sv != null)
 		{
 			if (step.Window == 1)
@@ -1029,6 +1099,17 @@ internal static class XyFanStepExec
 				int v = (int)sv.F[4];
 				if (XyFanText.ValidClass(v)) cls = v;
 			}
+		}
+		if (!XyFanText.ValidClass(cls) && run != null && run.State != null && run.State.WinSet[1] != null)
+		{
+			int v = (int)run.State.WinSet[1].F[3];
+			if (XyFanText.ValidClass(v)) cls = v;
+		}
+		if (!XyFanText.ValidClass(cls))
+		{
+			cls = run.ClassIdx;
+			string note = "公式属性：方案里没有给出，退用外部默认（类 " + cls + "）";
+			if (!run.Notes.Contains(note)) run.Notes.Add(note);
 		}
 		if (!XyFanText.ValidClass(cls)) cls = 0;
 		return cls;
@@ -1049,7 +1130,10 @@ internal static class XyFanStepExec
 			if (v > 0) return v;
 		}
 		if (step.Window == 2 && step.WorkType >= 2 && step.WorkType <= 7 && step.WorkHelp1 > 0) return step.WorkHelp1;
-		return run.Terms > 0 ? run.Terms : 10;
+		int fallback = run.Terms > 0 ? run.Terms : 10;
+		string note = "期数：窗口" + step.Window + " 的方案设置里没有给出，退用默认 " + fallback;
+		if (!run.Notes.Contains(note)) run.Notes.Add(note);
+		return fallback;
 	}
 
 	public static int Year(XyFanRun run)
@@ -1079,7 +1163,10 @@ internal static class XyFanStepExec
 	{
 		switch (window)
 		{
-			case 1: return 21;
+			// 窗口1 的查询结果写文本框 12（MakeXy1ChaXun 19444/19527/19660/19743 都是
+			// AddXyRicheditTextFromTmp(12,...)）。原来这里写 21，导致方案里常见的
+			// 「文本框内容添到另一文本框 12→31」永远拷到空文本，分公式只能退回用上一步输出的文本。
+			case 1: return 12;
 			case 2: return 22;
 			case 3: return 32;
 			case 4: return 42;
@@ -1125,7 +1212,27 @@ internal static class XyFanStepExec
 		c.ParamBText = c.ParamAText;
 		c.Left = XyFanText.Clamp((int)sv.F[XyZhu.FieldLeft], 0, 49);
 		c.Right = XyFanText.Clamp((int)sv.F[XyZhu.FieldRight], 0, 49);
-		c.SizeOrder = step.PosXySetValue > 0 ? (sv.F[0] != 0) : true;
+		// 球序：按方案取值。步骤自带设置值块就用它；否则用该窗口已被方案载入的设置；
+		// 再不行才退到方案里窗口1 的设置（球序是方案级参数），最后才用默认值并记录说明。
+		bool sortKnown = step.PosXySetValue > 0
+			|| (run != null && run.LoadedWindows != null && run.LoadedWindows.Contains(step.Window));
+		if (sortKnown)
+		{
+			c.SizeOrder = sv.F[0] != 0;
+		}
+		else if (run.State != null && run.State.WinSet[1] != null)
+		{
+			c.SizeOrder = run.State.WinSet[1].F[0] != 0;
+			string noteS = "球序：窗口" + step.Window + " 的设置里没有，按方案窗口1 的球序（"
+				+ (c.SizeOrder ? "升球序" : "落球序") + "）计算";
+			if (!run.Notes.Contains(noteS)) run.Notes.Add(noteS);
+		}
+		else
+		{
+			c.SizeOrder = false;
+			string noteS = "球序：方案里没有给出，退用默认（落球序）";
+			if (!run.Notes.Contains(noteS)) run.Notes.Add(noteS);
+		}
 		c.Note = "方案" + Desc(step);
 		return c;
 	}
@@ -1162,7 +1269,9 @@ internal static class XyFanStepExec
 			run.Gaps.Add(Desc(step) + "：" + FirstLine(text));
 			return false;
 		}
-		XyZhu z = XyFanText.Parse(text, -1, Year(run));
+		// 带上本步骤配置的公式属性：有些功能（区域/球模查询、各类统计）的输出表头不写类名，
+		// 只靠「〖1354次〗:★2尾」这种值名很难反推类，猜错就整段次数归零。
+		XyZhu z = XyFanText.Parse(text, ClassOf(run, step, Settings(run, step)), Year(run));
 		return Store(run, step, text, z);
 	}
 
@@ -1179,6 +1288,16 @@ internal static class XyFanStepExec
 			s = System.Text.RegularExpressions.Regex.Replace(s, @"[A-Za-z]:[\\/][^\s，,；;]*", delegate (System.Text.RegularExpressions.Match m)
 			{
 				string raw = m.Value.TrimEnd('\\', '/');
+				// 原路径在本机存在（Windows 上直接跑桌面方案做对照时）就用原路径，
+				// 逍遥那套方案大量用「D:\逍遥\...\方案组\9肖」这种目录驱动，映射进沙盒就找不到文件了。
+				// iOS 上这些盘符永远不存在，仍走下面的映射。
+				try
+				{
+					if (System.IO.File.Exists(raw) || System.IO.Directory.Exists(raw)) return raw;
+				}
+				catch
+				{
+				}
 				// 保留盘符后面的整段相对路径：D:\六合公式库\a.txt → XY\公式库\六合公式库\a.txt
 				string rel = raw.Length > 2 ? raw.Substring(2) : "";
 				rel = rel.Replace('\\', '/').TrimStart('/');
@@ -1240,7 +1359,8 @@ internal static class XyFanStepExec
 		// 历史分析：一次查询会带出 N 期明细，原版整表 SendDataCeterDuoqi（BaseData.cpp 19533）
 		if (step.ResultMake == 14)
 		{
-			List<XyZhu> periods = XyFanText.ParseAll(text, -1, year, run.Rows);
+			int qcls0 = ClassOf(run, step, Settings(run, step));
+			List<XyZhu> periods = XyFanText.ParseAll(text, qcls0, year, run.Rows);
 			if (periods.Count > 0)
 			{
 				run.State.DataCenter.Clear();
@@ -1292,7 +1412,29 @@ internal static class XyFanStepExec
 				return Store(run, step, text, XyFanText.Empty());
 			}
 		}
-		XyZhu z = XyFanText.Parse(text, -1, year);
+		// 解析时要把本步骤配置的公式属性带进去：区域/球模查询输出的表头未必写类名，
+		// 只看「〖1354次〗:★2尾」这种值名推不出是尾数类还是单特类，推错就整段次数丢掉
+		// （222 条 方案组\尾属性 全 0 次就是这个原因）。
+		int parseCls = ClassOf(run, step, Settings(run, step));
+		XyZhu z = XyFanText.Parse(text, parseCls, year);
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				int nl = 0;
+				string first = "";
+				foreach (string ln in (text ?? "").Replace("\r", "").Split('\n'))
+				{
+					if (ln.IndexOf('〖') >= 0) { nl++; if (first.Length == 0) first = ln; }
+				}
+				System.Console.Error.WriteLine("[queryfunc] 文本长度=" + (text == null ? 0 : text.Length)
+					+ " 〖行数=" + nl + " 解析type=" + (int)z.F[XyZhu.FieldType]
+					+ " 首条=" + (first.Length > 60 ? first.Substring(0, 60) : first));
+			}
+			catch
+			{
+			}
+		}
 		if (z.F[XyZhu.FieldType] < 0)
 		{
 			XyZhu got;
@@ -1319,7 +1461,7 @@ internal static class XyFanStepExec
 		c.SizeOrder = true;
 		string t = XyFuncRegistry.Run("批量", c);
 		if (t == null) return false;
-		XyZhu got = XyFanText.Parse(t, -1, year);
+		XyZhu got = XyFanText.Parse(t, c.ClassIdx, year);
 		if (got.F[XyZhu.FieldType] < 0) return false;
 		z = got;
 		return true;
@@ -1772,9 +1914,7 @@ internal static class XyFanStepExec
 
 			case 12:
 			case 13:
-				run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + "（幸运同位）需要窗口1 的 MakeXy1XinyunQy，"
-					+ "XyFuncRegistry 里没有对应功能名");
-				return false;
+				return LuckySamePos(run, step, param, step.WorkType == 13);
 
 			case 14:
 			case 15:
@@ -1837,6 +1977,7 @@ internal static class XyFanStepExec
 		if (sv.F[9] != 0) sb.Append("显百分比;");
 		if (sv.F[17] != 0) sb.Append("显码次;");
 		if (sv.F[18] != 0) sb.Append("无连中;");
+		if (sv.F[19] != 0) sb.Append("强制参数;");
 		// 各级「连错」开关：[21] 一级，[22..32] 二级..十二级（对应级别 5..15）。
 		// 少了这一段，一级公式会用「连对」算，方案结果会完全不同（原版默认一级是连错）。
 		StringBuilder cuo = new StringBuilder();
@@ -1849,7 +1990,8 @@ internal static class XyFanStepExec
 		if (sv.F[11] != 0) sb.Append("历史=").Append(Math.Max(2, (int)sv.F[12])).Append(';');
 		if (sv.F[16] != 0) sb.Append("保存公式;");
 		if (sv.F[14] != 0) sb.Append("专用格式;");
-		if (sv.F[20] > 0) sb.Append("只要=").Append(sv.F[20]).Append(';');
+		// 源码 36092：只有 m_anXy1Second[34] 非零时，「只需要找到 N 条」才生效
+		if (sv.F[20] > 0 && sv.F[34] != 0) sb.Append("只要=").Append(sv.F[20]).Append(';');
 		if (!string.IsNullOrEmpty(extra))
 		{
 			sb.Append('\n').Append(extra);
@@ -1919,6 +2061,96 @@ internal static class XyFanStepExec
 		return true;
 	}
 
+	/// <summary>
+	/// MakeXy1XinyunQy 48047：幸运同位（动作码 12）/ 幸运妹妹同位（13）。
+	/// 先用窗口1 的当前设置算两期取值次数（CalXy1XinyunTongweiQy 46420），
+	/// 再拿 .fan 里的组合条件过一遍（GetXyDataCenterZuheResult 57892）：
+	/// 筛不出东西时整步不输出那三段（原版 nRet 仍然是 1，只把说明行留在临时文件里）。
+	///
+	/// 注意：原版 48114-48128 自己的期次标注是「数据取 pos 期，却标成 pos-1 期、
+	/// [FALS] 也写 pos-1」，与「查询」的 Pos+1 口径不一致。这里按「照抄别自己发挥」原样保留，
+	/// 等拿到原版输出再决定要不要修。
+	/// </summary>
+	private static bool LuckySamePos(XyFanRun run, XyFanStep step, string cond, bool meimei)
+	{
+		XyZhu sv = Settings(run, step);
+		XyFuncContext c = MakeCtx(run, step, sv, "", Tokens1(run, step, cond));
+		W1Kit.XinyunTongwei xy = W1Kit.CalcXinyunTongwei(c, meimei);
+		if (xy == null)
+		{
+			run.Gaps.Add(Desc(step) + "：幸运同位算不出来（开奖数据不足 3 期，或基准期之前没有足够的对错期数）");
+			return false;
+		}
+
+		string dirName = XyW2Engine.DirName(run.State.Dir);
+		StringBuilder sb = new StringBuilder();
+		sb.Append(XyW2Engine.PeriodText(run.Rows[xy.Pos])).Append(',')
+		  .Append(dirName).Append(",幸运").Append(meimei ? "妹妹" : "").Append("同位提取结果(")
+		  .Append(cond ?? "").Append(")\n");
+
+		List<List<Xy6Tiaojian>> tj = Xy6Zuhe.Parse(cond ?? "");
+		if (tj.Count == 0)
+		{
+			// 原版 48133：GetTiquZuheTiaojian 失败只写一句「条件组合(%s)无效.」，步骤不算失败
+			sb.Append("条件组合(").Append(cond ?? "").Append(")无效.\n");
+			run.Notes.Add(Desc(step) + "：组合条件「" + (cond ?? "") + "」解析不出条件");
+			return Store(run, step, sb.ToString(), XyFanText.Empty());
+		}
+
+		XyZhu z0 = XinyunPeriodZhu(xy, xy.Pos, xy.Prev, run.State.Dir);
+		XyZhu z1 = XinyunPeriodZhu(xy, xy.Pos + 1, xy.Cur, run.State.Dir);
+
+		List<Xy6Rec> recs = new List<Xy6Rec>();
+		Xy6Rec r0 = ToRec(z0, run.Rows, xy.Pos, run.State.Dir);
+		Xy6Rec r1 = ToRec(z1, run.Rows, xy.Pos + 1, run.State.Dir);
+		if (r0 != null) recs.Add(r0);
+		if (r1 != null) recs.Add(r1);
+
+		Xy6FenzuEngine eng = new Xy6FenzuEngine();
+		eng.Tiaojian = tj;
+		int[] mask = new int[50];
+		int found = recs.Count > 0 ? eng.ApplyConditions(recs, mask) : 0;
+
+		if (found <= 0)
+		{
+			run.Notes.Add(Desc(step) + "：幸运同位 两期各 " + xy.Valid + " 条公式，组合条件没有筛出取值");
+			return Store(run, step, sb.ToString(), XyFanText.Empty());
+		}
+
+		// 提取结果 = 条件筛出的取值（原版 TiquTiaojianData(xiazhu, xiazhuResult, ...)）
+		XyZhu tiqu = XyFanText.Empty();
+		tiqu.F[XyZhu.FieldType] = xy.Cls;
+		tiqu.F[XyZhu.FieldPos] = xy.Pos + 1;
+		tiqu.F[XyZhu.FieldDir] = run.State.Dir;
+		for (int v = 1; v <= 49 && v < mask.Length; v++) if (mask[v] > 0) tiqu.F[v] = 1;
+
+		// 前一期的数据（原版标 pos-1）
+		int p1 = xy.Pos - 1;
+		sb.Append(XyW2Engine.PeriodText(run.Rows[p1]))
+		  .Append("[FALS").Append(p1.ToString("0000")).Append("],").Append(dirName)
+		  .Append(",区域查询结果:\n");
+		sb.Append(XyFanTiqu.ShowTongji(z0, run.Rows, p1, true, true)).Append('\n');
+
+		// 本期的数据（原版标 pos）
+		sb.Append(XyW2Engine.PeriodText(run.Rows[xy.Pos]))
+		  .Append("[FALS").Append(xy.Pos.ToString("0000")).Append("],").Append(dirName)
+		  .Append(",批量计算结果:\n");
+		sb.Append(XyFanTiqu.ShowTongji(z1, run.Rows, xy.Pos, true, true)).Append('\n');
+
+		run.Notes.Add(Desc(step) + "：幸运同位 两期各 " + xy.Valid + " 条公式，组合条件筛出 " + found + " 项");
+		return Store(run, step, sb.ToString(), tiqu);
+	}
+
+	private static XyZhu XinyunPeriodZhu(W1Kit.XinyunTongwei xy, int pos, int[] cnt, int dir)
+	{
+		XyZhu z = XyFanText.Empty();
+		z.F[XyZhu.FieldType] = xy.Cls;
+		z.F[XyZhu.FieldPos] = pos;
+		z.F[XyZhu.FieldDir] = dir;
+		for (int v = 1; v <= 49 && v < cnt.Length; v++) z.F[v] = cnt[v];
+		return z;
+	}
+
 	// ------------------------------------------------------- 公式验证类（窗口2）
 
 	/// <summary>HandleFangangTiaojianIn2 40829。</summary>
@@ -1958,11 +2190,12 @@ internal static class XyFanStepExec
 				return Dedupe(run, step, step.WorkType == 9 ? InputOf(run, 2, "排除相同公式") : path);
 			}
 
-			case 12:
-			case 13:
-			case 14:
-				run.Gaps.Add(Desc(step) + "：动作码 " + step.WorkType + "（随机化公式 ShuijihuaKuNew）在 XyFuncRegistry 里没有功能名");
-				return false;
+			case 12:  // 随机化公式（文本框 21）
+				return ShuffleLibrary(run, step, InputOf(run, 2, "随机化公式"));
+			case 13:  // 文件随机化公式
+				return ShuffleLibrary(run, step, param);
+			case 14:  // 默认文件随机化公式
+				return ShuffleLibrary(run, step, run.State.DefaultFile(step.WorkHelp1 > 0));
 
 			case 15:
 			case 16:
@@ -2071,6 +2304,72 @@ internal static class XyFanStepExec
 		return Store(run, step, sb.ToString(), XyFanText.Empty());
 	}
 
+	/// <summary>
+	/// 随机化公式 —— ShuijihuaKuNew 48155（窗口2 case 12/13/14）。
+	/// 原版不改公式内容，只把它们在库里的顺序随机打乱：
+	///   .xyk → 复制到临时库、按 HuodeShuijiDataChuan 42343 的随机排列逐条落到新位置、再合并回原文件；
+	///   .txt/.tmp → 先转 .xyk、同样打乱、再按 GetXy2GongshiText 逐条写成文本行。
+	/// 两者等价于「记录/行的随机重排」，所以这里直接按原格式重排后写回同一路径。
+	/// </summary>
+	private static bool ShuffleLibrary(XyFanRun run, XyFanStep step, string pathOrText)
+	{
+		if (string.IsNullOrEmpty(pathOrText))
+		{
+			run.Gaps.Add(Desc(step) + "：没有给出公式来源（参数文本为空、文本框也为空）");
+			return false;
+		}
+		Random rnd = new Random();
+		string p = XyGongshiIo.ResolvePath(pathOrText.Trim());
+		if (p.Length > 0 && File.Exists(p))
+		{
+			int bad;
+			List<XyRec> recs = XyGongshiIo.ReadFile(p, out bad);
+			for (int i = recs.Count - 1; i > 0; i--)
+			{
+				int j = rnd.Next(i + 1);
+				XyRec t = recs[i];
+				recs[i] = recs[j];
+				recs[j] = t;
+			}
+			try
+			{
+				if (XyGongshiIo.IsZyk(p)) XyGongshiIo.WriteZyk(p, recs);
+				else XyGongshiIo.WriteTxt(p, recs, false);
+			}
+			catch (Exception ex)
+			{
+				run.Gaps.Add(Desc(step) + "：写回公式库失败 " + ex.Message);
+				return false;
+			}
+			string done = "随机化公式:处理了" + recs.Count + "条公式\n";
+			return Store(run, step, done, XyFanText.Empty());
+		}
+		// 文本框内容：打乱行序，结果作为本步骤的输出
+		string[] raw = pathOrText.Replace("\r", "").Split('\n');
+		List<string> lines = new List<string>();
+		for (int i = 0; i < raw.Length; i++)
+		{
+			string line = raw[i].Trim();
+			if (line.Length > 0) lines.Add(line);
+		}
+		if (lines.Count == 0)
+		{
+			run.Gaps.Add(Desc(step) + "：公式来源框里没有可打乱的公式");
+			return false;
+		}
+		for (int i = lines.Count - 1; i > 0; i--)
+		{
+			int j = rnd.Next(i + 1);
+			string t = lines[i];
+			lines[i] = lines[j];
+			lines[j] = t;
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.Append("随机化公式:处理了").Append(lines.Count).Append("条公式\n");
+		for (int i = 0; i < lines.Count; i++) sb.Append(lines[i]).Append('\n');
+		return Store(run, step, sb.ToString(), XyFanText.Empty());
+	}
+
 	// ------------------------------------------------------- 批量计算类（窗口3）
 
 	/// <summary>HandleFangangTiaojianIn3 41043。</summary>
@@ -2159,10 +2458,8 @@ internal static class XyFanStepExec
 				return Func(run, step, "删除少于A的行", InputOf(run, 4, "号码统计"), param);
 			case 4:   // 过滤号码
 				return Func(run, step, "过滤号码", InputOf(run, 4, "号码统计"), param);
-			case 5:   // 单属性号码统计（MakeXy4DanshuxingHaomaTongji）
-				run.Gaps.Add(Desc(step) + "：动作码 5（单属性号码统计 MakeXy4DanshuxingHaomaTongji 44185）"
-					+ "在 XyFuncRegistry 里没有对应功能名（窗口4 只注册了属性表/全属性/不规则号码统计等）");
-				return false;
+			case 5:   // 单属性号码统计（MakeXy4DanshuxingHaomaTongji 43807）
+				return Func(run, step, "单属性号码统计", InputOf(run, 4, "号码统计"), param);
 			case 6:   // 设置文本公式属性
 			{
 				int cls = XyClassValue.IndexOf((param ?? "").Trim());
@@ -2209,14 +2506,12 @@ internal static class XyFanStepExec
 		{
 			case 1:
 				return LoadSettings(run, step);
+			// MakeXy5DataZonghe 28718 / MakeXy5TextResultTiqu 42406 都读文本框 51（综合输入框），
+			// 与 case 4 同一个框；实现见 XyFuncs_Window5b.cs。
 			case 2:   // 文本结果综合 MakeXy5DataZonghe
-				run.Gaps.Add(Desc(step) + "：动作码 2（文本结果综合 MakeXy5DataZonghe 43102）"
-					+ "在 XyFuncRegistry 里没有对应功能名");
-				return false;
-			case 3:   // 文本结果提取 MakeXy5TextResultTiqu 42860
-				run.Gaps.Add(Desc(step) + "：动作码 3（文本结果提取 MakeXy5TextResultTiqu）"
-					+ "在 XyFuncRegistry 里没有对应功能名");
-				return false;
+				return Func(run, step, "文本结果综合", InputOf(run, 5, "结果综合"), param);
+			case 3:   // 文本结果提取 MakeXy5TextResultTiqu
+				return Func(run, step, "文本结果提取", InputOf(run, 5, "结果综合"), param);
 			case 4:   // 直接分组统计 MakeXy5ZhijieFenzu（每组 m_nWorkHelp1 行）
 			{
 				string input = InputOf(run, 5, "结果综合");
@@ -2235,7 +2530,7 @@ internal static class XyFanStepExec
 					run.Gaps.Add(Desc(step) + "：直接分组统计没有可统计的号码（输入里找不到 1~49）；输入 " + (input == null ? 0 : input.Length) + " 字：" + dbg);
 					return false;
 				}
-				XyZhu z = XyFanText.Parse(text, -1, Year(run));
+				XyZhu z = XyFanText.Parse(text, ClassOf(run, step, Settings(run, step)), Year(run));
 				return Store(run, step, text, z);
 			}
 			case 5:   // 旋转分组统计 MakeXy5XuanjuanFenzu（框 m_nWorkHelp1，每组 m_nWorkHelp2 行）
@@ -2631,7 +2926,7 @@ internal static class XyFanStepExec
 	private static bool TextToTongji(XyFanRun run, XyFanStep step, int box, int mode)
 	{
 		string text = run.State.Get(box);
-		XyZhu z = XyFanText.Parse(text, -1, Year(run));
+		XyZhu z = XyFanText.Parse(text, ClassOf(run, step, Settings(run, step)), Year(run));
 		if (z.F[XyZhu.FieldType] < 0)
 		{
 			string dbg = (text ?? "").Replace("\r", "").Trim();
@@ -3122,11 +3417,15 @@ internal static class XyFanStepExec
 				}
 				if (nWin < 2 || nWin > 99) nWin = 29;
 				int clsL = (int)last.F[XyZhu.FieldType];
+				// 排名只在「本类的模数」里排：尾数类只有 10 个值，若按 1..49 排，
+				// 39 个空槽（次数 0）都会被算成「更小」，名次会虚高到 40 名。
+				int mogL = XyFanText.ModOf(clsL);
+				if (mogL < 1 || mogL > 49) mogL = 49;
 				Func<XyZhu, int, int> RankOf = delegate (XyZhu zz, int v)
 				{
 					int c = (int)zz.F[v];
 					int r = 1;
-					for (int u = 1; u < 50 && u < zz.F.Length; u++)
+					for (int u = 1; u <= mogL && u < zz.F.Length; u++)
 						if ((int)zz.F[u] < c) r++;
 					return r;
 				};
@@ -3156,7 +3455,12 @@ internal static class XyFanStepExec
 					if (rc[r] > bestCount) { bestCount = rc[r]; bestRank = r; }
 				if (bestRank > 0)
 				{
-					for (int v = 1; v < 50 && v < last.F.Length; v++) last.F[v] = (RankOf(last, v) == bestRank) ? 1 : 0;
+					// 先把名次全部算完再改写：原来是在循环里边排名边把 F[v] 改成 0/1，
+					// 后面几个值的排名读到的已经是被改过的数组，结果自己污染自己。
+					int[] ranksL = new int[mogL + 1];
+					for (int v = 1; v <= mogL && v < last.F.Length; v++) ranksL[v] = RankOf(last, v);
+					for (int v = 1; v <= mogL && v < last.F.Length; v++) last.F[v] = (ranksL[v] == bestRank) ? 1 : 0;
+					for (int v = mogL + 1; v < last.F.Length; v++) last.F[v] = 0;
 					run.Notes.Add(Desc(step) + "：近期定位出最多=" + nWin + "，出最多的定位编号=" + bestRank + "（" + bestCount + " 次）");
 				}
 			}
@@ -3222,6 +3526,18 @@ internal static class XyFanStepExec
 			tiqu.F[XyZhu.FieldPos] = lastPos;
 			tiqu.F[XyZhu.FieldDir] = run.State.Dir;
 			for (int v = 1; v <= 49; v++) if (mask[v] > 0) tiqu.F[v] = 1;
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				try
+				{
+					StringBuilder dbg = new StringBuilder();
+					for (int v = 1; v <= 49; v++) if (tiqu.F[v] > 0) dbg.Append(v.ToString("00")).Append(' ');
+					System.Console.Error.WriteLine("[数据中心组合] n=" + n + " 提取码=" + dbg.ToString());
+				}
+				catch
+				{
+				}
+			}
 			sb.Append("数据中心组合处理(").Append(Xy6Zuhe.Text(tj)).Append(")：筛出 ").Append(n).Append(" 项\n");
 			sb.Append(XyFanTiqu.ShowTongji(tiqu, run.Rows, lastPos, true, false));
 		}

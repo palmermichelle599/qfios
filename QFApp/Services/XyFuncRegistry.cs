@@ -117,19 +117,26 @@ public static class XyFuncRegistry
 
 
 	/// <summary>
-	/// 后台线程执行 + 超时保护：所有窗口的计算都走这里，避免卡住 UI 线程（表现为「卡死」）。
+	/// 后台线程执行 + 可选超时保护：所有窗口的计算都走这里，避免卡住 UI 线程（表现为「卡死」）。
+	/// timeoutMs &lt;= 0 表示不限制，只靠「停止」按钮（XyProgress.RequestCancel）中断 ——
+	/// 方案运算这类重活（q00111 约 11 分钟/期）必须这样才跑得完。
 	/// </summary>
 	public static async System.Threading.Tasks.Task<string> RunOffThreadAsync(string name, XyFuncContext ctx, int timeoutMs = 150000)
 	{
 		System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Run(delegate { return Run(name, ctx); });
-		System.Threading.Tasks.Task done = await System.Threading.Tasks.Task.WhenAny(work, System.Threading.Tasks.Task.Delay(timeoutMs));
-		if (done != (System.Threading.Tasks.Task)work)
+		if (timeoutMs > 0)
 		{
-			return "计算超过 " + (timeoutMs / 1000) + " 秒，已放弃等待。请把期数或参数数量调小后重试。";
+			System.Threading.Tasks.Task done = await System.Threading.Tasks.Task.WhenAny(work, System.Threading.Tasks.Task.Delay(timeoutMs));
+			if (done != (System.Threading.Tasks.Task)work)
+			{
+				return "计算超过 " + (timeoutMs / 1000) + " 秒，已放弃等待。请把期数或参数数量调小后重试。";
+			}
 		}
 		try
 		{
-			return work.Result ?? "";
+			// 用 await 而不是 work.Result：Result 会把 OperationCanceledException 包成
+			// AggregateException，下面的「已停止」分支永远进不去。
+			return await work;
 		}
 		catch (OperationCanceledException)
 		{

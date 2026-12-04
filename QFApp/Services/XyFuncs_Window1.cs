@@ -70,6 +70,8 @@ internal sealed class W1P
 	public int History;          // [12] 历史分析期数
 	public bool SaveFormula;     // [16] 保存公式到临时库
 	public bool SaveZy;          // [14] 专用格式(.xyk)
+	/// <summary>[19] 强制使用参数。未勾选时源码会按公式类自动排除冗余属性（nAutoPaichu）。</summary>
+	public bool ForceCanshu;
 	public int Left;             // [53] 区域左界
 	public int Right;            // [33] 区域右界
 	public int TermTotal;        // JudgeXy1DuiCuoModeItemsValid 的返回值
@@ -190,6 +192,7 @@ internal sealed class W1P
 				case "保存公式": p.SaveFormula = true; break;
 				case "专用格式": p.SaveZy = true; break;
 				case "无连中": p.NoLianZhong = true; break;
+				case "强制参数": p.ForceCanshu = true; break;
 				case "阶段":
 					// 界面「阶段：连准/连错」——只影响一级段的连对/连错方向
 					p.Cuo0 = (val == "连错" || val == "错");
@@ -418,8 +421,9 @@ internal sealed class W1D
 			{
 				for (int k = 0; k < 7; k++) prevTotal += Rows[row - 1].Balls[k];
 			}
-			// 原版开奖年/月/日来自 m_Tx50DataDA1；XyVerify.Row 只保留年，月/日按 1/1 传入（与 XyVerify 同一口径）
-			cache[row] = MxyEngine.Attributes(r.Balls, sort == 1, r.Period, prevTotal, r.Year, 1, 1);
+			// 开奖年/月/日来自数据里的日期；月日以前被硬编码成 1/1，「开奖月/开奖日」类属性会算错
+			cache[row] = MxyEngine.Attributes(r.Balls, sort == 1, r.Period, prevTotal, r.Year,
+				r.Month > 0 ? r.Month : 1, r.Day > 0 ? r.Day : 1);
 		}
 		return cache[row];
 	}
@@ -671,6 +675,61 @@ internal static class W1Kit
 	/// <summary>方案执行时由 .fan 的 1024 字节「查询参数表」指定的参数下标（null = 用界面参数池）。</summary>
 	public static int[] CanshuOverride;
 
+	/// <summary>
+	/// 源码 CalXy1DataNew 35969-36036 的 nAutoPaichu：未勾「强制使用参数」时，
+	/// 按公式类把与本号码属性重复的参数列清零，再统计有效参数（nMinChaXunShuXing）。
+	/// 列区间（与 MxyEngine.Names 下标一一对应：12..20 合尾、21..29 尾数、30..36 生肖）：
+	///   1 → 清 21..29；2 → 清 30..36；3 → 清 21..36；4 → 清 12..20 与 30..36
+	/// </summary>
+	private static void AutoExclude(List<int> act, int cls)
+	{
+		int mode = 0;
+		if (cls < 25)
+		{
+			switch (cls)
+			{
+				case 1: case 4: case 8: case 9: case 21:
+					mode = 1;
+					break;
+				case 2: case 3: case 7: case 10: case 17: case 18: case 19: case 23:
+					mode = 2;
+					break;
+				case 11: case 12: case 13: case 14: case 15: case 16: case 22:
+					mode = 3;
+					break;
+				case 20:
+					mode = 4;
+					break;
+			}
+		}
+		else
+		{
+			switch (XyClassValue.ModOf(cls))
+			{
+				case 5: case 10:
+					mode = 1;
+					break;
+				case 3: case 4: case 6: case 12:
+					mode = 2;
+					break;
+				case 2:
+					mode = 3;
+					break;
+			}
+		}
+		if (mode == 0) return;
+		for (int i = act.Count - 1; i >= 0; i--)
+		{
+			int id = act[i];
+			bool cut;
+			if (mode == 1) cut = id >= 21 && id <= 29;
+			else if (mode == 2) cut = id >= 30 && id <= 36;
+			else if (mode == 3) cut = id >= 21 && id <= 36;
+			else cut = (id >= 12 && id <= 20) || (id >= 30 && id <= 36);
+			if (cut) act.RemoveAt(i);
+		}
+	}
+
 	/// <summary>候选公式：输入框里的公式，否则按参数池的项数组合枚举（同 CalXy1DataNew 的组合生成）。</summary>
 	public static IEnumerable<W1F> Formulas(W1D d)
 	{
@@ -686,15 +745,31 @@ internal static class W1Kit
 	public static IEnumerable<W1F> PoolFormulas(W1D d)
 	{
 		List<int> act = new List<int>();
-		foreach (int id in ParamPool.Selected)
+		// .fan 里的「1024 字节查询参数表」（选择公式查询参数 动作码 0）优先：
+		// 原来这里只看 ParamPool.Selected，CanshuOverride 虽然被赋值却没有任何地方读，
+		// 于是所有方案都用同一个默认参数池 —— 参数表不同的方案会算出一样的结果。
+		int[] over = CanshuOverride;
+		if (over != null && over.Length > 0)
 		{
-			if (id >= 0 && id < MxyEngine.Names.Length) act.Add(id);
+			for (int i = 0; i < over.Length; i++)
+			{
+				if (over[i] >= 0 && over[i] < MxyEngine.Names.Length) act.Add(over[i]);
+			}
+		}
+		else
+		{
+			foreach (int id in ParamPool.Selected)
+			{
+				if (id >= 0 && id < MxyEngine.Names.Length) act.Add(id);
+			}
 		}
 		act.Sort();
 		if (act.Count == 0)
 		{
 			for (int i = 0; i < MxyEngine.Names.Length; i++) act.Add(i);
 		}
+		// 源码 35969 起：未勾「强制使用参数」时按公式类排除冗余属性列，再统计有效参数个数
+		if (!d.P.ForceCanshu) AutoExclude(act, d.P.Type);
 		int k = d.P.Terms;
 		if (k < 1) k = 1;
 		if (k > act.Count) k = act.Count;
@@ -762,6 +837,96 @@ internal static class W1Kit
 				guard++;
 				if (guard > 4000000) yield break;
 			}
+		}
+	}
+
+	/// <summary>
+	/// 幸运同位 / 幸运妹妹同位 的两期取值统计 —— CalXy1XinyunTongweiQy 46420。
+	/// 枚举与对错判断完全复用「区域查询」那套（W1Engine.Judge + W1Run.DAI），区别只在收数：
+	///   第 pos 期：合格公式的取值按 左界/右界 展开成一条次数带，累加进 Prev（原版 anSpecialNo1）；
+	///   第 pos+1 期：妹妹同位同样展开累加进 Cur；普通幸运同位只记单个取值（原版 anSpecialNo2）。
+	/// 原版把 m_anXy1Second[10] 先减一再当 nPosScroll 传进来，两期就是 pos 与 pos+1。
+	/// </summary>
+	public sealed class XinyunTongwei
+	{
+		public readonly int[] Prev = new int[50];
+		public readonly int[] Cur = new int[50];
+		public int Valid;
+		public int Pos;
+		public int Cls;
+		public int Mod;
+	}
+
+	public static XinyunTongwei CalcXinyunTongwei(XyFuncContext ctx, bool meimei)
+	{
+		if (ctx == null) return null;
+		W1D d = W1D.Build(ctx, false);
+		if (d.Rows.Count < 3) return null;
+		int mod = d.Mod;
+
+		// 左右界收敛：MakeXy1XinyunQy 48079「先处理好左右界」
+		int spin = 0;
+		while (mod <= (d.P.Left + d.P.Right + 1) && spin++ < 200)
+		{
+			if (d.P.Right > 0) d.P.Right--;
+			else if (d.P.Left > 0) d.P.Left--;
+			else break;
+		}
+
+		int pos = d.P.Pos - 1;                       // 源码：m_anXy1Second[10]--
+		if (pos < 1 || pos + 1 >= d.Rows.Count) return null;
+		if (d.P.Level < 22 && pos < d.P.TermTotal) return null;
+
+		XinyunTongwei r = new XinyunTongwei();
+		r.Pos = pos;
+		r.Cls = d.P.Type;
+		r.Mod = mod;
+
+		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 400000;
+		HashSet<string> same = new HashSet<string>();
+		bool diag = Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1";
+		System.Diagnostics.Stopwatch sw = diag ? System.Diagnostics.Stopwatch.StartNew() : null;
+		foreach (W1F f in Formulas(d))
+		{
+			if (r.Valid >= cap) break;
+			if (!W1Engine.Judge(d, f, pos, W1Run.DAI)) continue;
+			if (d.P.ExcludeSame && !same.Add(SameKey(d, f, d.P.NoSameTerms))) continue;
+			r.Valid++;
+
+			int m = XyClassValue.ModOf(f.Type);
+			if (m <= 0) m = mod;
+			AddBand(r.Prev, d.Value(f, pos, W1Run.DAI), d.P.Left, d.P.Right, m);
+
+			int v1 = d.Value(f, pos + 1, W1Run.DAI);
+			if (meimei) AddBand(r.Cur, v1, d.P.Left, d.P.Right, m);
+			else if (v1 > 0 && v1 <= m && v1 < r.Cur.Length) r.Cur[v1]++;
+		}
+		if (diag)
+		{
+			try
+			{
+				System.Console.Error.WriteLine("[xinyun] pos=" + pos + " 项数=" + d.P.Terms + " 级别=" + d.P.Level
+					+ " 期数合计=" + d.P.TermTotal + " 左=" + d.P.Left + " 右=" + d.P.Right
+					+ " 池=" + ParamPool.Selected.Count + " 命中公式=" + r.Valid
+					+ " ms=" + sw.ElapsedMilliseconds);
+			}
+			catch
+			{
+			}
+		}
+		return r;
+	}
+
+	/// <summary>区域方式的取值展开：value-左界 .. value+右界，越界按模数回绕一次（同 CalXy1DataDawei）。</summary>
+	public static void AddBand(int[] cnt, int value, int left, int right, int mod)
+	{
+		if (cnt == null || mod < 1) return;
+		for (int v = value - left; v <= value + right; v++)
+		{
+			int nv = v;
+			if (nv < 1) nv += mod;
+			else if (nv > mod) nv -= mod;
+			if (nv > 0 && nv <= mod && nv < cnt.Length) cnt[nv]++;
 		}
 	}
 
@@ -1365,6 +1530,19 @@ internal static class W1Run
 		}
 
 		if (d.P.SaveFormula && saveText.Length > 0) W1Kit.AppendTempFormula(d, saveText.ToString());
+
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				System.Console.Error.WriteLine("[chaxun] mode=" + mode + " 级别=" + d.P.Level + " 项数=" + d.P.Terms
+					+ " 池=" + ParamPool.Selected.Count + " 左=" + d.P.Left + " 右=" + d.P.Right
+					+ " 期数合计=" + d.P.TermTotal + " 命中公式=" + valid);
+			}
+			catch
+			{
+			}
+		}
 
 		StringBuilder sb = new StringBuilder();
 

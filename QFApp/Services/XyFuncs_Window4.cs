@@ -1119,6 +1119,65 @@ public static class XyWindow4Ops
 	}
 
 	// =================================================================================
+	// 单属性号码统计 —— MakeXy4DanshuxingHaomaTongji 43807（方案执行器窗口4 case 5）
+	// 原版逐行扫描文本框 41：按「,」切词，词里的中文/字母/数字/_ 累积成候选名，
+	// 到排序表 m_NameSxVDA1NewSortXy 里二分查这个名字，命中且
+	//   m_nTypeShuxing == 单属性(m_anXy4Second[4]) 且 0 < m_nPosShuxingIn < 50
+	// 就把 xiazhu.m_nfield[值的号码位置]++。
+	// 也就是「只统计指定的那一个属性类」的值出现次数，其余类一律不认。
+	// 输出格式与原版 43968 的 Format 完全一致：
+	//   %s,%s,单属性号码统计结果(%d):  +  两期数据  +  [FALS%04d]  +  ShowXyTongjiShuju
+	// =================================================================================
+
+	/// <summary>单属性号码统计：只统计 ClassIdx 这一个属性类的值名出现次数。</summary>
+	public static string SingleAttrStats(XyFuncContext ctx)
+	{
+		int end = XyWindow4Core.NormEnd(ctx);
+		string raw = InputOf(ctx);
+		if (raw.Trim().Length == 0) return "输入框是空的：先把要统计的文本放进号码统计输入框。";
+
+		int cls = XyWindow4Core.NormClass(ctx == null ? 0 : ctx.ClassIdx);
+		int mod = XyClassValue.ModOf(cls);
+		int[] field = new int[mod + 1];
+		int dataTotal = 0;
+
+		string block = XyWindow4Core.DeleteKuohao(raw);
+		if (cls == 0)
+		{
+			// 单属性就是「单特类」时，属性值就是号码本身，走号码计数（原版 GetHaomaDataFromText）
+			int[] dantelei = new int[50];
+			XyWindow4Core.HaomaDataFromText(block, dantelei);
+			for (int n = 1; n <= 49 && n <= mod; n++)
+			{
+				if (dantelei[n] <= 0) continue;
+				field[n] += dantelei[n];
+				dataTotal += dantelei[n];
+			}
+		}
+		else
+		{
+			List<XyWindow4Core.ValueHit> hits = XyWindow4Core.CountValueNames(ref block);
+			for (int i = 0; i < hits.Count; i++)
+			{
+				if (hits[i].Cls != cls) continue;                  // 只认指定的这一个属性类
+				if (hits[i].Value < 1 || hits[i].Value > mod) continue;
+				field[hits[i].Value] += hits[i].Count;
+				dataTotal += hits[i].Count;
+			}
+		}
+
+		int rowNo = end >= 0 ? end : 0;
+		StringBuilder sb = new StringBuilder();
+		sb.Append(XyWindow4Core.FmText(end >= 0 ? ctx.Rows[end] : null))
+		  .Append(',').Append(XyClassValue.NameOf(cls))
+		  .Append(",单属性号码统计结果(").Append(dataTotal).Append("):").Append(NL);
+		sb.Append(end >= 0 ? XyWindow4Core.TwoTermText(ctx, end) : "");
+		sb.Append("[FALS").Append(rowNo.ToString("0000")).Append(']').Append(NL);
+		sb.Append(XyWindow4Core.TongjiText(field, mod, null, true, cls));
+		return sb.ToString();
+	}
+
+	// =================================================================================
 	// 生成随机属性(2) —— MakeXy4ShengchengShuijiShuxing 54863
 	// A = 属性模数（2..49），B = 号码差别（0..49/模-1）；
 	// 每个属性值的号码数 = 49/模，余数分给前几个值（54950-54961）；
@@ -1407,4 +1466,13 @@ public sealed class Xy4RandomAttrAlias : IXyFunc
 {
 	public string Name { get { return "生成随机属性"; } }
 	public string Run(XyFuncContext ctx) { return XyWindow4Ops.RandomAttr(ctx); }
+}
+
+/// <summary>单属性号码统计 —— MakeXy4DanshuxingHaomaTongji 43807（方案执行器窗口4 case 5）。
+/// 窗口4 功能下拉里没有这一项（原版说明书也只列了 15 个），所以只做注册表功能，
+/// 由方案执行器按名字调用。</summary>
+public sealed class Xy4SingleAttrStatsFunc : IXyFunc
+{
+	public string Name { get { return "单属性号码统计"; } }
+	public string Run(XyFuncContext ctx) { return XyWindow4Ops.SingleAttrStats(ctx); }
 }
