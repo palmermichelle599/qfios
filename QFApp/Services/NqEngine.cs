@@ -271,9 +271,54 @@ public static class NqEngine
 				st.Pipe = sb.ToString().TrimEnd();
 				return "最近 " + n + " 期";
 			}
+			// ---- 知识库第 1 组「逍遥执行」：nq 直接调逍遥方案引擎（算 .fan）----
+			case "逍遥方案计算":
+			case "逍遥目录连算":
+			{
+				string plan = A(0, "");
+				if (plan.Length == 0) return "要写方案名或 .fan 路径，例如：逍遥方案计算(B300011※5※特别号)";
+				int terms = Num(A(1, "5"));
+				if (terms < 1) terms = 1;
+				if (terms > 200) terms = 200;
+				int dir = DirOf(A(2, "特别号"));
+				List<XyVerify.Row> rows = await RowsAsync();
+				if (rows.Count == 0) return "开奖库为空，先更新数据";
+				XyFuncContext ctx = new XyFuncContext
+				{
+					Input = plan,
+					Rows = rows,
+					EndIndex = rows.Count - 1,
+					Terms = terms,
+					Dir = dir,
+					ParamAText = plan
+				};
+				string outp = await XyFuncRegistry.RunOffThreadAsync("方案计算", ctx, 300000);
+				st.Pipe = outp ?? "";
+				return "方案 " + plan + " 已计算（" + terms + " 期，方向 " + DirName(dir) + "）";
+			}
+
 		}
 
 		return "【未实现】" + name + "（本 App 只做兼容实现，不整表照搬）";
+	}
+
+	private static int DirOf(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return 6;
+		if (s.Contains("平特码")) return 8;
+		if (s.Contains("纯平码")) return 7;
+		string[] cn = { "平码一", "平码二", "平码三", "平码四", "平码五", "平码六" };
+		for (int i = 0; i < cn.Length; i++) if (s.Contains(cn[i])) return i;
+		return 6;
+	}
+
+	private static string DirName(int dir)
+	{
+		string[] cn = { "平码一", "平码二", "平码三", "平码四", "平码五", "平码六" };
+		if (dir >= 0 && dir < cn.Length) return cn[dir];
+		if (dir == 7) return "纯平码";
+		if (dir == 8) return "平特码";
+		return "特别号";
 	}
 
 	private static async Task<List<XyVerify.Row>> RowsAsync()
