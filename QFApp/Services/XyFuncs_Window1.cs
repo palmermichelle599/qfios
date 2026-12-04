@@ -421,11 +421,13 @@ internal sealed class W1D
 			{
 				string sq = Environment.GetEnvironmentVariable("QFAPP_SHANGQI");
 				int[] pb = Rows[row - 1].Balls;
-				if (sq == "7") { for (int k = 0; k < 7 && k < pb.Length; k++) prevTotal += pb[k]; }
+				// 原版 BaseData.cpp:17760 —— 「上期数」就是 tx40data.m_nTimes（该行的期号），不是上一期的和值。
+				if (sq == "6") { for (int k = 0; k < 6 && k < pb.Length; k++) prevTotal += pb[k]; }
+				else if (sq == "7") { for (int k = 0; k < 7 && k < pb.Length; k++) prevTotal += pb[k]; }
 				else if (sq == "sp") { prevTotal = pb.Length > 6 ? pb[6] : 0; }
 				else if (sq == "period") { prevTotal = Rows[row - 1].Period; }
 				else if (sq == "all") { for (int k = 0; k < 6 && k < pb.Length; k++) prevTotal += pb[k]; prevTotal = prevTotal * 10 + (pb.Length > 6 ? pb[6] : 0); }
-				else { for (int k = 0; k < 6 && k < pb.Length; k++) prevTotal += pb[k]; }
+				else { prevTotal = r.Period; }
 			}
 			// 开奖年/月/日来自数据里的日期；月日以前被硬编码成 1/1，「开奖月/开奖日」类属性会算错
 			cache[row] = MxyEngine.Attributes(r.Balls, sort == 1, r.Period, prevTotal, r.Year,
