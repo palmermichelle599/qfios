@@ -1328,17 +1328,19 @@ internal static class W1Engine
 			case 14:
 			case 15:
 			{
-				// 一级段：连对(或连错) Thr[1] 期
+				// 一级段：连对(或连错) Thr[1] 期（源码 36396-36438，带 break）
 				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
 				if (a.Length == 0) return false;
 				if (Consecutive(a, !p.Cuo0) < p.Thr[1]) return false;
-				// 二级..十二级：每段命中 Thr[s] 期
+				// 二级..十二级：每段同样是「连续」判断，且各自有连对/连错方向开关 Second[20+s]
+				// （源码 36443-36484 起，逐段 break + nFit < Second[41+s]）。原来这里写成数总命中数，是错的。
 				int segs = p.Level - 3;
 				for (int s = 2; s <= segs; s++)
 				{
 					bool[] b = HitRange(d, f, dd[s - 1], dd[s], mode);
 					if (b.Length == 0) return false;
-					if (CountTrue(b) < p.Thr[s]) return false;
+					bool cuo = p.Cuo[s + 3];
+					if (Consecutive(b, !cuo) < p.Thr[s]) return false;
 				}
 				return true;
 			}
