@@ -57,6 +57,12 @@ public class PlanPage : ContentPage
 	};
 	private int _paramSlot = -1;      // 当前步骤的字符串槽号，<=0 表示这步没有文本参数
 	private bool _paramUtf8;          // 原槽是 UTF-8 还是 GBK，写回时保持一致
+
+	// 窗口设置（setValues 55 项）：选中步骤后在下方直接展开编辑
+	private readonly VerticalStackLayout _svPanel = new VerticalStackLayout { Spacing = 4, IsVisible = false };
+	private readonly Label _svTitle = new Label { FontSize = 13, TextColor = TitleColor, FontAttributes = FontAttributes.Bold };
+	private readonly List<Entry> _svEntries = new List<Entry>();
+	private int _svSlot = -1;
 	private string[] _makeNames = new string[0];
 	private byte[] _copiedStep;
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
@@ -609,6 +615,11 @@ public class PlanPage : ContentPage
 		txt.Add(F("上交方式", _dSubmit), 1, 0);
 		_design.Children.Add(txt);
 
+		// 当前步骤所属窗口的全部设置（setValues 55 项），选中步骤后直接在这里改，
+		// 不用再跳去别的窗口
+		_design.Children.Add(_svTitle);
+		_design.Children.Add(_svPanel);
+
 		Button addChild = new Button
 		{
 			Text = "添子步骤",
@@ -705,7 +716,78 @@ public class PlanPage : ContentPage
 		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
 		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
 		LoadParamEditor(index);
+		LoadWindowSettings(index);
 		HighlightFlow(index);
+	}
+
+	/// <summary>
+	/// 把这一步所属的那组「窗口设置」（.fan 里 XIAZHU 那 220 字节）摊到下面直接编辑。
+	/// 这样改方案不用再跳到对应窗口页：选中步骤 → 下面就是它窗口的全部参数。
+	/// </summary>
+	private void LoadWindowSettings(int index)
+	{
+		_svSlot = -1;
+		_svEntries.Clear();
+		_svPanel.Children.Clear();
+		_svPanel.IsVisible = false;
+		_svTitle.Text = "";
+		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
+		try
+		{
+			XyFanScheme sc = XyFanScheme.Load(_currentPath);
+			if (sc == null || sc.Flat == null || index < 0 || index >= sc.Flat.Count) return;
+			XyFanStep fs = sc.Flat[index];
+			if (fs.PosXySetValue <= 0 || fs.PosXySetValue >= sc.SetValues.Count) return;
+			_svSlot = fs.PosXySetValue;
+			long[] f = sc.SetValues[_svSlot].F;
+			_svTitle.Text = "窗口设置（设置#" + _svSlot + "）";
+			Grid row = null;
+			for (int i = 0; i < SetValueNames.Length && i < f.Length; i++)
+			{
+				if (i % 2 == 0)
+				{
+					row = new Grid { ColumnSpacing = 6 };
+					row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+					row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+					_svPanel.Children.Add(row);
+				}
+				VerticalStackLayout cell = new VerticalStackLayout { Spacing = 0 };
+				cell.Add(new Label { Text = SetValueNames[i], FontSize = 10, TextColor = SubColor });
+				Entry e = new Entry
+				{
+					Text = f[i].ToString(),
+					FontSize = 12,
+					Keyboard = Keyboard.Numeric,
+					HeightRequest = 34,
+					BackgroundColor = Colors.White
+				};
+				_svEntries.Add(e);
+				cell.Add(e);
+				row.Add(cell, i % 2, 0);
+			}
+			_svPanel.IsVisible = true;
+		}
+		catch (Exception)
+		{
+		}
+	}
+
+	/// <summary>把编辑框里的 55 个值写回该设置组（只改这 220 字节）。</summary>
+	private void SaveWindowSettings()
+	{
+		if (_svSlot <= 0 || string.IsNullOrEmpty(_currentPath)) return;
+		byte[] data = File.ReadAllBytes(_currentPath);
+		if (data.Length < 80) return;
+		int setOff = BitConverter.ToInt32(data, 36);      // anHead[9]
+		int p = setOff + _svSlot * 220;
+		if (setOff <= 0 || p < 0 || p + 220 > data.Length) return;
+		for (int i = 0; i < _svEntries.Count && i < 55; i++)
+		{
+			int v;
+			if (!int.TryParse((_svEntries[i].Text ?? "").Trim(), out v)) v = 0;
+			Array.Copy(BitConverter.GetBytes(v), 0, data, p + i * 4, 4);
+		}
+		File.WriteAllBytes(_currentPath, data);
 	}
 
 	/// <summary>
@@ -854,6 +936,7 @@ public class PlanPage : ContentPage
 			File.WriteAllBytes(_currentPath + ".bak", before);   // 先留原样备份
 			File.WriteAllBytes(_currentPath, _current.Save());
 			SaveParamText();                                     // 再把「文本参数」写回字符串槽
+			SaveWindowSettings();                                 // 以及下方窗口设置那 55 项
 			LoadPlan(_currentPath);                              // 重载，界面按新内容刷新
 			if (_sel >= 0 && _current != null && _sel < _current.Steps.Count) SelectStep(_sel);
 			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath)
