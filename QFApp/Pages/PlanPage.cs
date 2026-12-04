@@ -47,6 +47,16 @@ public class PlanPage : ContentPage
 	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
 	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
 	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
+	// 文本参数：.fan 里 260 字节的字符串槽（step.PosPathfile 指向），后期处理类的组合条件就存这儿
+	private readonly Editor _dParamText = new Editor
+	{
+		HeightRequest = 92,
+		FontSize = 13,
+		Placeholder = "组合条件，例如：近期定位出最多=30；没有就留空",
+		BackgroundColor = Colors.White
+	};
+	private int _paramSlot = -1;      // 当前步骤的字符串槽号，<=0 表示这步没有文本参数
+	private bool _paramUtf8;          // 原槽是 UTF-8 还是 GBK，写回时保持一致
 	private string[] _makeNames = new string[0];
 	private byte[] _copiedStep;
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
@@ -509,6 +519,7 @@ public class PlanPage : ContentPage
 		_design.Children.Add(nums);
 
 		_design.Children.Add(new Label { Text = "文本参数", FontSize = 14, TextColor = TitleColor, Margin = new Thickness(0, 6, 0, 0) });
+		_design.Children.Add(_dParamText);
 
 		Grid txt = new Grid { ColumnSpacing = 6 };
 		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -612,7 +623,107 @@ public class PlanPage : ContentPage
 		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
 		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
 		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
+		LoadParamEditor(index);
 		HighlightFlow(index);
+	}
+
+	/// <summary>
+	/// 把这一步的「文本参数」读进编辑框。
+	/// 源码里它是 .fan 字符串表里的一格（260 字节 C 字符串），步骤用 m_iPosPathfile 指过去
+	/// （HandleFangangTiaojianIn9 的 ParamText 读的就是这根）。
+	/// </summary>
+	private void LoadParamEditor(int index)
+	{
+		_paramSlot = -1;
+		_paramUtf8 = false;
+		_dParamText.Text = "";
+		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
+		try
+		{
+			XyFanScheme sc = XyFanScheme.Load(_currentPath);
+			if (sc == null || sc.Flat == null || index < 0 || index >= sc.Flat.Count) return;
+			XyFanStep st = sc.Flat[index];
+			if (st.PosPathfile <= 0 || st.PosPathfile >= sc.Strings.Count) return;
+			byte[] raw = ReadStringSlot(st.PosPathfile);
+			if (raw == null) return;
+			_paramSlot = st.PosPathfile;
+			_paramUtf8 = LooksUtf8(raw);
+			_dParamText.Text = XyFanText.DecodeText(raw);
+		}
+		catch (Exception)
+		{
+		}
+	}
+
+	/// <summary>读 .fan 里第 slot 个字符串槽（260 字节，遇到 0 截断）。</summary>
+	private byte[] ReadStringSlot(int slot)
+	{
+		byte[] data = File.ReadAllBytes(_currentPath);
+		if (data.Length < 80) return null;
+		int strOff = BitConverter.ToInt32(data, 20);      // anHead[5]
+		int p = strOff + slot * 260;
+		if (strOff <= 0 || p < 0 || p + 260 > data.Length) return null;
+		int n = 0;
+		while (n < 260 && data[p + n] != 0) n++;
+		byte[] raw = new byte[n];
+		Array.Copy(data, p, raw, 0, n);
+		return raw;
+	}
+
+	/// <summary>判断原槽是不是 UTF-8（老方案是 GBK，新导出的可能是 UTF-8，写回要跟着走）。</summary>
+	private static bool LooksUtf8(byte[] raw)
+	{
+		if (raw == null || raw.Length == 0) return true;
+		bool high = false;
+		for (int i = 0; i < raw.Length; i++) if (raw[i] >= 0x80) { high = true; break; }
+		if (!high) return true;
+		try
+		{
+			new UTF8Encoding(false, true).GetString(raw);
+			return true;
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
+
+	private static Encoding GbkEnc()
+	{
+		try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch (Exception) { }
+		try { return Encoding.GetEncoding(936); } catch (Exception) { return Encoding.UTF8; }
+	}
+
+	/// <summary>把编辑框内容写回那个字符串槽：只改这 260 字节，其余字节原样；写前留 .bak。</summary>
+	private bool SaveParamText()
+	{
+		if (_paramSlot <= 0 || string.IsNullOrEmpty(_currentPath)) return true;
+		string text = (_dParamText.Text ?? "").Trim();
+		byte[] data = File.ReadAllBytes(_currentPath);
+		if (data.Length < 80) return true;
+		int strOff = BitConverter.ToInt32(data, 20);
+		int p = strOff + _paramSlot * 260;
+		if (strOff <= 0 || p < 0 || p + 260 > data.Length) return true;
+
+		byte[] bytes;
+		try
+		{
+			bytes = (_paramUtf8 ? new UTF8Encoding(false) : GbkEnc()).GetBytes(text);
+		}
+		catch (Exception)
+		{
+			bytes = Encoding.UTF8.GetBytes(text);
+		}
+		if (bytes.Length > 259)
+		{
+			Array.Resize(ref bytes, 259);
+			_ = DisplayAlert("提示", "文本参数超过 259 字节，已截断保存。", "好");
+		}
+		File.WriteAllBytes(_currentPath + ".bak", data);
+		Array.Clear(data, p, 260);
+		Array.Copy(bytes, 0, data, p, bytes.Length);
+		File.WriteAllBytes(_currentPath, data);
+		return true;
 	}
 
 	/// <summary>流程表里把当前步骤整行上蓝色（无效步骤保持红字），方便一眼看出在改哪一步。</summary>
@@ -658,8 +769,14 @@ public class PlanPage : ContentPage
 		}
 		try
 		{
+			byte[] before = File.ReadAllBytes(_currentPath);
+			File.WriteAllBytes(_currentPath + ".bak", before);   // 先留原样备份
 			File.WriteAllBytes(_currentPath, _current.Save());
-			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath), "好");
+			SaveParamText();                                     // 再把「文本参数」写回字符串槽
+			LoadPlan(_currentPath);                              // 重载，界面按新内容刷新
+			if (_sel >= 0 && _current != null && _sel < _current.Steps.Count) SelectStep(_sel);
+			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath)
+				+ "\n（原文件已备份为 .fan.bak）", "好");
 		}
 		catch (Exception ex)
 		{
@@ -983,9 +1100,11 @@ public class PlanPage : ContentPage
 		}
 		if (page == null)
 		{
+			SelectStep(index);      // 直接选中这一步，参数（含文本参数）就在下面的设计页里
 			await DisplayAlert("这类步骤没有独立窗口",
 				"第 " + (index + 1) + " 步是「" + _current.Steps[index].ClassName + "」，"
-				+ "属于方案内部的循环/基本操作/后期处理，没有对应的窗口页。", "好");
+				+ "属于方案内部的循环/基本操作/后期处理，没有对应的窗口页。\n\n"
+				+ "它的参数直接在下方「设计」里改（文本参数/数字参数/结果提取/上交方式），改完点「保存修改」。", "好");
 			return;
 		}
 		await Navigation.PushAsync(page);
@@ -1202,13 +1321,29 @@ public class PlanPage : ContentPage
 				if (!dep.TryGetValue(i, out d0)) d0 = 0;
 				string line = new string(' ', d0 * 2) + (d0 == 0 ? "├ " : "└ ") + st.ClassName + "." + st.ActionName;
 				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
+				// 排版：主行只放「序号 类.动作」，参数另外起一行小字，
+				// 这样长步骤名不会被参数挤成三行，一屏能看到更多步
+				VerticalStackLayout cell = new VerticalStackLayout { Spacing = 1 };
 				Label lb = new Label
 				{
-					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
-					FontSize = 14,
+					Text = (i + 1) + ". " + line,
+					FontSize = 13.5,
 					TextColor = invalid ? Colors.Red : TitleColor,
-					LineBreakMode = LineBreakMode.WordWrap
+					LineBreakMode = LineBreakMode.TailTruncation,
+					MaxLines = 1
 				};
+				cell.Add(lb);
+				if (note.Length > 0)
+				{
+					cell.Add(new Label
+					{
+						Text = "    // " + note,
+						FontSize = 10.5,
+						TextColor = SubColor,
+						LineBreakMode = LineBreakMode.TailTruncation,
+						MaxLines = 1
+					});
+				}
 				Grid lineBox = new Grid
 				{
 					ColumnSpacing = 4,
@@ -1218,7 +1353,7 @@ public class PlanPage : ContentPage
 						new ColumnDefinition { Width = GridLength.Auto }
 					}
 				};
-				lineBox.Add(lb, 0, 0);
+				lineBox.Add(cell, 0, 0);
 				Button menu = new Button
 				{
 					Text = "⋮",
