@@ -197,6 +197,30 @@ public class AiPage : ContentPage
 		AddBubble("user", text);
 		_input.Text = "";
 
+		// /nq 指令：不联网，直接在本机算
+		if (text.StartsWith("/nq", StringComparison.OrdinalIgnoreCase))
+		{
+			string nqText = text.Substring(3).Trim();
+			if (nqText.Length == 0) nqText = "帮助";
+			_busy.IsVisible = true;
+			_busy.IsRunning = true;
+			try
+			{
+				string r = await NqEngine.RunAsync(nqText);
+				AddBubble("assistant", "🛠 nq 执行结果\n" + (string.IsNullOrEmpty(r) ? "（没有输出）" : r));
+			}
+			catch (Exception ex)
+			{
+				AddBubble("assistant", "nq 执行失败：" + ex.Message);
+			}
+			finally
+			{
+				_busy.IsRunning = false;
+				_busy.IsVisible = false;
+			}
+			return;
+		}
+
 		if (key.Length == 0)
 		{
 			AddBubble("assistant", "还没有填 API Key。可以点「网页版」去问，或填入 Key 后重发。");
@@ -260,7 +284,20 @@ public class AiPage : ContentPage
 			JsonArray calls = msg["tool_calls"] as JsonArray;
 			if (calls == null || calls.Count == 0)
 			{
-				return msg["content"]?.GetValue<string>() ?? "";
+				string content = msg["content"]?.GetValue<string>() ?? "";
+				// 回复里带 ```nq 代码块 -> 问一句要不要本机执行（这就是「AI 写指令、本机跑」）
+				string nq = ExtractNq(content);
+				if (nq.Length > 0)
+				{
+					bool go = await DisplayAlert("检测到 nq 指令",
+						nq.Length > 600 ? nq.Substring(0, 600) + "…" : nq, "执行", "先不执行");
+					if (go)
+					{
+						string r = await NqEngine.RunAsync(nq);
+						content += "\n\n—— nq 执行结果 ——\n" + (string.IsNullOrEmpty(r) ? "（没有输出）" : r);
+					}
+				}
+				return content;
 			}
 
 			JsonObject assistant = new JsonObject
@@ -324,8 +361,98 @@ public class AiPage : ContentPage
 					}
 				}
 			}
+			new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = "run_nq",
+					["description"] = "执行 nq 指令（本机运算，不联网）。一行一条：开奖 [N] / 查询 [期数=N][方向=X][左=N][右=N] 公式 / 验证 [期数=N] 公式 / 方案 <方案名> [期数=N]",
+					["parameters"] = new JsonObject
+					{
+						["type"] = "object",
+						["properties"] = new JsonObject
+						{
+							["text"] = new JsonObject { ["type"] = "string", ["description"] = "nq 指令文本，一行一条" }
+						},
+						["required"] = new JsonArray { "text" }
+					}
+				}
+			},
+			new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = "web_fetch",
+					["description"] = "联网抓网页或接口，返回纯文本（自动去掉 html 标签）。查实时开奖、赔率、新闻、资料都用它",
+					["parameters"] = new JsonObject
+					{
+						["type"] = "object",
+						["properties"] = new JsonObject
+						{
+							["url"] = new JsonObject { ["type"] = "string", ["description"] = "http/https 完整地址" },
+							["max_chars"] = new JsonObject { ["type"] = "integer", ["description"] = "最多返回多少字，默认 4000" }
+						},
+						["required"] = new JsonArray { "url" }
+					}
+				}
+			},
+			new JsonObject
+			{
+				["type"] = "function",
+				["function"] = new JsonObject
+				{
+					["name"] = "refresh_draws",
+					["description"] = "联网把开奖数据更新到最新一期（App 内置接口，不用给参数）",
+					["parameters"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }
+				}
+			}
 		};
 		return arr;
+	}
+
+	/// <summary>从回复里抽出第一个 ```nq 代码块的内容（AI 写指令、本机执行）。</summary>
+	private static string ExtractNq(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		int i = text.IndexOf("```nq", StringComparison.OrdinalIgnoreCase);
+		if (i < 0) return "";
+		int s = text.IndexOf('\n', i);
+		if (s < 0) return "";
+		int e = text.IndexOf("```", s + 1);
+		if (e < 0) return "";
+		return text.Substring(s + 1, e - s - 1).Trim();
+	}
+
+	/// <summary>联网抓取：HTTP GET → 去 html 标签 → 压空白 → 截断。给 AI 的 web_fetch 用。</summary>
+	private static async Task<string> WebFetchAsync(string url, int maxChars)
+	{
+		if (string.IsNullOrWhiteSpace(url)) return "url 为空";
+		url = url.Trim();
+		if (!url.StartsWith("http://") && !url.StartsWith("https://")) return "只支持 http/https 地址";
+		if (maxChars < 500) maxChars = 500;
+		if (maxChars > 20000) maxChars = 20000;
+		try
+		{
+			using HttpResponseMessage r = await Http.GetAsync(url);
+			string body = await r.Content.ReadAsStringAsync();
+			if (!r.IsSuccessStatusCode) return "抓取失败：HTTP " + (int)r.StatusCode;
+			string text = System.Text.RegularExpressions.Regex.Replace(
+				body, "<script[\\s\\S]*?</script>", " ",
+				System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+			text = System.Text.RegularExpressions.Regex.Replace(
+				text, "<style[\\s\\S]*?</style>", " ",
+				System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+			text = System.Text.RegularExpressions.Regex.Replace(text, "<[^>]+>", " ");
+			text = text.Replace("&nbsp;", " ").Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">");
+			text = System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ").Trim();
+			return text.Length <= maxChars ? text : text.Substring(0, maxChars) + "…（已截断）";
+		}
+		catch (Exception ex)
+		{
+			return "抓取失败：" + ex.Message;
+		}
 	}
 
 	private async Task<string> RunToolAsync(string name, string argsJson)
@@ -380,6 +507,25 @@ public class AiPage : ContentPage
 				};
 				string outp = await XyFuncRegistry.RunOffThreadAsync("验证", ctx, 120000);
 				return Trunc(outp ?? "", 4000);
+			}
+			if (name == "run_nq")
+			{
+				string t = a?["text"]?.GetValue<string>() ?? "";
+				return await NqEngine.RunAsync(t);
+			}
+			if (name == "web_fetch")
+			{
+				string url = a?["url"]?.GetValue<string>() ?? "";
+				int max = a?["max_chars"]?.GetValue<int>() ?? 4000;
+				return await WebFetchAsync(url, max);
+			}
+			if (name == "refresh_draws")
+			{
+				bool changed = await DrawRepo.UpdateAsync();
+				await DrawStore.LoadAsync(true);
+				return changed
+					? ("已联网更新，现在共 " + DrawStore.Rows.Count + " 期")
+					: ("已经是最新（共 " + DrawStore.Rows.Count + " 期），没有新数据");
 			}
 			return "未知工具：" + name;
 		}
