@@ -1174,7 +1174,7 @@ public class PlanPage : ContentPage
 			_flowList.Children.Add(new Label
 			{
 				Text = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path),
-				FontSize = 16,
+				FontSize = 14,
 				TextColor = TitleColor,
 				FontAttributes = FontAttributes.Bold,
 				Margin = new Thickness(2, 0, 2, 6)
@@ -1189,7 +1189,7 @@ public class PlanPage : ContentPage
 				Label lb = new Label
 				{
 					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
-					FontSize = 16,
+					FontSize = 14,
 					TextColor = invalid ? Colors.Red : TitleColor,
 					LineBreakMode = LineBreakMode.WordWrap
 				};
