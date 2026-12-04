@@ -80,6 +80,8 @@ public class PlanPage : ContentPage
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
 	private readonly CheckBox _opDetail = new CheckBox { IsChecked = true };
 	private Button _execBtn;
+	private Button _designRunBtn;
+	private readonly Entry _designTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60, FontSize = 13 };
 	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
@@ -96,6 +98,8 @@ public class PlanPage : ContentPage
 		try { XyProgress.RequestCancel(); } catch { }
 		_running = false;
 		if (_execBtn != null) _execBtn.Text = "执行";
+		if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
+		if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
 		_busy.IsRunning = false;
 		_busy.IsVisible = false;
 		_progress.IsVisible = false;
@@ -684,6 +688,37 @@ public class PlanPage : ContentPage
 		};
 		saveStep.Clicked += delegate { SaveStep(); };
 		_design.Children.Add(saveStep);
+
+		// 执行条：设计页直接能跑，不用再切到「运算」tab
+		Grid runBar = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		runBar.Add(new Label { Text = "期数", FontSize = 13, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		runBar.Add(_designTerms, 1, 0);
+		Button runNow = new Button
+		{
+			Text = "▶ 执行方案",
+			FontSize = 13,
+			CornerRadius = 18,
+			HeightRequest = 40,
+			WidthRequest = 140,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		_designRunBtn = runNow;
+		runNow.Clicked += delegate
+		{
+			if (_running) { StopRun(); return; }
+			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
+			_ = RunAsync(f, _designTerms.Text);
+		};
+		runBar.Add(runNow, 2, 0);
+		_design.Children.Add(runBar);
+
+		_progText.FontSize = 11;
+		_design.Children.Add(_progText);
+		_design.Children.Add(_progress);
 
 		_design.Children.Add(new Label
 		{
@@ -1596,6 +1631,7 @@ public class PlanPage : ContentPage
 		_running = true;
 		_cts = new System.Threading.CancellationTokenSource();
 		if (_execBtn != null) _execBtn.Text = "停止";
+		if (_designRunBtn != null) _designRunBtn.Text = "■ 停止";
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		_progress.IsVisible = true;
