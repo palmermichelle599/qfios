@@ -1432,7 +1432,7 @@ internal static class W1Run
 		if (ctx.Rows == null || ctx.Rows.Count == 0) return "没有开奖数据，请先更新开奖记录。";
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
-		int end = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows.Count - 2));
+		int end = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows.Count - 1));
 		int from = Math.Max(1, end - terms + 1);
 
 		StringBuilder sb = new StringBuilder();
@@ -1440,7 +1440,7 @@ internal static class W1Run
 		XyProgress.Begin();
 		try
 		{
-			for (int p = from; p <= end && blocks < 30; p++)
+			for (int p = from; p <= end && blocks < 60; p++)
 			{
 			XyFuncContext sub = new XyFuncContext
 			{
