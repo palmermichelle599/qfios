@@ -178,6 +178,9 @@ public class GroupPage : ContentPage
 
 		_dir.Items.Add("特别号");
 		for (int i = 1; i <= 6; i++) _dir.Items.Add("平码" + "一二三四五六"[i - 1]);
+		// 原版计算方向共 9 项：特别号(6)、平码一~六(0~5)、纯平码(7)、平特码(8)
+		_dir.Items.Add("纯平码");
+		_dir.Items.Add("平特码");
 		_dir.SelectedIndex = 0;
 		foreach (string f in WindowSpecs.Of("group").Funcs) _func.Items.Add(f);
 		_func.SelectedIndex = 0;
@@ -309,7 +312,7 @@ public class GroupPage : ContentPage
 			Rows = rows,
 			EndIndex = end,
 			Terms = Math.Max(1, ParseInt(_analyze.Text, 1)),
-			Dir = _dir.SelectedIndex <= 0 ? 6 : _dir.SelectedIndex - 1,
+			Dir = _dir.SelectedIndex <= 0 ? 6 : (_dir.SelectedIndex <= 6 ? _dir.SelectedIndex - 1 : _dir.SelectedIndex),
 			ParamA = ParseInt(_groups.Text, 2),
 			ParamB = ParseInt(_perGroup.Text, 100),
 			ParamAText = (_paramA.Text ?? "") + ";" + tokens,
