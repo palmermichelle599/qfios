@@ -1,4 +1,4 @@
-using Microsoft.Maui.Graphics;
+﻿using Microsoft.Maui.Graphics;
 
 namespace QFApp.Services;
 
@@ -15,7 +15,7 @@ public static class Theme
     public const string AppSlogan = "本地离线计算 · 逍遥规则引擎";
 
     /// <summary>构建标记：每次出包改这里，界面和安装的包能对上号。</summary>
-    public const string BuildStamp = "b1202-2000";
+    public const string BuildStamp = "2026.12.04-2229";
 
     // ---- 品牌色：玉绿 ----
     public static readonly Color Primary = Color.FromArgb("#1F8A6B");
