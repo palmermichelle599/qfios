@@ -209,6 +209,9 @@ public class BatchPage : ContentPage
 
 		_dir.Items.Add("特别号");
 		for (int i = 1; i <= 6; i++) _dir.Items.Add("平码" + "一二三四五六"[i - 1]);
+		// 原版计算方向共 9 项：特别号(6)、平码一~六(0~5)、纯平码(7)、平特码(8)
+		_dir.Items.Add("纯平码");
+		_dir.Items.Add("平特码");
 		_dir.SelectedIndex = 0;
 
 		_input.TextChanged += delegate { UpdateLines(); };
@@ -318,7 +321,7 @@ public class BatchPage : ContentPage
 			Rows = rows,
 			EndIndex = end,
 			Terms = ParseInt(_nTerms.Text, 10),
-			Dir = _dir.SelectedIndex <= 0 ? 6 : _dir.SelectedIndex - 1,
+			Dir = _dir.SelectedIndex <= 0 ? 6 : (_dir.SelectedIndex <= 6 ? _dir.SelectedIndex - 1 : _dir.SelectedIndex),
 			ParamA = ParseInt(_paramA.Text, 0),
 			ParamB = ParseInt(_paramB.Text, 0),
 			ParamAText = BuildTokens(),
