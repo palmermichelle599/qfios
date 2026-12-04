@@ -211,6 +211,9 @@ public class RandomPage : ContentPage
 
 		_dir.Items.Add("特别号");
 		for (int i = 1; i <= 6; i++) _dir.Items.Add("平码" + "一二三四五六"[i - 1]);
+		// 原版计算方向共 9 项：特别号(6)、平码一~六(0~5)、纯平码(7)、平特码(8)
+		_dir.Items.Add("纯平码");
+		_dir.Items.Add("平特码");
 		_dir.SelectedIndex = 0;
 
 		for (int i = 0; i < MxyEngine.ClassNames.Length; i++)
@@ -333,7 +336,7 @@ public class RandomPage : ContentPage
 			EndIndex = end,
 			Terms = ParseInt(_onlyTerms.Text, 10),
 			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
-			Dir = _dir.SelectedIndex <= 0 ? 6 : _dir.SelectedIndex - 1,
+			Dir = _dir.SelectedIndex <= 0 ? 6 : (_dir.SelectedIndex <= 6 ? _dir.SelectedIndex - 1 : _dir.SelectedIndex),
 			ParamA = ParseInt(_kuCount.Text, 10),
 			ParamB = ParseInt(_perKu.Text, 100),
 			ParamAText = BuildTokens(),
