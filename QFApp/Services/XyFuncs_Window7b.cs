@@ -1112,6 +1112,13 @@ internal static class XyFanStepExec
 			if (!run.Notes.Contains(note)) run.Notes.Add(note);
 		}
 		if (!XyFanText.ValidClass(cls)) cls = 0;
+		// 诊断：把每一步最终用的类记进执行说明，方便和桌面结果比对
+		if (run != null && run.Notes != null && step != null)
+		{
+			string dn = "第" + (step.Index + 1) + "步 " + XyClassValue.NameOf(cls)
+				+ "（设置#" + step.PosXySetValue + "）";
+			if (!run.Notes.Contains(dn)) run.Notes.Add(dn);
+		}
 		return cls;
 	}
 
@@ -3434,15 +3441,24 @@ internal static class XyFanStepExec
 			{
 				// 文档：定位=结果按次数从小到大编号（相同次数同号）；近期定位出最多=N：
 				// 统计前 N 期「开奖值所在定位编号」的出现次数，取最多的编号，本期取该编号上的值。
-				int nWin = 29;
-				int eq = (param ?? "").IndexOf('=');
-				if (eq >= 0)
+				int nWin = 0;
+				string ptxt = param ?? "";
+				int from = 0;
+				int key = ptxt.IndexOf("出最多", StringComparison.Ordinal);
+				if (key >= 0) from = key + 3;                       // 「近期定位出最多30期」
+				else
 				{
-					int k = eq + 1;
-					while (k < param.Length && (param[k] < '0' || param[k] > '9')) k++;
+					int eq0 = ptxt.IndexOf('=');
+					if (eq0 >= 0) from = eq0 + 1;                   // 「…=30」
+				}
+				for (int k = from; k < ptxt.Length; k++)
+				{
+					if (ptxt[k] < '0' || ptxt[k] > '9') continue;
 					int j = k;
-					while (j < param.Length && param[j] >= '0' && param[j] <= '9') j++;
-					if (j > k) int.TryParse(param.Substring(k, j - k), out nWin);
+					while (j < ptxt.Length && ptxt[j] >= '0' && ptxt[j] <= '9') j++;
+					int v0;
+					if (int.TryParse(ptxt.Substring(k, j - k), out v0)) { nWin = v0; break; }
+					k = j;
 				}
 				if (nWin < 2 || nWin > 99) nWin = 29;
 				int clsL = (int)last.F[XyZhu.FieldType];
@@ -3497,6 +3513,8 @@ internal static class XyFanStepExec
 			{
 			}
 			StringBuilder sbL = new StringBuilder();
+			run.Notes.Add("数据中心 " + run.State.DataCenter.Count + " 条；本期记录类="
+				+ (int)last.F[XyZhu.FieldType] + "，pos=" + posL);
 			sbL.Append("方案: ").Append(XyFanResult.ShortName(XyFanResult.CurrentFanPath(run)))
 			   .Append(' ').Append(Year(run)).Append("年").Append(posL.ToString("0000")).Append("期 ")
 			   .Append(XyClassValue.NameOf((int)last.F[XyZhu.FieldType])).Append(' ')
