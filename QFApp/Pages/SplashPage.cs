@@ -8,89 +8,79 @@ using Microsoft.Maui.Graphics;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 启动画面：红/蓝/绿三个圆点向中间合拢，合成三色球，再淡入主界面。
-/// 同时 Info.plist 里配了 UILaunchScreen（splash_ball.png），所以冷启动也不是黑屏。
+/// 启动画面：照 Windows 开机那样 —— 纯黑底、居中图标、下面一圈转动的圆点，没有多余文字。
+/// 图标沿用三色（深蓝底 + 白色柱状 + 红点），和 App 图标是同一套配色。
 /// </summary>
 public class SplashPage : ContentPage
 {
-	private readonly Image _red;
-	private readonly Image _blue;
-	private readonly Image _green;
-	private readonly Image _ball;
+	private readonly GraphicsView _logo;
+	private readonly Grid _ring;
+	private readonly Label _name;
 	private bool _started;
 
 	public SplashPage()
 	{
-		BackgroundColor = Colors.White;
+		BackgroundColor = Colors.Black;
 
-		_ball = new Image
+		_logo = new GraphicsView
 		{
-			Source = ImageSource.FromFile("splash_ball.png"),
-			WidthRequest = 190,
-			HeightRequest = 190,
-			Opacity = 0,
-			Scale = 0.92,
+			Drawable = new SplashIcon(),
+			WidthRequest = 132,
+			HeightRequest = 132,
 			HorizontalOptions = LayoutOptions.Center,
-			VerticalOptions = LayoutOptions.Center
+			VerticalOptions = LayoutOptions.Center,
+			Opacity = 0,
+			Scale = 0.92
 		};
 
-		_red = Piece("splash_red.png", 40, 210);
-		_blue = Piece("splash_blue.png", 210, -150);
-		_green = Piece("splash_green.png", -215, 40);
-		_red.Rotation = 140;
-		_blue.Rotation = -170;
-		_green.Rotation = 150;
+		// 一圈白点（Windows 开机那种），靠 TranslationX/Y 排成圆，整体旋转
+		_ring = new Grid
+		{
+			WidthRequest = 56,
+			HeightRequest = 56,
+			HorizontalOptions = LayoutOptions.Center,
+			Opacity = 0
+		};
+		for (int i = 0; i < 8; i++)
+		{
+			double a = i * Math.PI / 4.0;
+			Ellipse dot = new Ellipse
+			{
+				WidthRequest = 9,
+				HeightRequest = 9,
+				Fill = new SolidColorBrush(Colors.White),
+				Opacity = 0.15 + 0.85 * (i / 7.0),
+				TranslationX = 21 * Math.Cos(a),
+				TranslationY = 21 * Math.Sin(a),
+				HorizontalOptions = LayoutOptions.Center,
+				VerticalOptions = LayoutOptions.Center
+			};
+			_ring.Children.Add(dot);
+		}
 
-		Grid stack = new Grid();
-		stack.Children.Add(_red);
-		stack.Children.Add(_blue);
-		stack.Children.Add(_green);
-		stack.Children.Add(_ball);
+		_name = new Label
+		{
+			Text = "数据大师",
+			FontSize = 15,
+			TextColor = Color.FromArgb("#7A8A9A"),
+			HorizontalOptions = LayoutOptions.Center,
+			Margin = new Thickness(0, 18, 0, 0),
+			Opacity = 0
+		};
 
 		VerticalStackLayout root = new VerticalStackLayout
 		{
-			Spacing = 6,
+			Spacing = 28,
 			VerticalOptions = LayoutOptions.Center,
 			HorizontalOptions = LayoutOptions.Center
 		};
-		root.Children.Add(new Grid { HeightRequest = 220, WidthRequest = 220, Children = { stack } });
-		root.Children.Add(new Label
-		{
-			Text = "数据大师",
-			FontSize = 20,
-			FontAttributes = FontAttributes.Bold,
-			TextColor = Color.FromArgb("#17786C"),
-			HorizontalOptions = LayoutOptions.Center,
-			Margin = new Thickness(0, 6, 0, 0)
-		});
+		root.Children.Add(_logo);
+		root.Children.Add(_ring);
+		root.Children.Add(_name);
+
 		Grid page = new Grid();
 		page.Children.Add(root);
-		page.Children.Add(new Label
-		{
-			Text = "数据大师启动中…",
-			FontSize = 13,
-			TextColor = Color.FromArgb("#8A97A5"),
-			HorizontalOptions = LayoutOptions.Center,
-			VerticalOptions = LayoutOptions.End,
-			Margin = new Thickness(0, 0, 0, 64)
-		});
 		Content = page;
-	}
-
-	private static Image Piece(string file, double tx, double ty)
-	{
-		return new Image
-		{
-			Source = ImageSource.FromFile(file),
-			WidthRequest = 190,
-			HeightRequest = 190,
-			HorizontalOptions = LayoutOptions.Center,
-			VerticalOptions = LayoutOptions.Center,
-			TranslationX = tx,
-			TranslationY = ty,
-			Scale = 0.92,
-			Opacity = 0.98
-		};
 	}
 
 	protected override async void OnAppearing()
@@ -98,34 +88,19 @@ public class SplashPage : ContentPage
 		base.OnAppearing();
 		if (_started) return;
 		_started = true;
+
+		_ = Spin();
 		try
 		{
-			// 像 Win7 开机那样：三块带旋转、沿着弧线慢慢收拢，最后合成一个球
-			_ball.Opacity = 0;
-			await Task.WhenAll(
-				_green.TranslateTo(-60, 30, 520, Easing.CubicOut),
-				_blue.TranslateTo(50, -40, 520, Easing.CubicOut),
-				_red.TranslateTo(-20, 60, 520, Easing.CubicOut));
-			await Task.WhenAll(
-				_green.TranslateTo(0, 0, 900, Easing.CubicInOut),
-				_blue.TranslateTo(0, 0, 900, Easing.CubicInOut),
-				_red.TranslateTo(0, 0, 900, Easing.CubicInOut),
-				_green.RotateTo(0, 900, Easing.CubicInOut),
-				_blue.RotateTo(0, 900, Easing.CubicInOut),
-				_red.RotateTo(0, 900, Easing.CubicInOut));
-			await Task.WhenAll(
-				_green.ScaleTo(1.05, 260, Easing.CubicOut),
-				_blue.ScaleTo(1.05, 260, Easing.CubicOut),
-				_red.ScaleTo(1.05, 260, Easing.CubicOut));
-			// 合成：三块淡出、完整球淡入，再轻轻弹一下
-			await Task.WhenAll(_red.FadeTo(0, 300), _blue.FadeTo(0, 300), _green.FadeTo(0, 300), _ball.FadeTo(1, 300));
-			await _ball.ScaleTo(1.06, 240, Easing.CubicOut);
-			await _ball.ScaleTo(1.0, 200, Easing.CubicInOut);
-			await Task.Delay(650);
+			await _logo.FadeTo(1, 420, Easing.CubicOut);
+			await _logo.ScaleTo(1.0, 260, Easing.CubicOut);
+			await Task.WhenAll(_ring.FadeTo(0.9, 260), _name.FadeTo(1, 260));
+			await Task.Delay(900);
 		}
 		catch
 		{
 		}
+
 		try
 		{
 			if (Application.Current != null && Application.Current.Windows.Count > 0)
@@ -135,10 +110,83 @@ public class SplashPage : ContentPage
 		}
 		catch
 		{
-			if (Application.Current != null && Application.Current.Windows.Count > 0)
+		}
+	}
+
+	/// <summary>圆点匀速转圈，一直转到换页为止。</summary>
+	private async Task Spin()
+	{
+		while (true)
+		{
+			try
 			{
-				Application.Current.Windows[0].Page = new MainTabs();
+				_ring.Rotation = 0;
+				await _ring.RotateTo(360, 1050, Easing.Linear);
+			}
+			catch
+			{
+				return;
 			}
 		}
+	}
+}
+
+/// <summary>启动画面里的图标：深蓝圆角底 + 三根白柱 + 红点（和 App 图标同一套三色）。</summary>
+internal sealed class SplashIcon : IDrawable
+{
+	public void Draw(ICanvas canvas, RectF rect)
+	{
+		float w = rect.Width;
+		float h = rect.Height;
+		float r = w * 0.22f;
+
+		canvas.FillColor = Color.FromArgb("#0E2A54");
+		canvas.FillRoundedRectangle(rect.X, rect.Y, w, h, r);
+
+		// 下半部分压一层亮蓝，做出渐变感（不依赖渐变 API）
+		canvas.FillColor = Color.FromArgb("#1E88E5");
+		canvas.SaveState();
+		canvas.ClipPath(BuildBottomHalf(rect));
+		canvas.FillRectangle(rect.X, rect.Y + h * 0.42f, w, h * 0.58f);
+		canvas.RestoreState();
+
+		canvas.FillColor = Colors.White;
+		float bw = w * 0.105f;
+		float bx = w * 0.30f;
+		float gap = w * 0.075f;
+		float[] heights = { h * 0.30f, h * 0.38f, h * 0.48f };
+		float baseY = h * 0.62f;
+		for (int i = 0; i < 3; i++)
+		{
+			float x = bx + i * (bw + gap);
+			canvas.FillRoundedRectangle(x, baseY - heights[i], bw, heights[i], bw * 0.28f);
+		}
+
+		// 红点：最高柱正上方
+		float cx = bx + 2 * (bw + gap) + bw / 2f;
+		float rad = w * 0.066f;
+		canvas.FillColor = Color.FromArgb("#E63946");
+		canvas.FillCircle(cx, baseY - heights[2] - rad * 1.15f, rad);
+
+		// 底部一条细白线
+		canvas.FillColor = Colors.White;
+		canvas.FillRoundedRectangle(bx, h * 0.80f, bw * 2 + gap + bw, h * 0.028f, h * 0.014f);
+	}
+
+	private static PathF BuildBottomHalf(RectF rect)
+	{
+		float w = rect.Width;
+		float h = rect.Height;
+		float r = w * 0.22f;
+		PathF p = new PathF();
+		float y0 = rect.Y + h * 0.42f;
+		p.MoveTo(rect.X, y0);
+		p.LineTo(rect.X + w, y0);
+		p.LineTo(rect.X + w, rect.Y + h - r);
+		p.QuadTo(rect.X + w, rect.Y + h, rect.X + w - r, rect.Y + h);
+		p.LineTo(rect.X + r, rect.Y + h);
+		p.QuadTo(rect.X, rect.Y + h, rect.X, rect.Y + h - r);
+		p.Close();
+		return p;
 	}
 }
