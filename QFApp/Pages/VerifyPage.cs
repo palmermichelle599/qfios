@@ -201,6 +201,9 @@ public class VerifyPage : ContentPage
 		_dir.Items.Add("平码四");
 		_dir.Items.Add("平码五");
 		_dir.Items.Add("平码六");
+		// 原版计算方向共 9 项：特别号(6)、平码一~六(0~5)、纯平码(7)、平特码(8)
+		_dir.Items.Add("纯平码");
+		_dir.Items.Add("平特码");
 		_dir.SelectedIndex = 0;
 
 		_input.TextChanged += delegate { UpdateCount(); };
@@ -219,7 +222,7 @@ public class VerifyPage : ContentPage
 		get
 		{
 			int i = _dir.SelectedIndex;
-			return i <= 0 ? 6 : i - 1;
+			return i <= 0 ? 6 : (i <= 6 ? i - 1 : i);
 		}
 	}
 
