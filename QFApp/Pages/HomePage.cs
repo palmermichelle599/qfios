@@ -179,10 +179,6 @@ public class HomePage : ContentPage
 		root.Children.Add(DrawCard());
 
 		root.Children.Add(Section("计算"));
-		root.Children.Add(Row("🤖", "AI 助手", "填 API Key 可直接问；也能去网页版", delegate
-		{
-			_ = Navigation.PushAsync(new AiPage());
-		}));
 		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
 		{
 			_ = Navigation.PushAsync(new OnlineDataPage());
