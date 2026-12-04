@@ -419,7 +419,13 @@ internal sealed class W1D
 			int prevTotal = 0;
 			if (row > 0 && Rows[row - 1].Balls != null)
 			{
-				for (int k = 0; k < 7; k++) prevTotal += Rows[row - 1].Balls[k];
+				string sq = Environment.GetEnvironmentVariable("QFAPP_SHANGQI");
+				int[] pb = Rows[row - 1].Balls;
+				if (sq == "7") { for (int k = 0; k < 7 && k < pb.Length; k++) prevTotal += pb[k]; }
+				else if (sq == "sp") { prevTotal = pb.Length > 6 ? pb[6] : 0; }
+				else if (sq == "period") { prevTotal = Rows[row - 1].Period; }
+				else if (sq == "all") { for (int k = 0; k < 6 && k < pb.Length; k++) prevTotal += pb[k]; prevTotal = prevTotal * 10 + (pb.Length > 6 ? pb[6] : 0); }
+				else { for (int k = 0; k < 6 && k < pb.Length; k++) prevTotal += pb[k]; }
 			}
 			// 开奖年/月/日来自数据里的日期；月日以前被硬编码成 1/1，「开奖月/开奖日」类属性会算错
 			cache[row] = MxyEngine.Attributes(r.Balls, sort == 1, r.Period, prevTotal, r.Year,
@@ -676,6 +682,14 @@ internal static class W1Kit
 	public static int[] CanshuOverride;
 
 	/// <summary>
+	/// 最近一次 PoolFormulas 真正拿来组合的有效参数个数（AutoExclude 之后）和来源。
+	/// 原来诊断日志打的是 ParamPool.Selected.Count —— 那是界面默认池，恒为 48，
+	/// 跟「这次用没用方案表」「AutoExclude 掉了几个」都无关，看不出真正用了几个参数。
+	/// </summary>
+	public static int LastActCount;
+	public static string LastPoolSource = "";
+
+	/// <summary>
 	/// 源码 CalXy1DataNew 35969-36036 的 nAutoPaichu：未勾「强制使用参数」时，
 	/// 按公式类把与本号码属性重复的参数列清零，再统计有效参数（nMinChaXunShuXing）。
 	/// 列区间（与 MxyEngine.Names 下标一一对应：12..20 合尾、21..29 尾数、30..36 生肖）：
@@ -753,23 +767,27 @@ internal static class W1Kit
 		{
 			for (int i = 0; i < over.Length; i++)
 			{
-				if (over[i] >= 0 && over[i] < MxyEngine.Names.Length) act.Add(over[i]);
+				if (over[i] >= 0 && over[i] < MxyEngine.CanshuMax) act.Add(over[i]);
 			}
 		}
 		else
 		{
 			foreach (int id in ParamPool.Selected)
 			{
-				if (id >= 0 && id < MxyEngine.Names.Length) act.Add(id);
+				if (id >= 0 && id < MxyEngine.CanshuMax) act.Add(id);
 			}
 		}
 		act.Sort();
+		string src = (over != null && over.Length > 0) ? "方案表" : "界面池";
 		if (act.Count == 0)
 		{
+			src = "全量";
 			for (int i = 0; i < MxyEngine.Names.Length; i++) act.Add(i);
 		}
 		// 源码 35969 起：未勾「强制使用参数」时按公式类排除冗余属性列，再统计有效参数个数
 		if (!d.P.ForceCanshu) AutoExclude(act, d.P.Type);
+		LastActCount = act.Count;
+		LastPoolSource = src + (d.P.ForceCanshu ? "" : "·排除后");
 		int k = d.P.Terms;
 		if (k < 1) k = 1;
 		if (k > act.Count) k = act.Count;
@@ -907,7 +925,7 @@ internal static class W1Kit
 			{
 				System.Console.Error.WriteLine("[xinyun] pos=" + pos + " 项数=" + d.P.Terms + " 级别=" + d.P.Level
 					+ " 期数合计=" + d.P.TermTotal + " 左=" + d.P.Left + " 右=" + d.P.Right
-					+ " 池=" + ParamPool.Selected.Count + " 命中公式=" + r.Valid
+					+ " 池=" + W1Kit.LastActCount + "(" + W1Kit.LastPoolSource + ") 命中公式=" + r.Valid
 					+ " ms=" + sw.ElapsedMilliseconds);
 			}
 			catch
@@ -1496,7 +1514,17 @@ internal static class W1Run
 		foreach (W1F f in W1Kit.Formulas(d))
 		{
 			if (valid >= cap) break;
-			if (!W1Engine.Judge(d, f, d.P.Pos, mode)) continue;
+			bool pass = W1Engine.Judge(d, f, d.P.Pos, mode);
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG2") == "1")
+			{
+				try
+				{
+					System.Console.Error.WriteLine("[cand] pass=" + (pass ? 1 : 0)
+						+ " val=" + d.Value(f, d.P.Pos, mode) + " " + W1Kit.SaveLine(d, f, d.P.Pos));
+				}
+				catch { }
+			}
+			if (!pass) continue;
 			if (d.P.ExcludeSame)
 			{
 				string key = W1Kit.SameKey(d, f, d.P.NoSameTerms);
@@ -1504,6 +1532,11 @@ internal static class W1Run
 			}
 			valid++;
 			int value = d.Value(f, d.P.Pos, mode);
+			if (value <= 0 && Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				try { System.Console.Error.WriteLine("[zero] type=" + f.Type + " value=" + value + " " + W1Kit.SaveLine(d, f, d.P.Pos)); }
+				catch { }
+			}
 			if (mode == DAI)
 			{
 				int mod = XyClassValue.ModOf(f.Type);
@@ -1537,9 +1570,23 @@ internal static class W1Run
 		{
 			try
 			{
+				string perTxt = "";
+				try
+				{
+					if (d.P.Pos >= 0 && d.P.Pos < d.Rows.Count)
+						perTxt = " 基准=" + d.Rows[d.P.Pos].Year + "-" + d.Rows[d.P.Pos].Period;
+				}
+				catch { }
 				System.Console.Error.WriteLine("[chaxun] mode=" + mode + " 级别=" + d.P.Level + " 项数=" + d.P.Terms
-					+ " 池=" + ParamPool.Selected.Count + " 左=" + d.P.Left + " 右=" + d.P.Right
-					+ " 期数合计=" + d.P.TermTotal + " 命中公式=" + valid);
+					+ " 池=" + W1Kit.LastActCount + "(" + W1Kit.LastPoolSource + ") 左=" + d.P.Left + " 右=" + d.P.Right
+					+ " 期数合计=" + d.P.TermTotal + " 命中公式=" + valid + perTxt);
+				{
+					StringBuilder cb = new StringBuilder("[cnt] ");
+					int mod0 = XyClassValue.ModOf(d.P.Type);
+					if (mod0 <= 0) mod0 = d.Mod;
+					for (int v = 1; v <= mod0; v++) cb.Append(v).Append('=').Append(cnt[v]).Append(' ');
+					System.Console.Error.WriteLine(cb.ToString());
+				}
 			}
 			catch
 			{

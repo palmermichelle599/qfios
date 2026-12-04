@@ -683,9 +683,15 @@ internal static class XyFanTiqu
 			try
 			{
 				StringBuilder dbg = new StringBuilder();
-				for (int c = 1; c <= mog && c <= 8; c++) dbg.Append(a[c]).Append(',');
+				StringBuilder who = new StringBuilder();
+				for (int c = 1; c <= mog; c++)
+				{
+					dbg.Append(a[c]).Append(',');
+					if (a[c] == minTimes) who.Append(c).Append(',');
+				}
 				System.Console.Error.WriteLine("[tiqu] mode=" + mode + " mog=" + mog + " max=" + maxTimes
-					+ " min=" + minTimes + " hasDiff=" + hasDiff + " 前8个次数=" + dbg);
+					+ " min=" + minTimes + " hasDiff=" + hasDiff + " 全部次数=" + dbg
+					+ " 最低位下标=" + who);
 			}
 			catch
 			{

@@ -1893,8 +1893,8 @@ internal static class XyFanStepExec
 				for (int i = 0; i < buf.Length; i++)
 				{
 					if (buf[i] <= 0) continue;
-					if (i < MxyEngine.Names.Length) ids.Add(i);
-					else dropped++;                 // 超出本版参数空间（81 基础 + 154 自定）
+					if (i < MxyEngine.CanshuMax) ids.Add(i);
+					else dropped++;                 // 超出电脑端参数空间（81 + 自定参数条数*7）
 				}
 				W1Kit.CanshuOverride = ids.Count > 0 ? ids.ToArray() : null;
 				run.State.QueryCanshu = ids.Count + " 个参数（.fan 参数表）";

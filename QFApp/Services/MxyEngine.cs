@@ -140,6 +140,9 @@ public static class MxyEngine
 
     public static readonly string[] Names;
     private static readonly Dictionary<string, int> Index;
+    /// <summary>参数空间上限（0 = 用 Names.Length）。见静态构造里 g_nXyCanshuTotal 的说明。</summary>
+    public static int CanshuLimit = 0;
+    public static int CanshuMax { get { return (CanshuLimit > 0 && CanshuLimit <= Names.Length) ? CanshuLimit : Names.Length; } }
     // 扩展属性：对应 PartitionData 的分组下标与位置下标
     private static readonly List<int> ExtPart = new List<int>();
     private static readonly List<int> ExtPos = new List<int>();
@@ -195,6 +198,44 @@ public static class MxyEngine
         }
 
         Names = names.ToArray();
+        // 参数空间上限：源码 g_nXyCanshuTotal = 81 + 自定参数条数*7（BaseData.cpp 59788/59848）。
+        // 电脑端数据目录里没有 自定参数.ca5 时，nMaxRow=0 → 上限只有 81，
+        // 方案 1024 字节参数表里 >=81 的勾选全部越界作废（查询枚举只数 0..80）。
+        // 本版默认沿用全量 Names.Length（不改既有行为）；可用 QFAPP_CANSHU_LIMIT 指定真实上限做对照。
+        int lim0;
+        string limText = Environment.GetEnvironmentVariable("QFAPP_CANSHU_LIMIT");
+        if (!string.IsNullOrEmpty(limText) && int.TryParse(limText, out lim0) && lim0 >= 81 && lim0 <= Names.Length)
+            CanshuLimit = lim0;
+        // 实测（杀肖1杀最低 40 方案 / 120 期）：全量 837 → 10.8%；上限 326 → 5.8%；上限 81 → 4.2%。
+        // 说明电脑端这些方案实际用的是全量参数空间，裁剪只会更差，所以默认不启用。
+        // 需要按电脑端 81 / 326 对照时，用 QFAPP_CANSHU_LIMIT 临时指定。
+        if (false)
+        {
+            try
+            {
+                string ca5 = System.IO.Path.Combine(XyDirs.Root ?? "", "自定参数.ca5");
+                if (System.IO.File.Exists(ca5))
+                {
+                    byte[] all = System.IO.File.ReadAllBytes(ca5);
+                    int n = 0;
+                    for (int off = 0; off + 720 <= all.Length; off += 720)
+                    {
+                        int mo = BitConverter.ToInt32(all, off);
+                        if (mo > 1 && mo < 50) n++;
+                    }
+                    CanshuLimit = 81 + n * 7;
+                }
+                else
+                {
+                    CanshuLimit = 81;
+                }
+            }
+            catch
+            {
+                // 读不到按电脑端「没有自定参数」处理
+                CanshuLimit = 81;
+            }
+        }
         Index = new Dictionary<string, int>(Names.Length);
         for (int i = 0; i < Names.Length; i++)
         {
