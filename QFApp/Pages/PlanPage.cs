@@ -488,7 +488,7 @@ public class PlanPage : ContentPage
 			int captured = i;
 			int rm = st.Params.Length > 2 ? st.Params[2] : 0;
 			int rs = st.Params.Length > 3 ? st.Params[3] : 0;
-			string rmName = (rm >= 0 && rm < _makeNames.Length) ? _makeNames[rm] : rm.ToString();
+			string rmName = (rm >= 0 && rm < MakeNames.Length) ? MakeNames[rm] : rm.ToString();
 			string rsName = rs == 0 ? "交父" : ("暂存" + rs);
 			string paramText = "";
 			bool hasDetail = false;
@@ -524,6 +524,14 @@ public class PlanPage : ContentPage
 		}
 		_infoPanel.Children.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = table, HorizontalScrollBarVisibility = ScrollBarVisibility.Never });
 	}
+
+	// 结果提取 15 项（桌面版文字），BuildDesign 与信息页共用
+	private static readonly string[] MakeNames =
+	{
+		"不提取", "结果综合", "取百分比综合", "取最低位", "取最高位", "取两头",
+		"取非最低位", "取非最高位", "取非两头", "取定位", "取绝对定位",
+		"取最低位(只一项)", "取最高位(只一项)", "取次数", "直送数据中心"
+	};
 
 	// 窗口设置快照（XIAZHU 的 55 个字段）名字，照桌面版「窗口设置快照」的顺序
 	private static readonly string[] SetValueNames =
@@ -616,12 +624,7 @@ public class PlanPage : ContentPage
 		_dType.SelectedIndexChanged += delegate { FillActs(); };
 
 		// 结果提取：原版下拉的 15 项（与桌面版文字一致）
-		_makeNames = new[]
-		{
-			"不提取", "结果综合", "取百分比综合", "取最低位", "取最高位", "取两头",
-			"取非最低位", "取非最高位", "取非两头", "取定位", "取绝对定位",
-			"取最低位(只一项)", "取最高位(只一项)", "取次数", "直送数据中心"
-		};
+		_makeNames = MakeNames;
 		foreach (string n in _makeNames) _dTiqu.Items.Add(n);
 		_dTiqu.SelectedIndex = 0;
 
