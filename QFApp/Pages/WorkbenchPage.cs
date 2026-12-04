@@ -159,7 +159,7 @@ public class WorkbenchPage : ContentPage
 		_paramA.Placeholder = _spec.ParamAHint;
 		_paramB.Placeholder = _spec.ParamBHint;
 
-		// 计算方向：特别号 或 平码一~六（原版每个窗口都有这一项）
+		// 计算方向：原版是 9 项 —— 特别号(6)、平码一~六(0~5)、纯平码(7)、平特码(8)
 		_dir.Items.Add("特别号");
 		_dir.Items.Add("平码一");
 		_dir.Items.Add("平码二");
@@ -167,12 +167,16 @@ public class WorkbenchPage : ContentPage
 		_dir.Items.Add("平码四");
 		_dir.Items.Add("平码五");
 		_dir.Items.Add("平码六");
+		_dir.Items.Add("纯平码");
+		_dir.Items.Add("平特码");
 		_dir.SelectedIndex = 0;
 		s_dir = 6;
 		_dir.SelectedIndexChanged += delegate
 		{
 			int i = _dir.SelectedIndex;
-			s_dir = i <= 0 ? 6 : i - 1;
+			if (i <= 0) s_dir = 6;
+			else if (i <= 6) s_dir = i - 1;
+			else s_dir = i;          // 7=纯平码, 8=平特码
 		};
 
 		BackgroundColor = PageColor;
