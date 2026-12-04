@@ -460,34 +460,69 @@ public class PlanPage : ContentPage
 
 		_infoPanel.Children.Add(new Label { Text = "步骤详情", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 8, 0, 0) });
 
+		// 列顺序照桌面版：层级/窗口/工作类型/参数1/参数2/结果提取/上交/文本参数/状态/详情
+		// 手机放不下 10 列，所以整表放进横向 ScrollView 里
 		Grid head = new Grid { ColumnSpacing = 6 };
-		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2", "详情" };
-		double[] widths = { 40, 46, 128, 46, 46, 46 };
+		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2", "结果提取", "上交", "文本参数", "状态", "详情" };
+		double[] widths = { 40, 46, 128, 46, 46, 86, 56, 150, 44, 46 };
 		for (int i = 0; i < cols.Length; i++)
 		{
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[i] });
 			head.Add(new Label { Text = cols[i], FontSize = 11, TextColor = SubColor }, i, 0);
 		}
-		_infoPanel.Children.Add(head);
+
+		VerticalStackLayout table = new VerticalStackLayout { Spacing = 0 };
+		table.Add(head);
+		table.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#DDE4EC") });
+
+		XyFanScheme infoScheme = null;
+		try
+		{
+			if (!string.IsNullOrEmpty(_currentPath)) infoScheme = XyFanScheme.Load(_currentPath);
+		}
+		catch (Exception) { }
 
 		for (int i = 0; i < _current.Steps.Count; i++)
 		{
 			FanFile.Step st = _current.Steps[i];
 			int captured = i;
-			Grid row = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 4) };
+			int rm = st.Params.Length > 2 ? st.Params[2] : 0;
+			int rs = st.Params.Length > 3 ? st.Params[3] : 0;
+			string rmName = (rm >= 0 && rm < _makeNames.Length) ? _makeNames[rm] : rm.ToString();
+			string rsName = rs == 0 ? "交父" : ("暂存" + rs);
+			string paramText = "";
+			bool hasDetail = false;
+			try
+			{
+				if (infoScheme != null && infoScheme.Flat != null && i < infoScheme.Flat.Count)
+				{
+					XyFanStep fs = infoScheme.Flat[i];
+					hasDetail = fs.PosXySetValue > 0 || fs.PosCanshu > 0;
+					if (fs.PosPathfile > 0 && fs.PosPathfile < infoScheme.Strings.Count)
+						paramText = infoScheme.Strings[fs.PosPathfile] ?? "";
+				}
+			}
+			catch (Exception) { }
+
+			Grid row = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 5) };
 			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
 			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
 			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
-			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
+			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 2, 0);
 			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
 			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
-			row.Add(new Label { Text = "查看 ›", FontSize = 11, TextColor = Color.FromArgb("#2F6BFF") }, 5, 0);
+			row.Add(new Label { Text = rmName, FontSize = 10.5, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 5, 0);
+			row.Add(new Label { Text = rsName, FontSize = 10.5, TextColor = TitleColor }, 6, 0);
+			row.Add(new Label { Text = paramText, FontSize = 10.5, TextColor = SubColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 7, 0);
+			row.Add(new Label { Text = "✅", FontSize = 11, TextColor = Color.FromArgb("#2E9E7B") }, 8, 0);
+			row.Add(new Label { Text = hasDetail ? "ⓘ" : "", FontSize = 12, TextColor = Color.FromArgb("#2F6BFF") }, 9, 0);
 			TapGestureRecognizer tap = new TapGestureRecognizer();
 			tap.Tapped += delegate { ShowStepDetailDialog(captured); };
 			row.GestureRecognizers.Add(tap);
-			_infoPanel.Children.Add(row);
-			_infoPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+			table.Add(row);
+			table.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
+		_infoPanel.Children.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = table, HorizontalScrollBarVisibility = ScrollBarVisibility.Never });
 	}
 
 	// 窗口设置快照（XIAZHU 的 55 个字段）名字，照桌面版「窗口设置快照」的顺序
