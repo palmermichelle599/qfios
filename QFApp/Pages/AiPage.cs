@@ -386,7 +386,7 @@ public class AiPage : ContentPage
 						}
 					}
 				}
-			}
+			},
 			new JsonObject
 			{
 				["type"] = "function",
