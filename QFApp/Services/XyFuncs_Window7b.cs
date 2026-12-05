@@ -1647,13 +1647,18 @@ internal static class XyFanStepExec
 	/// </summary>
 	public static bool RunWindow0(XyFanRun run, XyFanStep step)
 	{
-		if (step.LChild == null)
+		// 源码：整个循环块以 m_pLChild != NULL 为前提；没有子步骤时跳过循环，
+		// 但仍然会往下走到 HandleFangangTiaojianIn0（取最高位/取综合等提取动作）。
+		if (step.LChild == null && step.WorkType != 0)
 		{
 			run.Gaps.Add(Desc(step) + "：目录循环类步骤没有子步骤（m_pLChild 为空），循环体是空的");
 			return false;
 		}
-		XyFanState saved = run.State.Save();
+		XyFanState saved = null;
 		bool ok = true;
+		if (step.LChild != null)
+		{
+		saved = run.State.Save();
 
 		switch (step.WorkType)
 		{
@@ -1795,6 +1800,7 @@ internal static class XyFanStepExec
 		}
 
 		run.State.Restore(saved);
+		}
 
 		// 本步骤的提取（源码在出栈之后对 m_iDataSpace 做 TiquTiaojianData / SendDataCeterYiqi）
 		if (ok)
