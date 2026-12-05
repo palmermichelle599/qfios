@@ -45,7 +45,8 @@ public static class DocStore
 			foreach (string f in Directory.GetFiles(Dir, "*.*"))
 			{
 				string ext = Path.GetExtension(f).ToLowerInvariant();
-				if (ext == ".txt" || ext == ".md" || ext == ".csv") list.Add(Path.GetFileName(f));
+				if (ext == ".gguf") continue;          // 模型不算资料
+				list.Add(Path.GetFileName(f));
 			}
 		}
 		catch
@@ -55,10 +56,41 @@ public static class DocStore
 		return list;
 	}
 
+	/// <summary>把字节按 UTF-8 → GBK 的顺序试探解码。</summary>
+	public static string Decode(byte[] b)
+	{
+		if (b == null || b.Length == 0) return "";
+		if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF)
+			return Encoding.UTF8.GetString(b, 3, b.Length - 3);
+		if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return Encoding.Unicode.GetString(b, 2, b.Length - 2);
+		if (b.Length >= 2 && b[0] == 0xFE && b[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(b, 2, b.Length - 2);
+		try
+		{
+			return new UTF8Encoding(false, true).GetString(b);
+		}
+		catch
+		{
+			try
+			{
+				return Encoding.GetEncoding(936).GetString(b);
+			}
+			catch
+			{
+				return Encoding.UTF8.GetString(b);
+			}
+		}
+	}
+
+	/// <summary>直接存字节（导入文件用，自动识别编码）。</summary>
+	public static void SaveBytes(string name, byte[] data)
+	{
+		Save(name, Decode(data));
+	}
+
 	public static void Save(string name, string text)
 	{
 		if (string.IsNullOrWhiteSpace(name)) name = "资料" + DateTime.Now.ToString("MMdd-HHmmss");
-		if (!name.EndsWith(".txt") && !name.EndsWith(".md")) name += ".txt";
+		if (Path.GetExtension(name).Length == 0) name += ".txt";
 		File.WriteAllText(Path.Combine(Dir, name), text ?? "", Encoding.UTF8);
 		Cache.Clear();
 	}
