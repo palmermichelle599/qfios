@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Dispatching;
+using Microsoft.Maui.Storage;
 using QFApp.Services;
 
 namespace QFApp.Pages;
@@ -36,6 +38,18 @@ public class ModelPage : ContentPage
 			FontAttributes = FontAttributes.Bold,
 			TextColor = TitleColor
 		});
+		Button importBtn = new Button
+		{
+			Text = "📥 导入模型文件（.gguf）",
+			FontSize = 13,
+			CornerRadius = 8,
+			HeightRequest = 40,
+			BackgroundColor = Color.FromArgb("#EEF2F8"),
+			TextColor = TitleColor
+		};
+		importBtn.Clicked += async delegate { await ImportModelAsync(); };
+		root.Children.Add(importBtn);
+
 		_hint.Text = "下载后保存在本机（App 数据目录 models 下），供本地推理使用。\n" +
 			"推理引擎接入后，这里下载的模型会被自动使用；没接入之前也可以先下好备用。";
 		root.Children.Add(_hint);
@@ -96,6 +110,39 @@ public class ModelPage : ContentPage
 		card.Content = v;
 		_rows[m.FileName] = (bar, txt, btn);
 		return card;
+	}
+
+	/// <summary>从「文件」里挑一个 .gguf 复制进模型目录（以后你存好的模型直接导入）。</summary>
+	private async Task ImportModelAsync()
+	{
+		try
+		{
+			FilePickerFileType gguf = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+			{
+				{ DevicePlatform.iOS, new[] { "public.data" } },
+				{ DevicePlatform.Android, new[] { "*/*" } },
+				{ DevicePlatform.WinUI, new[] { ".gguf" } },
+				{ DevicePlatform.MacCatalyst, new[] { "public.data" } }
+			});
+			PickOptions opt = new PickOptions { PickerTitle = "选择模型文件（.gguf）", FileTypes = gguf };
+			IEnumerable<FileResult> files = await FilePicker.Default.PickMultipleAsync(opt);
+			if (files == null) return;
+			int n = 0;
+			foreach (FileResult f in files)
+			{
+				using Stream src = await f.OpenReadAsync();
+				string target = Path.Combine(LocalModelStore.Dir, f.FileName);
+				using FileStream dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+				await src.CopyToAsync(dst);
+				n++;
+			}
+			if (n > 0) _hint.Text = "已导入 " + n + " 个模型文件到：" + LocalModelStore.Dir;
+			Refresh();
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("导入失败", ex.Message, "好");
+		}
 	}
 
 	private void Refresh()
