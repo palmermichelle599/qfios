@@ -79,6 +79,12 @@ public class AiPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
 			_ = DisplayAlert("已保存", "Key 只保存在本机。", "好");
 		});
+		Button models = Btn("📦 模型", false, delegate
+		{
+			_ = Navigation.PushModalAsync(new ModelPage());
+		});
+		form.Children.Add(models);
+
 		Button web = Btn("🌐 网页版", false, delegate
 		{
 			_ = Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com"));
