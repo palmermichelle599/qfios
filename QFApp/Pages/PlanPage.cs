@@ -207,7 +207,9 @@ public class PlanPage : ContentPage
 		_tabRunBtn = tabRun;
 		tabRun.Clicked += delegate
 		{
-			if (_running) { StopRun(); return; }
+			// 顶部这个只负责「执行」，不兼「停止」：原来它会在跑的时候变成停止，
+			// 手快连点两下就把刚起的计算掐掉（结果只有 22 毫秒）。停止只留在运算页/设计页底部。
+			if (_running) return;
 			if (_current == null) return;
 			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
 			_ = RunAsync(f, _opTerms.Text);
@@ -1652,7 +1654,7 @@ public class PlanPage : ContentPage
 		_cts = new System.Threading.CancellationTokenSource();
 		if (_execBtn != null) _execBtn.Text = "停止";
 		if (_designRunBtn != null) _designRunBtn.Text = "■ 停止";
-		if (_tabRunBtn != null) _tabRunBtn.Text = "■ 停止";
+		if (_tabRunBtn != null) _tabRunBtn.Text = "运行中…";
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		_progress.IsVisible = true;
