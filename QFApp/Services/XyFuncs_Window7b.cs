@@ -1649,7 +1649,7 @@ internal static class XyFanStepExec
 	{
 		// 源码：整个循环块以 m_pLChild != NULL 为前提；没有子步骤时跳过循环，
 		// 但仍然会往下走到 HandleFangangTiaojianIn0（取最高位/取综合等提取动作）。
-		if (step.LChild == null && step.WorkType != 0)
+		if (step.LChild == null && step.WorkType != 0 && !(step.WorkType >= 21 && step.WorkType <= 26))
 		{
 			run.Gaps.Add(Desc(step) + "：目录循环类步骤没有子步骤（m_pLChild 为空），循环体是空的");
 			return false;
@@ -1793,8 +1793,65 @@ internal static class XyFanStepExec
 				ok = DuoqiLoop(run, step);
 				break;
 
+			case 21:  // 修改当前循环方向（ModifyWindowsFangxiang）
+				run.State.Dir = Math.Max(0, Math.Min(8, step.WorkHelp1 - 1));
+				break;
+
+			case 22:  // 修改当前循环滚动位置（ModifyWindowsScrollPos）
+				run.State.Pos = Math.Max(0, step.WorkHelp1);
+				break;
+
+			case 23:  // 当前循环数字 → 当前循环名称
+				run.State.Mingchen = run.State.Shuzi.ToString();
+				break;
+
+			case 24:  // 名称转目录（自动建目录）
+			{
+				string baseDir = run.State.Mulu;
+				string name = run.State.Mingchen;
+				if (!string.IsNullOrEmpty(name))
+				{
+					string full = string.IsNullOrEmpty(baseDir) ? name : Path.Combine(baseDir, name);
+					try
+					{
+						if (!Directory.Exists(full)) Directory.CreateDirectory(full);
+						run.State.Mulu = full;
+					}
+					catch (Exception ex)
+					{
+						run.Gaps.Add(Desc(step) + "：建目录失败 " + ex.Message);
+						ok = false;
+					}
+				}
+				break;
+			}
+
+			case 25:  // 设置当前循环默认目录
+			{
+				string text = XyFanStepExec.ParamText(run, step);
+				if (!string.IsNullOrEmpty(text))
+				{
+					try
+					{
+						if (!Directory.Exists(text)) Directory.CreateDirectory(text);
+					}
+					catch
+					{
+					}
+					run.State.Mulu = text;
+				}
+				break;
+			}
+
+			case 26:  // 设置当前循环默认名称
+			{
+				string text = XyFanStepExec.ParamText(run, step);
+				if (!string.IsNullOrEmpty(text)) run.State.Mingchen = text;
+				break;
+			}
+
 			default:
-				run.Gaps.Add(Desc(step) + "：目录循环类的动作码 " + step.WorkType + " 不在 0..6（源码 switch 只有 0..6）");
+				run.Gaps.Add(Desc(step) + "：目录循环类的动作码 " + step.WorkType + " 不在 0..6 / 21..26");
 				ok = false;
 				break;
 		}
