@@ -573,68 +573,56 @@ public class PlanPage : ContentPage
 		"[48]", "[49]", "[50]", "保留", "[52]", "[53]", "[54]"
 	};
 
-	/// <summary>点「查看」：把这一步的基本参数、窗口设置快照、查询参数都摊开（照桌面版详情窗）。</summary>
+	/// <summary>点「查看」：打开步骤详情页（基本参数 / 窗口设置快照 / 查询参数）。</summary>
 	private async void ShowStepDetailDialog(int index)
 	{
 		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
 		if (index < 0 || index >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[index];
-		StringBuilder sb = new StringBuilder();
-		sb.Append("窗口：").Append(st.Sub).Append("    工作类型：").Append(st.Act).Append('\n');
-		sb.Append("数字参数1：").Append(st.Params.Length > 0 ? st.Params[0] : 0)
-		  .Append("    数字参数2：").Append(st.Params.Length > 1 ? st.Params[1] : 0).Append('\n');
+		List<KeyValuePair<string, string>> basic = new List<KeyValuePair<string, string>>();
+		basic.Add(new KeyValuePair<string, string>("窗口", st.Sub.ToString()));
+		basic.Add(new KeyValuePair<string, string>("工作类型", st.Act.ToString()));
+		basic.Add(new KeyValuePair<string, string>("数字参数1", (st.Params.Length > 0 ? st.Params[0] : 0).ToString()));
+		basic.Add(new KeyValuePair<string, string>("数字参数2", (st.Params.Length > 1 ? st.Params[1] : 0).ToString()));
 		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
 		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
-		sb.Append("结果提取：").Append(rm).Append("    上交方式：").Append(rs == 0 ? "交父步骤" : ("暂存器" + rs)).Append('\n');
+		basic.Add(new KeyValuePair<string, string>("结果提取", (rm >= 0 && rm < MakeNames.Length) ? MakeNames[rm] : rm.ToString()));
+		basic.Add(new KeyValuePair<string, string>("上交方式", rs == 0 ? "交父步骤" : ("暂存器" + rs)));
+
+		List<KeyValuePair<string, long>> snap = new List<KeyValuePair<string, long>>();
+		List<int> pvals = new List<int>();
+		int pbytes = 0;
 		try
 		{
 			XyFanScheme sc = XyFanScheme.Load(_currentPath);
 			if (sc != null && sc.Flat != null && index < sc.Flat.Count)
 			{
 				XyFanStep fs = sc.Flat[index];
-				sb.Append("详细参数：").Append(fs.HasXiangxi != 0 ? "有" : "无")
-				  .Append("    有效性：").Append(fs.ValidStep == 2 ? "有效" : ("无效(" + fs.ValidStep + ")")).Append('\n');
-
+				basic.Add(new KeyValuePair<string, string>("有详细参数", fs.HasXiangxi != 0 ? "是" : "否"));
+				basic.Add(new KeyValuePair<string, string>("有效性", fs.ValidStep == 2 ? "有效" : ("无效(" + fs.ValidStep + ")")));
+				basic.Add(new KeyValuePair<string, string>("设置组号", fs.PosXySetValue > 0 ? ("#" + fs.PosXySetValue) : "无"));
 				if (fs.PosXySetValue > 0 && fs.PosXySetValue < sc.SetValues.Count)
 				{
 					long[] f = sc.SetValues[fs.PosXySetValue].F;
-					sb.Append("\n窗口设置快照（设置#").Append(fs.PosXySetValue).Append("）\n");
-					int per = 2;                                        // 手机窄，一行两列
 					for (int i = 0; i < SetValueNames.Length && i < f.Length; i++)
-					{
-						sb.Append(SetValueNames[i]).Append('=').Append(f[i]);
-						sb.Append((i % per == per - 1) ? '\n' : "   ");
-					}
-					sb.Append('\n');
+						snap.Add(new KeyValuePair<string, long>(SetValueNames[i], f[i]));
 				}
-
 				if (fs.PosCanshu > 0 && fs.PosCanshu < sc.Params.Count)
 				{
 					byte[] raw = sc.Params[fs.PosCanshu];
+					pbytes = raw.Length;
 					int n = raw.Length / 4;
-					int[] vals = new int[n];
-					Buffer.BlockCopy(raw, 0, vals, 0, n * 4);
-					int nonZero = 0;
-					for (int i = 0; i < n; i++) if (vals[i] != 0) nonZero++;
-					sb.Append("\n查询参数（表#").Append(fs.PosCanshu).Append("，")
-					  .Append(raw.Length).Append(" 字节）\n");
-					int shown = 0;
-					for (int i = 0; i < n && shown < 24; i++)
+					for (int i = 0; i < n; i++)
 					{
-						if (vals[i] == 0) continue;
-						sb.Append(vals[i]);
-						shown++;
-						sb.Append(shown % 12 == 0 ? '\n' : ", ");
+						int v = BitConverter.ToInt32(raw, i * 4);
+						if (v != 0) pvals.Add(v);
 					}
-					sb.Append("\n共 ").Append(nonZero).Append(" 个非零项");
 				}
 			}
 		}
-		catch (Exception ex)
-		{
-			sb.Append("\n读取方案失败：").Append(ex.Message);
-		}
-		await DisplayAlert(st.ClassName + "." + st.ActionName, sb.ToString(), "关闭");
+		catch (Exception) { }
+
+		await Navigation.PushModalAsync(new StepDetailPage(st.ClassName + "." + st.ActionName, basic, snap, pvals, pbytes));
 	}
 
 	private void InfoRow(string key, string val)
