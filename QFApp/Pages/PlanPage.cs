@@ -1776,12 +1776,14 @@ public class PlanPage : ContentPage
 
 	private static string StepNote(FanFile.Step st)
 	{
-		string cls = st.ClassName ?? "";
-		if (cls.Contains("查询")) return st.ActionName != null && st.ActionName.Contains("查询") ? "直送数据中心 上交给父步骤" : "";
-		if (cls.Contains("汇总")) return "取结果综合 上交给父步骤";
-		if (cls.Contains("数据中心")) return "取结果综合 上交给父步骤";
-		if (cls.Contains("循环")) return "上交给父步骤";
-		return "";
+		// 用文件里的真实值：结果提取 = Params[2]，上交方式 = Params[3]。
+		// 以前这里按类名写死（汇总一律写「取结果综合」），跟实际参数不一致，容易误判。
+		if (st == null) return "";
+		int rm = st.Params != null && st.Params.Length > 2 ? st.Params[2] : 0;
+		int rs = st.Params != null && st.Params.Length > 3 ? st.Params[3] : 0;
+		string rmName = (rm >= 0 && rm < MakeNames.Length) ? MakeNames[rm] : rm.ToString();
+		string rsName = rs == 0 ? "交父" : ("存暂存器" + rs);
+		return rmName + " / " + rsName;
 	}
 
 	private static View F(string label, View control)
