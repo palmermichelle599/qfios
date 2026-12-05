@@ -158,6 +158,71 @@ public static class LocalModelStore
 		return path;
 	}
 
+	// ---------- 后台下载任务（离开页面也继续，回来能看到进度） ----------
+
+	public sealed class Job
+	{
+		public string State = "";     // downloading / done / error / cancel
+		public double Pct;
+		public string Error = "";
+		public CancellationTokenSource Cts;
+	}
+
+	private static readonly Dictionary<string, Job> _jobs = new Dictionary<string, Job>();
+
+	public static Job JobOf(string fileName)
+	{
+		lock (_jobs)
+		{
+			Job j;
+			if (_jobs.TryGetValue(fileName, out j)) return j;
+			return null;
+		}
+	}
+
+	/// <summary>开始后台下载；已经在跑就返回 false。</summary>
+	public static bool StartDownload(ModelInfo m)
+	{
+		lock (_jobs)
+		{
+			Job old;
+			if (_jobs.TryGetValue(m.FileName, out old) && old.State == "downloading") return false;
+		}
+		Job job = new Job { State = "downloading" };
+		job.Cts = new CancellationTokenSource();
+		lock (_jobs) { _jobs[m.FileName] = job; }
+
+		_ = Task.Run(async delegate
+		{
+			Progress<double> p = new Progress<double>(v => job.Pct = v);
+			try
+			{
+				await DownloadAsync(m, p, job.Cts.Token).ConfigureAwait(false);
+				job.Pct = 1.0;
+				job.State = "done";
+			}
+			catch (OperationCanceledException)
+			{
+				job.State = "cancel";
+			}
+			catch (Exception ex)
+			{
+				job.State = "error";
+				job.Error = ex.Message;
+			}
+		});
+		return true;
+	}
+
+	public static void CancelDownload(ModelInfo m)
+	{
+		lock (_jobs)
+		{
+			Job j;
+			if (_jobs.TryGetValue(m.FileName, out j) && j.Cts != null) j.Cts.Cancel();
+		}
+	}
+
 	public static void Delete(ModelInfo m)
 	{
 		try
