@@ -3541,9 +3541,14 @@ internal static class XyFanStepExec
 				Func<XyZhu, int, int> RankOf = delegate (XyZhu zz, int v)
 				{
 					int c = (int)zz.F[v];
+					// 定位 = 次数「去重」升序后的档位（相同次数同名次）。
+					HashSet<int> seen = new HashSet<int>();
 					int r = 1;
 					for (int u = 1; u <= mogL && u < zz.F.Length; u++)
-						if ((int)zz.F[u] < c) r++;
+					{
+						int cu = (int)zz.F[u];
+						if (cu < c && seen.Add(cu)) r++;
+					}
 					return r;
 				};
 				Func<XyZhu, int> DrawnRank = delegate (XyZhu zz)
