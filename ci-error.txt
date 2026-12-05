@@ -1,11 +1,11 @@
-# 最近一次构建失败 2026-12-05T14:17:19Z
+# 最近一次构建失败 2026-12-05T14:32:24Z
 
 ## 编译错误
 /Users/runner/work/qfios/qfios/QFApp/Pages/AiPage.cs(430,5): error CS1003: Syntax error, ',' expected [/Users/runner/work/qfios/qfios/QFApp/QFApp.csproj::TargetFramework=net10.0-ios]
 
 ## 日志尾部
   Determining projects to restore...
-  Restored /Users/runner/work/qfios/qfios/QFApp/QFApp.csproj (in 186 ms).
+  Restored /Users/runner/work/qfios/qfios/QFApp/QFApp.csproj (in 730 ms).
 Platforms/iOS/Assets.xcassets/AppIcon.appiconset/Contents.json : warning MT7158: The ImageAsset item 'Platforms/iOS/Assets.xcassets/AppIcon.appiconset/Contents.json' has been included more than once, with different 'LogicalName' metadata: Platforms/iOS/Assets.xcassets/AppIcon.appiconset/Contents.json, Assets.xcassets/AppIcon.appiconset/Contents.json. [/Users/runner/work/qfios/qfios/QFApp/QFApp.csproj::TargetFramework=net10.0-ios]
 Platforms/iOS/Assets.xcassets/AppIcon.appiconset/icon-1024.png : warning MT7158: The ImageAsset item 'Platforms/iOS/Assets.xcassets/AppIcon.appiconset/icon-1024.png' has been included more than once, with different 'LogicalName' metadata: Platforms/iOS/Assets.xcassets/AppIcon.appiconset/icon-1024.png, Assets.xcassets/AppIcon.appiconset/icon-1024.png. [/Users/runner/work/qfios/qfios/QFApp/QFApp.csproj::TargetFramework=net10.0-ios]
 /Users/runner/work/qfios/qfios/QFApp/Pages/AiPage.cs(430,5): error CS1003: Syntax error, ',' expected [/Users/runner/work/qfios/qfios/QFApp/QFApp.csproj::TargetFramework=net10.0-ios]
