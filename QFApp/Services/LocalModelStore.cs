@@ -59,11 +59,27 @@ public static class LocalModelStore
 		},
 		new ModelInfo
 		{
+			Name = "Qwen2.5-0.5B-Instruct Q5",
+			FileName = "qwen2.5-0.5b-instruct-q5_k_m.gguf",
+			SizeHint = 470_000_000,
+			Note = "比 Q4 精度高一点，约 470 MB",
+			Urls = Mirrors("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q5_k_m.gguf")
+		},
+		new ModelInfo
+		{
 			Name = "Qwen2.5-1.5B-Instruct Q4",
 			FileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
 			SizeHint = 1_100_000_000,
 			Note = "效果更好，约 1.1 GB",
 			Urls = Mirrors("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf")
+		}
+		new ModelInfo
+		{
+			Name = "Qwen2.5-1.5B-Instruct Q5",
+			FileName = "qwen2.5-1.5b-instruct-q5_k_m.gguf",
+			SizeHint = 1_300_000_000,
+			Note = "精度更高，约 1.3 GB，8G 内存的机器才建议",
+			Urls = Mirrors("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q5_k_m.gguf")
 		}
 	};
 
