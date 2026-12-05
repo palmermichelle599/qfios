@@ -4,6 +4,7 @@ on:
   push:
     branches: [ main, master ]
     paths-ignore:
+      # 每日自动更新开奖数据时不必重新打包 App
       - 'QFApp/Resources/Raw/qf/q00011.txt'
       - '**.md'
   workflow_dispatch:
@@ -11,7 +12,7 @@ on:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -25,30 +26,6 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      # ---------- 本地推理引擎：llama.cpp 静态库 + 我们的 C 封装 ----------
-      - name: Build llama.cpp (iOS arm64, static)
-        run: |
-          set -e
-          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git llama-src
-          cmake -B llama-build -S llama-src \
-            -G Xcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DLLAMA_BUILD_TESTS=OFF \
-            -DLLAMA_BUILD_EXAMPLES=OFF \
-            -DLLAMA_BUILD_SERVER=OFF \
-            -DGGML_METAL=ON
-          cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 2>&1 | tee llama-build.log | tail -30
-          mkdir -p QFApp/libs/ios
-          find llama-build -name "*.a" -path "*Release-iphoneos*" -exec cp {} QFApp/libs/ios/ \;
-          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" -O2 -c native/qf_llama.c \
-            -I llama-src/include -I llama-src/ggml/include -o qf_llama.o
-          ar rcs QFApp/libs/ios/libqf.a qf_llama.o
-          ls -lh QFApp/libs/ios
-
       - name: Install MAUI iOS workload
         run: dotnet workload install maui-ios --skip-sign-check
 
@@ -57,9 +34,6 @@ jobs:
 
       - name: Publish (unsigned, device arm64)
         run: |
-          set -e
-          LIBS="$PWD/QFApp/libs/ios"
-          FLAGS="-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -lggml-metal -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework CoreML -lc++"
           dotnet publish QFApp/QFApp.csproj \
             -f net10.0-ios \
             -c Release \
@@ -68,8 +42,7 @@ jobs:
             -p:CodesignProvision="" \
             -p:CodesignEntitlements="" \
             -p:EnableCodeSigning=false \
-            -p:ArchiveOnBuild=false \
-            -p:MtouchExtraArgs="-gcc_flags \"$FLAGS\""
+            -p:ArchiveOnBuild=false
 
       - name: Pack IPA
         run: |
@@ -87,24 +60,3 @@ jobs:
           name: QFApp-unsigned-ipa
           path: QFApp-unsigned.ipa
           if-no-files-found: error
-
-      - name: Save diag on failure
-        if: failure()
-        run: |
-          mkdir -p diag
-          cp -f llama-build.log diag/ 2>/dev/null || true
-          cp -f publish.log diag/ 2>/dev/null || true
-          {
-            echo "--- xcode ---"; xcodebuild -version || true
-            echo "--- dotnet ---"; dotnet --info || true
-            echo "--- libs ---"; ls -lh QFApp/libs/ios || true
-            echo "--- llama dirs ---"; ls -R llama-build 2>/dev/null | head -80 || true
-          } > diag/build.txt
-
-      - name: Upload diag
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-diag
-          path: diag
-          if-no-files-found: ignore
