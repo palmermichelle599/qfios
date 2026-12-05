@@ -1450,6 +1450,23 @@ internal static class XyFanStepExec
 					}
 					run.State.DataCenter.Add(pz);
 				}
+				// 写进数据中心的记录必须带本步骤的公式属性：类丢了后面全按 49 个号码排名，
+				// 尾数类就会算成单特类。这里统一校正一次，并记下改了几条。
+				if (XyFanText.ValidClass(qcls))
+				{
+					int fixedN = 0;
+					for (int i = 0; i < run.State.DataCenter.Count; i++)
+					{
+						XyZhu zz = run.State.DataCenter[i];
+						if (zz == null) continue;
+						if ((int)zz.F[XyZhu.FieldType] != qcls)
+						{
+							zz.F[XyZhu.FieldType] = qcls;
+							fixedN++;
+						}
+					}
+					run.Notes.Add("直送数据中心：共 " + run.State.DataCenter.Count + " 条，校正类型 " + fixedN + " 条为 " + XyClassValue.NameOf(qcls));
+				}
 				return Store(run, step, text, XyFanText.Empty());
 			}
 		}
