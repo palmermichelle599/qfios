@@ -668,20 +668,20 @@ public class PlanPage : ContentPage
 		for (int k = 1; k <= 11; k++) _dSubmit.Items.Add("添加暂存器" + k);
 		_dSubmit.SelectedIndex = 0;
 
-		_design.Children.Add(F("步骤类型", _dType));
-		_design.Children.Add(F("步骤", _dAct));
+		_design.Children.Add(FRow(F("步骤类型", _dType), F("步骤", _dAct)));
 
-		Grid nums = new Grid { ColumnSpacing = 6 };
+		Grid nums = new Grid { ColumnSpacing = 10 };
 		nums.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		nums.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		nums.Add(F("数字参数1", _dNum1), 0, 0);
 		nums.Add(F("数字参数2", _dNum2), 1, 0);
 		_design.Children.Add(nums);
 
-		_design.Children.Add(new Label { Text = "文本参数", FontSize = 14, TextColor = TitleColor, Margin = new Thickness(0, 6, 0, 0) });
+		_design.Children.Add(new Label { Text = "文本参数", FontSize = 11, TextColor = SubColor, Margin = new Thickness(0, 4, 0, 0) });
 		_design.Children.Add(_dParamText);
+		_design.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#DCE3EA"), Margin = new Thickness(0, 0, 0, 2) });
 
-		Grid txt = new Grid { ColumnSpacing = 6 };
+		Grid txt = new Grid { ColumnSpacing = 10 };
 		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		txt.Add(F("结果提取", _dTiqu), 0, 0);
@@ -1787,10 +1787,28 @@ public class PlanPage : ContentPage
 
 	private static View F(string label, View control)
 	{
-		VerticalStackLayout v = new VerticalStackLayout { Spacing = 2 };
+		// 紧凑表单样式：小标签 + 无框控件 + 底部一条细线（照桌面版的观感）
+		control.BackgroundColor = Colors.Transparent;
+		if (control is VisualElement ve)
+		{
+			ve.HeightRequest = 30;
+		}
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 0 };
 		v.Children.Add(new Label { Text = label, FontSize = 11, TextColor = SubColor });
 		v.Children.Add(control);
+		v.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#DCE3EA") });
 		return v;
+	}
+
+	private static View FRow(params View[] cells)
+	{
+		Grid g = new Grid { ColumnSpacing = 10 };
+		foreach (View c in cells)
+		{
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		}
+		for (int i = 0; i < cells.Length; i++) g.Add(cells[i], i, 0);
+		return g;
 	}
 
 	private View BuildSwitcher(int cur)
