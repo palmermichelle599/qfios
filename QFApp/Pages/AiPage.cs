@@ -79,6 +79,12 @@ public class AiPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
 			_ = DisplayAlert("已保存", "Key 只保存在本机。", "好");
 		});
+		Button docs = Btn("📚 资料", false, delegate
+		{
+			_ = Navigation.PushModalAsync(new DocPage());
+		});
+		form.Children.Add(docs);
+
 		Button models = Btn("📦 模型", false, delegate
 		{
 			_ = Navigation.PushModalAsync(new ModelPage());
@@ -227,7 +233,10 @@ public class AiPage : ContentPage
 			return;
 		}
 
-		// 先问本地知识库：不填 Key 也能回答规则类问题
+		// 先检索本机资料（喂资料）：命中就拼进上下文
+		string docCtx = DocStore.Context(text, 3, 1800);
+
+		// 再问本地知识库：不填 Key 也能回答规则类问题
 		string local = LocalAi.TryAnswer(text);
 		if (local != null)
 		{
@@ -236,12 +245,25 @@ public class AiPage : ContentPage
 		}
 		if (key.Length == 0)
 		{
+			if (docCtx.Length > 0)
+			{
+				AddBubble("assistant", "📚 从你的资料里找到这些相关内容（未联网）：\n\n" + docCtx);
+				return;
+			}
 			AddBubble("assistant", "这个问题本地知识库没有覆盖。可以：\n" +
 				"· 填 API Key 后联网问；\n" +
 				"· 或换个问法，比如「尾数类为什么变单特」「次数为什么乱序」「和逍遥不一致怎么查」。");
 			return;
 		}
 
+		if (docCtx.Length > 0)
+		{
+			_api.Add(new JsonObject
+			{
+				["role"] = "system",
+				["content"] = "以下是用户本机的资料摘录，回答时优先参考（不要编造资料里没有的内容）：\n\n" + docCtx
+			});
+		}
 		_api.Add(new JsonObject { ["role"] = "user", ["content"] = text });
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
