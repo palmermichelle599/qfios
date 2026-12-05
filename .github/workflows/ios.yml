@@ -4,7 +4,6 @@ on:
   push:
     branches: [ main, master ]
     paths-ignore:
-      # 每日自动更新开奖数据时不必重新打包 App
       - 'QFApp/Resources/Raw/qf/q00011.txt'
       - '**.md'
   workflow_dispatch:
@@ -26,7 +25,7 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      # ---------- 本地推理引擎：llama.cpp 静态库 ----------
+      # ---------- 本地推理引擎：llama.cpp 静态库 + 我们的 C 封装 ----------
       - name: Build llama.cpp (iOS arm64, static)
         run: |
           set -e
@@ -44,6 +43,10 @@ jobs:
           cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 -quiet
           mkdir -p QFApp/libs/ios
           find llama-build -name "*.a" -path "*Release-iphoneos*" -exec cp {} QFApp/libs/ios/ \;
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" -O2 -c native/qf_llama.c \
+            -I llama-src/include -I llama-src/ggml/include -o qf_llama.o
+          ar rcs QFApp/libs/ios/libqf.a qf_llama.o
           ls -lh QFApp/libs/ios
 
       - name: Install MAUI iOS workload
@@ -56,8 +59,7 @@ jobs:
         run: |
           set -e
           LIBS="$PWD/QFApp/libs/ios"
-          EXTRA="-gcc_flags \"-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -lggml-metal -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework CoreML -lc++\""
-          echo "MtouchExtraArgs: $EXTRA"
+          FLAGS="-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -lggml-metal -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework CoreML -lc++"
           dotnet publish QFApp/QFApp.csproj \
             -f net10.0-ios \
             -c Release \
@@ -67,7 +69,7 @@ jobs:
             -p:CodesignEntitlements="" \
             -p:EnableCodeSigning=false \
             -p:ArchiveOnBuild=false \
-            -p:MtouchExtraArgs="$EXTRA"
+            -p:MtouchExtraArgs="-gcc_flags \"$FLAGS\""
 
       - name: Pack IPA
         run: |
@@ -86,17 +88,16 @@ jobs:
           path: QFApp-unsigned.ipa
           if-no-files-found: error
 
-      # 失败时也留一份构建日志，方便排查（网页日志看不了）
-      - name: Save build log on failure
+      - name: Save diag on failure
         if: failure()
         run: |
           mkdir -p diag
-          ls -lh QFApp/libs/ios 2>/dev/null || true
-          find . -name "*.log" -newer ios.yml -maxdepth 3 2>/dev/null | head -20 || true
-          echo "--- 环境 ---" > diag/build.txt
-          xcodebuild -version >> diag/build.txt 2>&1 || true
-          dotnet --info >> diag/build.txt 2>&1 || true
-          ls -R llama-build 2>/dev/null | head -100 >> diag/build.txt || true
+          {
+            echo "--- xcode ---"; xcodebuild -version || true
+            echo "--- dotnet ---"; dotnet --info || true
+            echo "--- libs ---"; ls -lh QFApp/libs/ios || true
+            echo "--- llama dirs ---"; ls -R llama-build 2>/dev/null | head -80 || true
+          } > diag/build.txt
 
       - name: Upload diag
         if: failure()
