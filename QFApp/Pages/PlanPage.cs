@@ -740,9 +740,6 @@ public class PlanPage : ContentPage
 		runBar.Add(runNow, 2, 0);
 		_design.Children.Add(runBar);
 
-		_progText.FontSize = 11;
-		_design.Children.Add(_progText);
-		_design.Children.Add(_progress);
 
 		_design.Children.Add(new Label
 		{
