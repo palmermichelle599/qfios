@@ -509,6 +509,14 @@ public class PlanPage : ContentPage
 		}
 		catch (Exception) { }
 
+		// 层级 = 在步骤树里的深度（桌面版口径：0,1,1,1,1），不是行号
+		Dictionary<int, int> depthOf = new Dictionary<int, int>();
+		try
+		{
+			if (infoScheme != null && infoScheme.Root != null) FillDepth(infoScheme.Root, 0, depthOf);
+		}
+		catch (Exception) { }
+
 		for (int i = 0; i < _current.Steps.Count; i++)
 		{
 			FanFile.Step st = _current.Steps[i];
@@ -533,8 +541,8 @@ public class PlanPage : ContentPage
 
 			Grid row = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 5) };
 			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
-			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
-			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
+			row.Add(new Label { Text = (depthOf.TryGetValue(i, out int dep0) ? dep0 : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
+			row.Add(new Label { Text = st.ClassName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 1, 0);
 			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 2, 0);
 			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
 			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
@@ -622,6 +630,14 @@ public class PlanPage : ContentPage
 		catch (Exception) { }
 
 		await Navigation.PushModalAsync(new StepDetailPage(st.ClassName + "." + st.ActionName, basic, snap, pvals, pbytes));
+	}
+
+	private static void FillDepth(XyFanStep s, int d, Dictionary<int, int> dep)
+	{
+		if (s == null || d > 40) return;
+		dep[s.Index] = d;
+		FillDepth(s.LChild, d + 1, dep);
+		FillDepth(s.RChild, d, dep);
 	}
 
 	private void InfoRow(string key, string val)
