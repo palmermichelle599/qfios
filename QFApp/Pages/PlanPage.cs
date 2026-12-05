@@ -153,7 +153,7 @@ public class PlanPage : ContentPage
 		Title = "方案设计 窗口7";
 		BackgroundColor = PageColor;
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(10, 4, 10, 12) };
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 		
 
 		// 方案流程面板
@@ -168,7 +168,7 @@ public class PlanPage : ContentPage
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 400 });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 320 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -182,8 +182,8 @@ public class PlanPage : ContentPage
 			Button b = new Button
 			{
 				Text = tabNames[i],
-				FontSize = 12.5,
-				HeightRequest = 32,
+				FontSize = 13,
+				HeightRequest = 38,
 				CornerRadius = 0,
 				BackgroundColor = i == 0 ? Colors.White : Color.FromArgb("#EEF2F6"),
 				TextColor = i == 0 ? Color.FromArgb("#2F6BFF") : TitleColor
@@ -207,9 +207,6 @@ public class PlanPage : ContentPage
 		_tabRunBtn = tabRun;
 		tabRun.Clicked += delegate
 		{
-			// 顶部这个只负责「执行」，不兼「停止」：原来它会在跑的时候变成停止，
-			// 手快连点两下就把刚起的计算掐掉（结果只有 22 毫秒）。停止只留在运算页/设计页底部。
-			if (_running) return;
 			if (_current == null) return;
 			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
 			_ = RunAsync(f, _opTerms.Text);
@@ -362,7 +359,7 @@ public class PlanPage : ContentPage
 			Margin = new Thickness(0, 30, 0, 0)
 		};
 		_ops.Children.Add(_emptyHint);
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 1100 });
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 900 });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
@@ -1715,6 +1712,8 @@ public class PlanPage : ContentPage
 			EndProgress();
 			_running = false;
 			if (_execBtn != null) _execBtn.Text = "执行";
+			if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
+			if (_tabRunBtn != null) _tabRunBtn.Text = "▶ 执行";
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
