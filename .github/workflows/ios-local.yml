@@ -1,0 +1,102 @@
+name: build-ios-local-engine
+
+# 本地推理引擎（llama.cpp）专用构建：手动触发，失败不影响正常出包。
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install MAUI iOS workload
+        run: dotnet workload install maui-ios --skip-sign-check
+
+      - name: Build llama.cpp (iOS arm64, static)
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git llama-src
+          cmake -B llama-build -S llama-src \
+            -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DGGML_METAL=ON 2>&1 | tee cmake.log | tail -20
+          cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 2>&1 | tee llama-build.log | tail -40
+          mkdir -p QFApp/libs/ios
+          find llama-build -name "*.a" -path "*Release-iphoneos*" -exec cp {} QFApp/libs/ios/ \;
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" -O2 -c native/qf_llama.c \
+            -I llama-src/include -I llama-src/ggml/include -o qf_llama.o 2>&1 | tee shim.log | tail -20
+          ar rcs QFApp/libs/ios/libqf.a qf_llama.o
+          ls -lh QFApp/libs/ios
+
+      - name: Restore
+        run: dotnet restore QFApp/QFApp.csproj
+
+      - name: Publish with local engine
+        if: success()
+        run: |
+          set -e
+          LIBS="$PWD/QFApp/libs/ios"
+          FLAGS="-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -lggml-metal -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework CoreML -lc++"
+          dotnet publish QFApp/QFApp.csproj \
+            -f net10.0-ios \
+            -c Release \
+            -p:RuntimeIdentifier=ios-arm64 \
+            -p:CodesignKey="" \
+            -p:CodesignProvision="" \
+            -p:CodesignEntitlements="" \
+            -p:EnableCodeSigning=false \
+            -p:ArchiveOnBuild=false \
+            -p:MtouchExtraArgs="-gcc_flags \"$FLAGS\"" 2>&1 | tee publish.log | tail -40
+
+      - name: Pack IPA
+        if: success()
+        run: |
+          set -e
+          APP=$(find QFApp/bin/Release/net10.0-ios -name "*.app" -maxdepth 4 -type d | head -n 1)
+          rm -rf Payload QFApp-local.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry QFApp-local.ipa Payload
+
+      - name: Upload IPA (local engine)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: QFApp-local-ipa
+          path: QFApp-local.ipa
+          if-no-files-found: error
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p diag
+          cp -f cmake.log llama-build.log shim.log publish.log diag/ 2>/dev/null || true
+          ls -lh QFApp/libs/ios > diag/libs.txt 2>/dev/null || true
+          find llama-build -name "*.a" > diag/libs-found.txt 2>/dev/null || true
+
+      - name: Upload diag
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-diag
+          path: diag
+          if-no-files-found: ignore
