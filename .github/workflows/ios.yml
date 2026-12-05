@@ -4,10 +4,13 @@ on:
   push:
     branches: [ main, master ]
     paths-ignore:
-      # 每日自动更新开奖数据时不必重新打包 App
       - 'QFApp/Resources/Raw/qf/q00011.txt'
       - '**.md'
+      - 'ci-error.txt'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -30,10 +33,11 @@ jobs:
         run: dotnet workload install maui-ios --skip-sign-check
 
       - name: Restore
-        run: dotnet restore QFApp/QFApp.csproj
+        run: dotnet restore QFApp/QFApp.csproj 2>&1 | tee restore.log | tail -20
 
       - name: Publish (unsigned, device arm64)
         run: |
+          set -o pipefail
           dotnet publish QFApp/QFApp.csproj \
             -f net10.0-ios \
             -c Release \
@@ -42,7 +46,7 @@ jobs:
             -p:CodesignProvision="" \
             -p:CodesignEntitlements="" \
             -p:EnableCodeSigning=false \
-            -p:ArchiveOnBuild=false
+            -p:ArchiveOnBuild=false 2>&1 | tee publish.log | tail -60
 
       - name: Pack IPA
         run: |
@@ -60,3 +64,22 @@ jobs:
           name: QFApp-unsigned-ipa
           path: QFApp-unsigned.ipa
           if-no-files-found: error
+
+      # 失败时把错误写进仓库文件，方便本地读取（网页日志读不了）
+      - name: Report errors into repo
+        if: failure()
+        run: |
+          {
+            echo "# 最近一次构建失败 $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo "## 编译错误"
+            grep -h "error " publish.log restore.log 2>/dev/null | sort -u | head -60 || true
+            echo
+            echo "## 日志尾部"
+            tail -40 publish.log 2>/dev/null || true
+          } > ci-error.txt
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git add ci-error.txt
+          git commit -m "ci: 记录构建错误 [skip ci]" || true
+          git push || true
