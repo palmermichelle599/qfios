@@ -3568,10 +3568,19 @@ internal static class XyFanStepExec
 				{
 					// 先把名次全部算完再改写：原来是在循环里边排名边把 F[v] 改成 0/1，
 					// 后面几个值的排名读到的已经是被改过的数组，结果自己污染自己。
+					// F[1]=方向、F[10]=位置、F[54]=类型 跟"每个值出现没出现"共用同一个数组，
+					// 排名写回 0/1 时会把这三项一起抹掉（尾数类 mogL=10 正好覆盖 1 和 10）。
+					// 所以先存下来，写完再还原，否则后面读到的类永远是 0 → 尾数类显示成单特类。
+					int keepDir = (int)last.F[XyZhu.FieldDir];
+					int keepPos = (int)last.F[XyZhu.FieldPos];
+					int keepType = (int)last.F[XyZhu.FieldType];
 					int[] ranksL = new int[mogL + 1];
 					for (int v = 1; v <= mogL && v < last.F.Length; v++) ranksL[v] = RankOf(last, v);
 					for (int v = 1; v <= mogL && v < last.F.Length; v++) last.F[v] = (ranksL[v] == bestRank) ? 1 : 0;
 					for (int v = mogL + 1; v < last.F.Length; v++) last.F[v] = 0;
+					last.F[XyZhu.FieldDir] = keepDir;
+					last.F[XyZhu.FieldPos] = keepPos;
+					last.F[XyZhu.FieldType] = keepType;
 					run.Notes.Add(Desc(step) + "：近期定位出最多=" + nWin + "，出最多的定位编号=" + bestRank + "（" + bestCount + " 次）");
 				}
 			}
