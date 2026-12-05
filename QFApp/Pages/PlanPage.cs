@@ -81,6 +81,7 @@ public class PlanPage : ContentPage
 	private readonly CheckBox _opDetail = new CheckBox { IsChecked = true };
 	private Button _execBtn;
 	private Button _designRunBtn;
+	private Button _tabRunBtn;
 	private readonly Entry _designTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60, FontSize = 13 };
 	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
@@ -99,7 +100,9 @@ public class PlanPage : ContentPage
 		_running = false;
 		if (_execBtn != null) _execBtn.Text = "执行";
 		if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
+		if (_tabRunBtn != null) _tabRunBtn.Text = "▶ 执行";
 		if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
+		if (_tabRunBtn != null) _tabRunBtn.Text = "▶ 执行";
 		_busy.IsRunning = false;
 		_busy.IsVisible = false;
 		_progress.IsVisible = false;
@@ -189,6 +192,27 @@ public class PlanPage : ContentPage
 			_tabs[i] = b;
 			tabBar.Add(b, i, 0);
 		}
+		// 常驻「执行」：不管在哪个 tab 都能直接跑，不用滚到页面底部
+		tabBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		Button tabRun = new Button
+		{
+			Text = "▶ 执行",
+			FontSize = 12,
+			HeightRequest = 38,
+			CornerRadius = 0,
+			WidthRequest = 76,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		_tabRunBtn = tabRun;
+		tabRun.Clicked += delegate
+		{
+			if (_running) { StopRun(); return; }
+			if (_current == null) return;
+			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
+			_ = RunAsync(f, _opTerms.Text);
+		};
+		tabBar.Add(tabRun, tabNames.Length, 0);
 		root.Children.Add(tabBar);
 
 		// 管理：面包屑 + 图标
@@ -1632,6 +1656,7 @@ public class PlanPage : ContentPage
 		_cts = new System.Threading.CancellationTokenSource();
 		if (_execBtn != null) _execBtn.Text = "停止";
 		if (_designRunBtn != null) _designRunBtn.Text = "■ 停止";
+		if (_tabRunBtn != null) _tabRunBtn.Text = "■ 停止";
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		_progress.IsVisible = true;
