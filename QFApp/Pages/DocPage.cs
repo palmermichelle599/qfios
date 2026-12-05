@@ -6,6 +6,8 @@ using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
 using QFApp.Services;
 
+using Microsoft.Maui.Storage;
+
 namespace QFApp.Pages;
 
 /// <summary>资料库：导入 txt/md，供 AI 检索（喂资料）。</summary>
@@ -129,7 +131,6 @@ public class DocPage : ContentPage
 				{
 					using Stream s = await pick.OpenReadAsync();
 					using MemoryStream ms = new MemoryStream();
-using Microsoft.Maui.Storage;
 					await s.CopyToAsync(ms);
 					byte[] data = ms.ToArray();
 					// 二进制文件（含大量 0 字节）跳过
