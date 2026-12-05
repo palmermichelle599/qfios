@@ -40,19 +40,19 @@ public class PlanPage : ContentPage
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[4];
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
-	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
-	private readonly Picker _dType = new Picker { Title = "步骤类型" };
-	private readonly Picker _dAct = new Picker { Title = "步骤" };
-	private readonly Entry _dNum1 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
-	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
-	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
-	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
+	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 4, IsVisible = false };
+	private readonly Picker _dType = new Picker { Title = "步骤类型", HeightRequest = 32, FontSize = 12 };
+	private readonly Picker _dAct = new Picker { Title = "步骤", HeightRequest = 32, FontSize = 12 };
+	private readonly Entry _dNum1 = new Entry { Text = "0", Keyboard = Keyboard.Numeric, HeightRequest = 32, FontSize = 12 };
+	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric, HeightRequest = 32, FontSize = 12 };
+	private readonly Picker _dTiqu = new Picker { Title = "结果提取", HeightRequest = 32, FontSize = 12 };
+	private readonly Picker _dSubmit = new Picker { Title = "上交方式", HeightRequest = 32, FontSize = 12 };
 	// 文本参数：.fan 里 260 字节的字符串槽（step.PosPathfile 指向），后期处理类的组合条件就存这儿
 	private readonly Editor _dParamText = new Editor
 	{
-		HeightRequest = 92,
-		FontSize = 13,
-		Placeholder = "组合条件，例如：近期定位出最多=30；没有就留空",
+		HeightRequest = 56,
+		FontSize = 12,
+		Placeholder = "组合条件，例如：近期定位出最多=30",
 		BackgroundColor = Colors.White
 	};
 	private int _paramSlot = -1;      // 当前步骤的字符串槽号，<=0 表示这步没有文本参数
