@@ -137,41 +137,97 @@ public class ModelPage : ContentPage
 			return;
 		}
 
-		_cts?.Cancel();
-		_cts = new CancellationTokenSource();
-		if (_rows.TryGetValue(m.FileName, out var r))
+		// 已在下载 → 这个按钮变成「取消」
+		LocalModelStore.Job running = LocalModelStore.JobOf(m.FileName);
+		if (running != null && running.State == "downloading")
 		{
-			r.bar.IsVisible = true;
-			r.btn.IsEnabled = false;
-			r.btn.Text = "下载中…";
+			LocalModelStore.CancelDownload(m);
+			if (_rows.TryGetValue(m.FileName, out var rc)) rc.txt.Text = "已取消，可继续";
+			return;
 		}
-		Progress<double> p = new Progress<double>(v =>
+
+		// 后台下载：不 await，离开页面也继续；页面只负责显示进度
+		bool started = LocalModelStore.StartDownload(m);
+		if (_rows.TryGetValue(m.FileName, out var r0))
 		{
-			if (!_rows.TryGetValue(m.FileName, out var rr)) return;
-			rr.bar.Progress = v;
-			rr.txt.Text = (v * 100).ToString("0.0") + "%";
-		});
+			r0.bar.IsVisible = true;
+			r0.btn.Text = started ? "下载中…" : "已在下载";
+			r0.btn.IsEnabled = true;
+		}
+		StartWatch();
+	}
+
+	private IDispatcherTimer _watch;
+
+	/// <summary>每 500ms 把后台下载进度刷到界面；页面关掉就停。</summary>
+	private void StartWatch()
+	{
 		try
 		{
-			await LocalModelStore.DownloadAsync(m, p, _cts.Token);
-			if (_rows.TryGetValue(m.FileName, out var rr2)) rr2.txt.Text = "下载完成";
+			if (_watch != null) return;
+			_watch = Dispatcher.CreateTimer();
+			_watch.Interval = TimeSpan.FromMilliseconds(500);
+			_watch.Tick += delegate { TickWatch(); };
+			_watch.Start();
 		}
-		catch (OperationCanceledException)
+		catch
 		{
-			if (_rows.TryGetValue(m.FileName, out var rr3)) rr3.txt.Text = "已取消，可继续";
-		}
-		catch (Exception ex)
-		{
-			if (_rows.TryGetValue(m.FileName, out var rr4)) rr4.txt.Text = "失败：" + ex.Message;
-		}
-		finally
-		{
-			if (_rows.TryGetValue(m.FileName, out var rr5))
-			{
-				rr5.btn.IsEnabled = true;
-				rr5.bar.IsVisible = false;
-			}
-			Refresh();
 		}
 	}
+
+	/// <summary>把 LocalModelStore 里的后台任务状态刷到行上。</summary>
+	private void TickWatch()
+	{
+		bool any = false;
+		foreach (LocalModelStore.ModelInfo m in LocalModelStore.Builtin)
+		{
+			if (!_rows.TryGetValue(m.FileName, out var r)) continue;
+			LocalModelStore.Job j = LocalModelStore.JobOf(m.FileName);
+			if (j == null) continue;
+			if (j.State == "downloading")
+			{
+				any = true;
+				r.bar.IsVisible = true;
+				r.bar.Progress = j.Pct;
+				r.txt.Text = (j.Pct * 100).ToString("0.0") + "%（后台下载中，可返回）";
+				r.btn.Text = "取消";
+			}
+			else if (j.State == "done")
+			{
+				j.State = "";
+				Refresh();
+			}
+			else if (j.State == "error")
+			{
+				any = true;
+				r.txt.Text = "下载失败：" + j.Error;
+				r.btn.Text = "重试";
+				j.State = "";
+			}
+			else if (j.State == "cancel")
+			{
+				j.State = "";
+				Refresh();
+			}
+		}
+		if (!any && _watch != null) { _watch.Stop(); _watch = null; }
+	}
+	
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		Refresh();
+		foreach (LocalModelStore.ModelInfo m in LocalModelStore.Builtin)
+		{
+			LocalModelStore.Job j = LocalModelStore.JobOf(m.FileName);
+			if (j != null && j.State == "downloading") { StartWatch(); break; }
+		}
+	}
+
+	protected override void OnDisappearing()
+	{
+		base.OnDisappearing();
+		if (_watch != null) { _watch.Stop(); _watch = null; }
+	}
+
 }
