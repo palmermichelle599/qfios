@@ -819,10 +819,25 @@ public class PlanPage : ContentPage
 			XyFanScheme sc = XyFanScheme.Load(_currentPath);
 			if (sc == null || sc.Flat == null || index < 0 || index >= sc.Flat.Count) return;
 			XyFanStep fs = sc.Flat[index];
-			if (fs.PosXySetValue <= 0 || fs.PosXySetValue >= sc.SetValues.Count) return;
-			_svSlot = fs.PosXySetValue;
+			// 查询步骤自己的 m_iPosXySetValue 是 0（没有独立设置组），
+			// 它运行时用的是前面「公式查询窗口设置」那一步的设置 —— 这里沿同一个逻辑往上找，
+			// 否则点「返回设置」后面板是空的/默认值，看着像没生效。
+			int slot = fs.PosXySetValue;
+			bool inherited = false;
+			if (slot <= 0 || slot >= sc.SetValues.Count)
+			{
+				for (int k = index - 1; k >= 0; k--)
+				{
+					int ps = sc.Flat[k].PosXySetValue;
+					if (ps > 0 && ps < sc.SetValues.Count) { slot = ps; inherited = true; break; }
+				}
+			}
+			if (slot <= 0 || slot >= sc.SetValues.Count) return;
+			_svSlot = slot;
 			long[] f = sc.SetValues[_svSlot].F;
-			_svTitle.Text = "窗口设置（设置#" + _svSlot + "）";
+			_svTitle.Text = inherited
+				? ("窗口设置（继承自设置#" + _svSlot + "）")
+				: ("窗口设置（设置#" + _svSlot + "）");
 			Grid row = null;
 			for (int i = 0; i < SetValueNames.Length && i < f.Length; i++)
 			{
