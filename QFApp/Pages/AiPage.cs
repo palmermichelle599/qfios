@@ -221,9 +221,18 @@ public class AiPage : ContentPage
 			return;
 		}
 
+		// 先问本地知识库：不填 Key 也能回答规则类问题
+		string local = LocalAi.TryAnswer(text);
+		if (local != null)
+		{
+			AddBubble("assistant", local);
+			return;
+		}
 		if (key.Length == 0)
 		{
-			AddBubble("assistant", "还没有填 API Key。可以点「网页版」去问，或填入 Key 后重发。");
+			AddBubble("assistant", "这个问题本地知识库没有覆盖。可以：\n" +
+				"· 填 API Key 后联网问；\n" +
+				"· 或换个问法，比如「尾数类为什么变单特」「次数为什么乱序」「和逍遥不一致怎么查」。");
 			return;
 		}
 
@@ -386,7 +395,7 @@ public class AiPage : ContentPage
 						}
 					}
 				}
-			},
+			}
 			new JsonObject
 			{
 				["type"] = "function",
