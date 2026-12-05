@@ -3535,14 +3535,21 @@ internal static class XyFanStepExec
 				Func<XyZhu, int, int> RankOf = delegate (XyZhu zz, int v)
 				{
 					int c = (int)zz.F[v];
+					// 定位 = 次数「去重」升序后的档位（相同次数同名次）。
+					// 以前直接数「比它小的值有几个」，重复次数被数了多次，名次偏大
+					// （335 期算成第 8 名，实际第 3 名），整组统计因此全错。
+					HashSet<int> seen = new HashSet<int>();
 					int r = 1;
 					for (int u = 1; u <= mogL && u < zz.F.Length; u++)
-						if ((int)zz.F[u] < c) r++;
+					{
+						int cu = (int)zz.F[u];
+						if (cu < c && seen.Add(cu)) r++;
+					}
 					return r;
 				};
 				Func<XyZhu, int> DrawnRank = delegate (XyZhu zz)
 				{
-					int pz = (int)zz.F[XyZhu.FieldPos];
+					int pz = (int)zz.F[XyZhu.FieldPos] + 1;   // 记录指向上一期，开奖值属于下一期
 					if (run.Rows == null || pz < 0 || pz >= run.Rows.Count) return 0;
 					XyVerify.Row row = run.Rows[pz];
 					string dn = XyW2Engine.DirName(run.State.Dir);
