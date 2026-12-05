@@ -1041,10 +1041,34 @@ public class PlanPage : ContentPage
 		try
 		{
 			byte[] before = File.ReadAllBytes(_currentPath);
-			File.WriteAllBytes(_currentPath + ".bak", before);   // 先留原样备份
+			string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+			File.WriteAllBytes(_currentPath + ".bak-" + stamp, before);   // 带时间戳的完整备份
+			File.WriteAllBytes(_currentPath + ".bak", before);
 			File.WriteAllBytes(_currentPath, _current.Save());
 			SaveParamText();                                     // 再把「文本参数」写回字符串槽
 			SaveWindowSettings();                                 // 以及下方窗口设置那 55 项
+			// 写回后立刻重读校验：步骤数 + 每步的 类/动作 必须和内存里一致，否则自动还原。
+			// （之前出现过保存后第 5 步从「数据中心组合处理」变成「清空指定暂存器」的情况）
+			try
+			{
+				FanFile chk = FanFile.Load(File.ReadAllBytes(_currentPath));
+				bool same = chk != null && chk.Steps.Count == _current.Steps.Count;
+				for (int i = 0; same && i < chk.Steps.Count; i++)
+				{
+					if (chk.Steps[i].Sub != _current.Steps[i].Sub || chk.Steps[i].Act != _current.Steps[i].Act) same = false;
+				}
+				if (!same)
+				{
+					File.WriteAllBytes(_currentPath, before);
+					_ = DisplayAlert("保存被拦下",
+						"保存后的文件与内存里的步骤不一致（动作码被改动了），已自动还原。\n备份：.bak-" + stamp, "好");
+					LoadPlan(_currentPath);
+					return;
+				}
+			}
+			catch (Exception)
+			{
+			}
 			LoadPlan(_currentPath);                              // 重载，界面按新内容刷新
 			if (_sel >= 0 && _current != null && _sel < _current.Steps.Count) SelectStep(_sel);
 			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath)
