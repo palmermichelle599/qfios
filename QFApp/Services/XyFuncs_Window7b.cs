@@ -55,6 +55,8 @@ internal sealed class XyFanState
 
 	/// <summary>最近一次确定过的公式类（0..24，-1 表示还没定）；窗口设置没给出时沿用它。</summary>
 	public int LastClass = -1;
+	// 本次取值用的是哪份窗口设置：步骤自带 / 窗口继承 / 回落最后一份
+	public string SetSource;
 
 	/// <summary>当前期次位置（对应 XyVerify.Row 下标，1 起；0 是方案基准）。</summary>
 	public int Pos = 1;
@@ -1040,12 +1042,14 @@ internal static class XyFanStepExec
 		{
 			// .fan 里这个步骤自己的「窗口设置」
 			z = run.Scheme.SetValues[step.PosXySetValue].Clone();
+			if (run != null && run.State != null) run.State.SetSource = "步骤自带设置#" + step.PosXySetValue;
 		}
 		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length
 			&& run.LoadedWindows.Contains(step.Window))
 		{
 			// 方案里「窗口设置」步骤写进来的那份（同样来自 .fan）
 			z = run.State.WinSet[step.Window].Clone();
+			run.State.SetSource = "窗口" + step.Window + "继承";
 		}
 		if (z == null && run != null && run.Scheme != null && run.Scheme.SetValues.Count > 1)
 		{
@@ -1056,7 +1060,12 @@ internal static class XyFanStepExec
 				XyZhu s = run.Scheme.SetValues[i];
 				if (s == null) continue;
 				int c = (int)s.F[3];
-				if (XyFanText.ValidClass(c)) { z = s.Clone(); break; }
+				if (XyFanText.ValidClass(c))
+				{
+					z = s.Clone();
+					run.State.SetSource = "←回落最后一份设置#" + i + "（这步没有自己的设置）";
+					break;
+				}
 			}
 		}
 		if (z == null) z = new XyZhu();
@@ -1129,8 +1138,9 @@ internal static class XyFanStepExec
 		// 诊断：把每一步最终用的类记进执行说明，方便和桌面结果比对
 		if (run != null && run.Notes != null && step != null)
 		{
+			string src = run.State != null ? run.State.SetSource : null;
 			string dn = "第" + (step.Index + 1) + "步 " + XyClassValue.NameOf(cls)
-				+ "（设置#" + step.PosXySetValue + "）";
+				+ "（设置#" + step.PosXySetValue + (string.IsNullOrEmpty(src) ? "" : "，" + src) + "）";
 			if (!run.Notes.Contains(dn)) run.Notes.Add(dn);
 		}
 		return cls;
