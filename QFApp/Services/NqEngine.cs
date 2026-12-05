@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -271,12 +272,52 @@ public static class NqEngine
 				st.Pipe = sb.ToString().TrimEnd();
 				return "最近 " + n + " 期";
 			}
+			// ---- 方案互通：列方案 / 读方案结果 ----
+			case "方案列表":
+			case "列出方案":
+			{
+				int n = Num(A(0, "30"));
+				if (n < 1) n = 30;
+				List<string> all = AllPlans();
+				if (all.Count == 0) return "方案目录里没有 .fan。";
+				StringBuilder sb = new StringBuilder();
+				sb.Append("方案 ").Append(all.Count).Append(" 个（显示前 ").Append(Math.Min(n, all.Count)).Append("）：\n");
+				for (int i = 0; i < all.Count && i < n; i++)
+					sb.Append("  ").Append(Path.GetFileNameWithoutExtension(all[i])).Append('\n');
+				return sb.ToString().TrimEnd();
+			}
+			case "方案结果":
+			case "读方案结果":
+			{
+				string nm = A(0, "");
+				if (nm.Length == 0) return "要写方案名，例如：方案结果(查询30期近期定位出最多)";
+				string file = Path.Combine(XyDirs.ResultDir, nm + ".txt");
+				if (!File.Exists(file))
+				{
+					string hit = null;
+					try
+					{
+						foreach (string f in Directory.GetFiles(XyDirs.ResultDir, "*.txt", SearchOption.AllDirectories))
+						{
+							if (Path.GetFileNameWithoutExtension(f).IndexOf(nm, StringComparison.OrdinalIgnoreCase) >= 0) { hit = f; break; }
+						}
+					}
+					catch { }
+					if (hit == null) return "结果目录里没找到「" + nm + "」。";
+					file = hit;
+				}
+				string body = File.ReadAllText(file);
+				st.Pipe = body;
+				return body.Length <= 4000 ? body : body.Substring(0, 4000) + "\n…（已截断，完整在 " + file + "）";
+			}
+
 			// ---- 知识库第 1 组「逍遥执行」：nq 直接调逍遥方案引擎（算 .fan）----
 			case "逍遥方案计算":
 			case "逍遥目录连算":
 			{
 				string plan = A(0, "");
-				if (plan.Length == 0) return "要写方案名或 .fan 路径，例如：逍遥方案计算(B300011※5※特别号)";
+				if (plan.Length == 0) return "要写方案名，例如：逍遥方案计算(B300001)/5/特别号";
+				plan = FindPlan(plan);
 				int terms = Num(A(1, "5"));
 				if (terms < 1) terms = 1;
 				if (terms > 200) terms = 200;
@@ -341,6 +382,40 @@ public static class NqEngine
 		foreach (string ln in s.Replace("\r", "").Split('\n'))
 			if (ln.Trim().Length > 0) list.Add(ln.Trim());
 		return list.ToArray();
+	}
+
+	/// <summary>方案名 → 完整路径：支持写全路径、写文件名、写名字的一部分。</summary>
+	private static string FindPlan(string name)
+	{
+		if (string.IsNullOrEmpty(name)) return name;
+		if (File.Exists(name)) return name;
+		if (name.EndsWith(".fan", StringComparison.OrdinalIgnoreCase) && File.Exists(name)) return name;
+
+		List<string> all = AllPlans();
+		// 先精确同名
+		foreach (string f in all)
+		{
+			if (string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase)) return f;
+		}
+		// 再包含匹配
+		foreach (string f in all)
+		{
+			if (Path.GetFileNameWithoutExtension(f).IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) return f;
+		}
+		return name;   // 找不到就原样交给引擎，让引擎报错
+	}
+
+	private static List<string> AllPlans()
+	{
+		List<string> list = new List<string>();
+		try
+		{
+			XyDirs.Ensure();
+			foreach (string f in Directory.GetFiles(XyDirs.PlanDir, "*.fan", SearchOption.AllDirectories)) list.Add(f);
+		}
+		catch { }
+		list.Sort(StringComparer.OrdinalIgnoreCase);
+		return list;
 	}
 
 	private static int CountLines(string s)
