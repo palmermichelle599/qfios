@@ -40,7 +40,7 @@ jobs:
             -DLLAMA_BUILD_EXAMPLES=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DGGML_METAL=ON
-          cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 -quiet
+          cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 2>&1 | tee llama-build.log | tail -30
           mkdir -p QFApp/libs/ios
           find llama-build -name "*.a" -path "*Release-iphoneos*" -exec cp {} QFApp/libs/ios/ \;
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
@@ -92,6 +92,8 @@ jobs:
         if: failure()
         run: |
           mkdir -p diag
+          cp -f llama-build.log diag/ 2>/dev/null || true
+          cp -f publish.log diag/ 2>/dev/null || true
           {
             echo "--- xcode ---"; xcodebuild -version || true
             echo "--- dotnet ---"; dotnet --info || true
@@ -100,7 +102,7 @@ jobs:
           } > diag/build.txt
 
       - name: Upload diag
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-diag
