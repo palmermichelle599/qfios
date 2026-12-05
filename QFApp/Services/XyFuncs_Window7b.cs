@@ -1079,6 +1079,8 @@ internal static class XyFanStepExec
 		z.F[10] = run.State.Pos;
 		run.State.WinSet[step.Window] = z;
 		run.LoadedWindows.Add(step.Window);
+		run.Notes.Add(Desc(step) + "：窗口" + step.Window + "设置已载入（设置#"
+			+ step.PosXySetValue + "，属性=" + (int)z.F[3] + "）");
 		return true;
 	}
 
