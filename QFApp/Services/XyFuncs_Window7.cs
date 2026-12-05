@@ -455,7 +455,19 @@ internal sealed class XyFanRun
 		Gaps.Clear();
 		Notes.Clear();
 
+		// 桌面版的窗口设置（m_XySetValueDA1）是全局常驻的：某一步把「属性」设成 4 之后，
+		// 后面每一期的查询都还能用。原来这里每期都 new 一个 State，设置和公式类全被清空，
+		// 后面的步骤就退回 0（单特类）。把上一期的窗口设置和公式类带过来。
+		XyFanState prevState = State;
 		State = new XyFanState();
+		if (prevState != null)
+		{
+			for (int wi = 0; wi < State.WinSet.Length && wi < prevState.WinSet.Length; wi++)
+			{
+				if (prevState.WinSet[wi] != null) State.WinSet[wi] = prevState.WinSet[wi];
+			}
+			State.LastClass = prevState.LastClass;
+		}
 		State.Pos = pos < 1 ? 1 : pos;
 		State.Dir = XyW2Engine.NormDir(dir);
 
@@ -953,9 +965,6 @@ internal static class XyFanTiqu
 			if (!order.Contains(v)) order.Add(v);
 		}
 		if (total < 1) total = 1;
-		// 次数分组按升序输出（源码 InsertDwordData 37841 就是升序去重）。
-		// 原来只按「首次出现的顺序」去重、不排序，会出现 0次/9次/1次 这种乱序。
-		order.Sort();
 
 		long[] marks = Kaichu(rows, pos, type, dir);
 		StringBuilder sb = new StringBuilder();
