@@ -65,13 +65,9 @@ public class StepDetailPage : ContentPage
 		{
 			body.Add(Section("窗口设置快照 (setValues)"));
 			Border svCard = Card();
-			FlexLayout wrap = new FlexLayout
-			{
-				Wrap = FlexWrap.Wrap,
-				Direction = FlexDirection.Row,
-				JustifyContent = FlexJustify.Start,
-				AlignItems = FlexAlignItems.Start
-			};
+			Grid wrap = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+			for (int c = 0; c < 4; c++) wrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			int ri = 0, ci = 0;
 			foreach (KeyValuePair<string, long> kv in snapshot)
 			{
 				Border chip = new Border
@@ -79,16 +75,20 @@ public class StepDetailPage : ContentPage
 					BackgroundColor = ChipBack,
 					StrokeThickness = 0,
 					StrokeShape = new RoundRectangle { CornerRadius = 8 },
-					Padding = new Thickness(9, 5),
-					Margin = new Thickness(0, 0, 6, 6),
+					Padding = new Thickness(8, 5),
 					Content = new Label
 					{
 						Text = kv.Key + "=" + kv.Value,
-						FontSize = 12.5,
-						TextColor = Blue
+						FontSize = 12,
+						TextColor = Blue,
+						LineBreakMode = LineBreakMode.TailTruncation,
+						MaxLines = 1
 					}
 				};
-				wrap.Children.Add(chip);
+				if (ci == 0) wrap.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+				wrap.Add(chip, ci, ri);
+				ci++;
+				if (ci == 4) { ci = 0; ri++; }
 			}
 			svCard.Content = wrap;
 			body.Add(svCard);
@@ -111,18 +111,22 @@ public class StepDetailPage : ContentPage
 			});
 			if (paramValues != null && paramValues.Count > 0)
 			{
-				FlexLayout pw = new FlexLayout { Wrap = FlexWrap.Wrap, Direction = FlexDirection.Row };
+				Grid pw = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+				for (int c = 0; c < 8; c++) pw.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+				int ri2 = 0, ci2 = 0;
 				foreach (int v in paramValues)
 				{
-					pw.Children.Add(new Border
+					if (ci2 == 0) pw.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+					pw.Add(new Border
 					{
 						BackgroundColor = ChipBack,
 						StrokeThickness = 0,
 						StrokeShape = new RoundRectangle { CornerRadius = 8 },
-						Padding = new Thickness(9, 5),
-						Margin = new Thickness(0, 0, 6, 6),
-						Content = new Label { Text = v.ToString(), FontSize = 12.5, TextColor = Blue }
-					});
+						Padding = new Thickness(6, 4),
+						Content = new Label { Text = v.ToString(), FontSize = 12, TextColor = Blue, HorizontalTextAlignment = TextAlignment.Center }
+					}, ci2, ri2);
+					ci2++;
+					if (ci2 == 8) { ci2 = 0; ri2++; }
 				}
 				ps.Add(pw);
 			}
