@@ -73,6 +73,9 @@ public class PlanPage : ContentPage
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private Border _listBox;
 	private int _sel = -1;
+	// 回填表单期间为 true：任何 SelectedIndexChanged/TextChanged 都不许回写步骤，
+	// 否则 FillActs 里的 SelectedIndex=0 会把动作码改成第 1 项（数据中心组合处理 → 设置写测试暂存器）
+	private bool _filling;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
 	private readonly Entry _opTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
@@ -786,6 +789,9 @@ public class PlanPage : ContentPage
 		_sel = index;
 		FanFile.Step st = _current.Steps[index];
 
+		_filling = true;
+		try
+		{
 		BuildDesign();
 		SwitchTab(1);
 
@@ -809,6 +815,11 @@ public class PlanPage : ContentPage
 		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
 		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
 		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
+		}
+		finally
+		{
+			_filling = false;
+		}
 		LoadParamEditor(index);
 		// 窗口设置不在设计页展开（用户要求）：要看/改走「信息 → 查看」里的快照
 		HighlightFlow(index);
@@ -1015,6 +1026,7 @@ public class PlanPage : ContentPage
 
 	private void ApplyDesign()
 	{
+		if (_filling) return;
 		if (_current == null || _sel < 0 || _sel >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[_sel];
 
