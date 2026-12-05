@@ -37,7 +37,7 @@ public class DocPage : ContentPage
 
 		Button imp = new Button
 		{
-			Text = "📎 导入 txt / md",
+			Text = "📎 导入文件（可多选）",
 			FontSize = 13,
 			HeightRequest = 38,
 			CornerRadius = 10,
@@ -117,14 +117,45 @@ public class DocPage : ContentPage
 	{
 		try
 		{
-			FileResult pick = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择资料文件" });
-			if (pick == null) return;
-			using Stream s = await pick.OpenReadAsync();
-			using StreamReader r = new StreamReader(s);
-			string text = await r.ReadToEndAsync();
-			DocStore.Save(pick.FileName, text);
+			// 多选：一次可以导入多个文件
+			var picks = await FilePicker.Default.PickMultipleAsync(new PickOptions { PickerTitle = "选择资料文件（可多选）" });
+			if (picks == null) return;
+			int ok = 0, skip = 0;
+			long chars = 0;
+			var sb = new System.Text.StringBuilder();
+			foreach (FileResult pick in picks)
+			{
+				try
+				{
+					using Stream s = await pick.OpenReadAsync();
+					using MemoryStream ms = new MemoryStream();
+					await s.CopyToAsync(ms);
+					byte[] data = ms.ToArray();
+					// 二进制文件（含大量 0 字节）跳过
+					int zeros = 0;
+					for (int i = 0; i < data.Length && i < 4096; i++) if (data[i] == 0) zeros++;
+					if (data.Length > 0 && zeros > 64)
+					{
+						skip++;
+						sb.Append("  跳过（非文本）：").Append(pick.FileName).Append('\n');
+						continue;
+					}
+					string text = DocStore.Decode(data);
+					if (text.Length == 0) { skip++; continue; }
+					DocStore.Save(pick.FileName, text);
+					ok++;
+					chars += text.Length;
+					sb.Append("  已导入：").Append(pick.FileName).Append("（").Append(text.Length).Append(" 字）\n");
+				}
+				catch (Exception ex)
+				{
+					skip++;
+					sb.Append("  失败：").Append(pick.FileName).Append(" — ").Append(ex.Message).Append('\n');
+				}
+			}
 			Refresh();
-			await DisplayAlert("已导入", pick.FileName + "（" + text.Length + " 字）", "好");
+			await DisplayAlert("导入结果",
+				"成功 " + ok + " 个，跳过 " + skip + " 个，共 " + chars + " 字\n\n" + sb.ToString(), "好");
 		}
 		catch (Exception ex)
 		{
