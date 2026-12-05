@@ -72,7 +72,7 @@ public static class LocalModelStore
 			SizeHint = 1_100_000_000,
 			Note = "效果更好，约 1.1 GB",
 			Urls = Mirrors("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf")
-		}
+		},
 		new ModelInfo
 		{
 			Name = "Qwen2.5-1.5B-Instruct Q5",
