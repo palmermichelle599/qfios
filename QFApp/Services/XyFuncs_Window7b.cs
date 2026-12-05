@@ -1461,7 +1461,9 @@ internal static class XyFanStepExec
 						int pzp = (int)pz.F[XyZhu.FieldPos];
 						XyFuncContext cb = new XyFuncContext();
 						cb.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
-						cb.EndIndex = Math.Min(Math.Max(0, pzp), Math.Max(0, cb.Rows.Count - 1));
+						int qoff = 0;
+						try { int.TryParse(Environment.GetEnvironmentVariable("QF_QOFF"), out qoff); } catch { }
+						cb.EndIndex = Math.Min(Math.Max(0, pzp + qoff), Math.Max(0, cb.Rows.Count - 1));
 						cb.Dir = XyW2Engine.NormDir(run.State.Dir);
 						cb.ClassIdx = qcls;
 						cb.Terms = 1;
@@ -1663,6 +1665,7 @@ internal static class XyFanStepExec
 			{
 				int a = step.WorkHelp1;
 				int b = step.WorkHelp2;
+				try { XyProgress.SetTotal(Math.Abs(b - a) + 1); } catch { }
 				if (a <= b)
 				{
 					for (int n = a; ok && n <= b; n++)
@@ -3527,6 +3530,9 @@ internal static class XyFanStepExec
 					k = j;
 				}
 				if (nWin < 2 || nWin > 99) nWin = 29;
+				// 调试用：QF_NWIN 可强制窗口期数，便于和桌面版逐项比对
+				string ovn = Environment.GetEnvironmentVariable("QF_NWIN");
+				if (!string.IsNullOrEmpty(ovn) && int.TryParse(ovn, out int ovv) && ovv >= 2 && ovv <= 99) nWin = ovv;
 				int clsL = (int)last.F[XyZhu.FieldType];
 				// 排名只在「本类的模数」里排：尾数类只有 10 个值，若按 1..49 排，
 				// 39 个空槽（次数 0）都会被算成「更小」，名次会虚高到 40 名。
@@ -3535,21 +3541,17 @@ internal static class XyFanStepExec
 				Func<XyZhu, int, int> RankOf = delegate (XyZhu zz, int v)
 				{
 					int c = (int)zz.F[v];
-					// 定位 = 次数「去重」升序后的档位（相同次数同名次）。
-					// 以前直接数「比它小的值有几个」，重复次数被数了多次，名次偏大
-					// （335 期算成第 8 名，实际第 3 名），整组统计因此全错。
-					HashSet<int> seen = new HashSet<int>();
 					int r = 1;
 					for (int u = 1; u <= mogL && u < zz.F.Length; u++)
-					{
-						int cu = (int)zz.F[u];
-						if (cu < c && seen.Add(cu)) r++;
-					}
+						if ((int)zz.F[u] < c) r++;
 					return r;
 				};
 				Func<XyZhu, int> DrawnRank = delegate (XyZhu zz)
 				{
-					int pz = (int)zz.F[XyZhu.FieldPos] + 1;   // 记录指向上一期，开奖值属于下一期
+					int pz = (int)zz.F[XyZhu.FieldPos];
+					// 记录里的 FieldPos 指向「上期」行号，开奖值属于下一期：必须 +1。
+					// 否则统计出来的名次分布全是错的（bestRank 变成 1/2，逍遥应为 6）。
+					pz += 1;
 					if (run.Rows == null || pz < 0 || pz >= run.Rows.Count) return 0;
 					XyVerify.Row row = run.Rows[pz];
 					string dn = XyW2Engine.DirName(run.State.Dir);
@@ -3558,6 +3560,28 @@ internal static class XyFanStepExec
 					if (d <= 0 || d >= zz.F.Length) return 0;
 					return RankOf(zz, d);
 				};
+				if (Environment.GetEnvironmentVariable("QF_DUMP2") == "1")
+				{
+					for (int i = run.State.DataCenter.Count - 1; i >= 0; i--)
+					{
+						XyZhu zz2 = run.State.DataCenter[i];
+						if (zz2 == null || zz2.F[XyZhu.FieldType] < 0) continue;
+						int pz2 = (int)zz2.F[XyZhu.FieldPos];
+						int bl2 = -1, dd2 = -1, rk2 = 0;
+						if (run.Rows != null && pz2 >= 0 && pz2 < run.Rows.Count)
+						{
+							XyVerify.Row rw = run.Rows[pz2];
+							string dn2 = XyW2Engine.DirName(run.State.Dir);
+							bl2 = (dn2 != null && dn2.IndexOf("特", StringComparison.Ordinal) >= 0) ? rw.Balls[6] : rw.Balls[0];
+							dd2 = XyClassValue.Of(clsL, bl2, Year(run));
+							if (dd2 > 0 && dd2 < zz2.F.Length) rk2 = RankOf(zz2, dd2);
+						}
+						StringBuilder cl2 = new StringBuilder();
+						cl2.Append("DRANK,").Append(pz2).Append(',').Append(bl2).Append(',').Append(dd2).Append(',').Append(rk2);
+						for (int vv = 1; vv <= 10 && vv < zz2.F.Length; vv++) cl2.Append(',').Append((int)zz2.F[vv]);
+						Console.WriteLine(cl2.ToString());
+					}
+				}
 				int[] rc = new int[64];
 				int got = 0;
 				for (int i = run.State.DataCenter.Count - 1; i >= 0 && got < nWin; i--)
