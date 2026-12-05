@@ -543,7 +543,8 @@ public class PlanPage : ContentPage
 			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
 			row.Add(new Label { Text = (depthOf.TryGetValue(i, out int dep0) ? dep0 : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
 			row.Add(new Label { Text = st.ClassName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 1, 0);
-			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 2, 0);
+			// 带上动作码数字：跨版本对比时能一眼看出读到的 Act 是否一致
+			row.Add(new Label { Text = st.ActionName + " (" + st.Act + ")", FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 2, 0);
 			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
 			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
 			row.Add(new Label { Text = rmName, FontSize = 10.5, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 5, 0);
