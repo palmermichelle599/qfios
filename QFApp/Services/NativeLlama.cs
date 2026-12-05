@@ -1,15 +1,19 @@
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+#if QF_LOCAL_ENGINE
+using System.Runtime.InteropServices;
+#endif
 
 namespace QFApp.Services;
 
+#if QF_LOCAL_ENGINE
+
 /// <summary>
-/// 本地推理（llama.cpp）。原生静态库由 CI 编进 App，符号在 __Internal 里。
-/// 没有模型 / 库没链接时，IsAvailable 返回 false，调用方回落到联网模式。
+/// 本地推理（llama.cpp）。只有本地引擎专用构建（定义 QF_LOCAL_ENGINE 并链接 libqf）才会编进 App。
+/// 常规构建用下面的空实现，避免链接 __Internal 符号失败。
 /// </summary>
 public static class NativeLlama
 {
@@ -19,11 +23,14 @@ public static class NativeLlama
 	private static extern IntPtr Load(string path, int nCtx, int nThreads);
 
 	[DllImport(Lib, EntryPoint = "qf_generate")]
-	private static extern int Generate(IntPtr handle, string prompt, int maxTokens,
+	private static extern int QfGenerate(IntPtr handle, string prompt, int maxTokens,
 		byte[] outBuf, int outCap, IntPtr cb, IntPtr ud);
 
 	[DllImport(Lib, EntryPoint = "qf_free")]
 	private static extern void Free(IntPtr handle);
+
+	[DllImport(Lib, EntryPoint = "qf_context_size")]
+	private static extern int QfContextSize(IntPtr handle);
 
 	private static IntPtr _handle = IntPtr.Zero;
 	private static string _loadedPath = "";
@@ -35,8 +42,7 @@ public static class NativeLlama
 		{
 			try
 			{
-				// 触发一次符号解析：库没链接会抛 DllNotFoundException / EntryPointNotFoundException
-				return NativeProbe();
+				return QfContextSize(IntPtr.Zero) == 0;
 			}
 			catch
 			{
@@ -45,22 +51,12 @@ public static class NativeLlama
 		}
 	}
 
-	private static bool NativeProbe()
-	{
-		// qf_context_size 是纯函数，传 0 返回 0；能调用到就说明符号在
-		return QfContextSize(IntPtr.Zero) == 0;
-	}
-
-	[DllImport(Lib, EntryPoint = "qf_context_size")]
-	private static extern int QfContextSize(IntPtr handle);
-
 	public static string ModelPath()
 	{
 		try
 		{
 			foreach (string f in Directory.GetFiles(LocalModelStore.Dir, "*.gguf"))
 			{
-				Info2 info = new Info2 { Name = Path.GetFileName(f), FileName = Path.GetFileName(f) };
 				if (new FileInfo(f).Length > 50L * 1024 * 1024) return f;
 			}
 		}
@@ -70,15 +66,8 @@ public static class NativeLlama
 		return "";
 	}
 
-	private sealed class Info2
-	{
-		public string Name = "";
-		public string FileName = "";
-	}
-
 	public static bool IsAvailable => EngineLinked && ModelPath().Length > 0;
 
-	/// <summary>载入模型（同一路径只载一次）。</summary>
 	public static Task<bool> EnsureLoadedAsync(int nCtx = 2048)
 	{
 		return Task.Run(() =>
@@ -96,14 +85,13 @@ public static class NativeLlama
 		});
 	}
 
-	/// <summary>同步生成；onPiece 逐段回调。返回完整文本，失败返回 null。</summary>
 	public static string Generate(string prompt, int maxTokens, Action<string> onPiece)
 	{
 		lock (Gate)
 		{
 			if (_handle == IntPtr.Zero) return null;
 			byte[] buf = new byte[64 * 1024];
-			int n = Generate(_handle, prompt, maxTokens, buf, buf.Length, IntPtr.Zero, IntPtr.Zero);
+			int n = QfGenerate(_handle, prompt, maxTokens, buf, buf.Length, IntPtr.Zero, IntPtr.Zero);
 			if (n < 0) return null;
 			int len = Array.IndexOf(buf, (byte)0);
 			if (len < 0) len = buf.Length;
@@ -121,3 +109,28 @@ public static class NativeLlama
 		}
 	}
 }
+
+#else
+
+/// <summary>
+/// 常规构建的占位实现：没有链接本地推理库，一切返回「不可用」，
+/// 上层自动回落到「资料检索 + 联网 API」。
+/// </summary>
+public static class NativeLlama
+{
+	public static bool EngineLinked => false;
+
+	public static bool IsAvailable => false;
+
+	public static string ModelPath() => "";
+
+	public static Task<bool> EnsureLoadedAsync(int nCtx = 2048) => Task.FromResult(false);
+
+	public static string Generate(string prompt, int maxTokens, Action<string> onPiece) => null;
+
+	public static void Unload()
+	{
+	}
+}
+
+#endif
