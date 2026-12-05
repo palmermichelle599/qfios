@@ -53,6 +53,9 @@ internal sealed class XyFanState
 {
 	public const int TempCount = 11;
 
+	/// <summary>最近一次确定过的公式类（0..24，-1 表示还没定）；窗口设置没给出时沿用它。</summary>
+	public int LastClass = -1;
+
 	/// <summary>当前期次位置（对应 XyVerify.Row 下标，1 起；0 是方案基准）。</summary>
 	public int Pos = 1;
 
@@ -1053,7 +1056,7 @@ internal static class XyFanStepExec
 				XyZhu s = run.Scheme.SetValues[i];
 				if (s == null) continue;
 				int c = (int)s.F[3];
-				if (c >= 0 && c < 23) { z = s.Clone(); break; }
+				if (XyFanText.ValidClass(c)) { z = s.Clone(); break; }
 			}
 		}
 		if (z == null) z = new XyZhu();
@@ -1105,6 +1108,14 @@ internal static class XyFanStepExec
 			int v = (int)run.State.WinSet[1].F[3];
 			if (XyFanText.ValidClass(v)) cls = v;
 		}
+		if (!XyFanText.ValidClass(cls) && run != null && run.State != null && XyFanText.ValidClass(run.State.LastClass))
+		{
+			// 本期这份设置里没写类：沿用方案里上一次确定过的类（桌面是 m_XySetValueDA1 常驻，
+			// 不会每期变一次；不这么做循环里会出现「这一期单特、下一期二四余」）
+			cls = run.State.LastClass;
+			string note0 = "公式属性：本期设置没给出，沿用上次的类 " + cls;
+			if (!run.Notes.Contains(note0)) run.Notes.Add(note0);
+		}
 		if (!XyFanText.ValidClass(cls))
 		{
 			cls = run.ClassIdx;
@@ -1112,6 +1123,7 @@ internal static class XyFanStepExec
 			if (!run.Notes.Contains(note)) run.Notes.Add(note);
 		}
 		if (!XyFanText.ValidClass(cls)) cls = 0;
+		if (run != null && run.State != null && XyFanText.ValidClass(cls)) run.State.LastClass = cls;
 		// 诊断：把每一步最终用的类记进执行说明，方便和桌面结果比对
 		if (run != null && run.Notes != null && step != null)
 		{
