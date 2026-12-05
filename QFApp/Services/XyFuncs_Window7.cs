@@ -964,6 +964,7 @@ internal static class XyFanTiqu
 			total += v;
 			if (!order.Contains(v)) order.Add(v);
 		}
+		order.Sort();   // 桌面版是 0 次 → 1 次 → 2 次… 升序，不是按号码出现顺序
 		if (total < 1) total = 1;
 
 		long[] marks = Kaichu(rows, pos, type, dir);
