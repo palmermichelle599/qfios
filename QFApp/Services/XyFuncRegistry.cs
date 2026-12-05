@@ -195,6 +195,18 @@ public static class XyProgress
 	private static DateTime _start = DateTime.Now;
 	private static int _cancel;
 
+	private static int _total;
+	private static int _paused;
+
+	/// <summary>本轮预计要算多少「组合」；0 表示未知（界面只显示已算次数）。</summary>
+	public static int Total { get { return System.Threading.Volatile.Read(ref _total); } }
+	public static void SetTotal(int n) { System.Threading.Volatile.Write(ref _total, n < 0 ? 0 : n); }
+
+	/// <summary>暂停：内核在 Bump 里自旋等待，直到恢复或取消。</summary>
+	public static bool Paused { get { return System.Threading.Volatile.Read(ref _paused) == 1; } }
+	public static void Pause() { System.Threading.Volatile.Write(ref _paused, 1); }
+	public static void Resume() { System.Threading.Volatile.Write(ref _paused, 0); }
+
 	public static bool Running { get { return System.Threading.Volatile.Read(ref _running) == 1; } }
 	public static long Count { get { return System.Threading.Interlocked.Read(ref _count); } }
 	public static DateTime StartTime { get { return _start; } }
@@ -213,6 +225,8 @@ public static class XyProgress
 				System.Threading.Interlocked.Exchange(ref _count, 0);
 				_start = DateTime.Now;
 				System.Threading.Volatile.Write(ref _cancel, 0);
+				System.Threading.Volatile.Write(ref _paused, 0);
+				System.Threading.Volatile.Write(ref _total, 0);
 			}
 			_depth++;
 			System.Threading.Volatile.Write(ref _running, 1);
@@ -231,6 +245,11 @@ public static class XyProgress
 	/// <summary>内核里每算一条候选就调一次（Interlocked，开销可忽略）。</summary>
 	public static void Bump(long n = 1)
 	{
+		while (System.Threading.Volatile.Read(ref _paused) == 1)
+		{
+			if (System.Threading.Volatile.Read(ref _cancel) == 1) throw new OperationCanceledException("已停止");
+			System.Threading.Thread.Sleep(80);
+		}
 		if (System.Threading.Volatile.Read(ref _cancel) == 1)
 		{
 			throw new OperationCanceledException("已停止");
