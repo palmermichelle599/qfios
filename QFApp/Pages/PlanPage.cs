@@ -168,7 +168,7 @@ public class PlanPage : ContentPage
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 270 });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 320 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -360,7 +360,7 @@ public class PlanPage : ContentPage
 			Margin = new Thickness(0, 30, 0, 0)
 		};
 		_ops.Children.Add(_emptyHint);
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 460 });
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 900 });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
