@@ -669,10 +669,6 @@ public class PlanPage : ContentPage
 		txt.Add(F("上交方式", _dSubmit), 1, 0);
 		_design.Children.Add(txt);
 
-		// 当前步骤所属窗口的全部设置（setValues 55 项），选中步骤后直接在这里改，
-		// 不用再跳去别的窗口
-		_design.Children.Add(_svTitle);
-		_design.Children.Add(_svPanel);
 
 		Button addChild = new Button
 		{
@@ -798,7 +794,7 @@ public class PlanPage : ContentPage
 		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
 		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
 		LoadParamEditor(index);
-		LoadWindowSettings(index);
+		// 窗口设置不在设计页展开（用户要求）：要看/改走「信息 → 查看」里的快照
 		HighlightFlow(index);
 	}
 
