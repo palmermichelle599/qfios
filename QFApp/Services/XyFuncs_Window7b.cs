@@ -1051,9 +1051,31 @@ internal static class XyFanStepExec
 			z = run.State.WinSet[step.Window].Clone();
 			run.State.SetSource = "窗口" + step.Window + "继承";
 		}
+		if (z == null && run != null && run.Scheme != null && step != null && run.Scheme.Flat != null)
+		{
+			// 按方案的真实顺序继承：找「同一个窗口、排在当前步骤之前、最近的那一次设置」。
+			// 桌面版每个窗口各有一份 m_XySetValueDA1，这里用它所在窗口的上一份，
+			// 而不是拿方案里最后一份去顶替（那样多个窗口会共用同一份，看起来像写死）。
+			XyFanStep best = null;
+			foreach (XyFanStep q in run.Scheme.Flat)
+			{
+				if (q == null || q.Index >= step.Index) continue;
+				if (q.Window != step.Window) continue;
+				if (q.PosXySetValue <= 0 || q.PosXySetValue >= run.Scheme.SetValues.Count) continue;
+				if (best == null || q.Index > best.Index) best = q;
+			}
+			if (best != null)
+			{
+				z = run.Scheme.SetValues[best.PosXySetValue].Clone();
+				if (run.State != null)
+				{
+					run.State.SetSource = "按方案顺序继承步骤" + (best.Index + 1) + "的设置#" + best.PosXySetValue;
+				}
+			}
+		}
 		if (z == null && run != null && run.Scheme != null && run.Scheme.SetValues.Count > 1)
 		{
-			// m_iPosXySetValue=0、本窗口又没有「设置」步骤：沿用方案里最后一份有效设置
+			// 最后兜底：方案里这步前后都没有同窗口的设置，只能沿用一份有效设置（会明确标出来）
 			// （桌面 ChuliFanganWindowN 取 m_XySetValueDA1[m_iPosXySetValue]，0 号是空表）
 			for (int i = run.Scheme.SetValues.Count - 1; i >= 1; i--)
 			{
