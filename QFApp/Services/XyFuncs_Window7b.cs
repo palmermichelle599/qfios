@@ -1421,7 +1421,8 @@ internal static class XyFanStepExec
 					XyZhu pz = periods[i];
 					pz.F[XyZhu.FieldDir] = run.State.Dir;
 					if ((int)pz.F[XyZhu.FieldPos] < 0) pz.F[XyZhu.FieldPos] = run.State.Pos;
-					if (qcls >= 0 && qcls < 23) pz.F[XyZhu.FieldType] = qcls;
+					if (XyFanText.ValidClass(qcls)) pz.F[XyZhu.FieldType] = qcls;
+					if (i == 0) run.Notes.Add("查询直送数据中心：" + periods.Count + " 条，qcls=" + qcls);
 					// 每期用「批量」口径补一份“各属性值出现次数”（桌面就是这样把带次数的结果送数据中心）
 					try
 					{
@@ -1763,6 +1764,8 @@ internal static class XyFanStepExec
 				}
 				else if (step.ResultMake == 14)
 				{
+					run.Notes.Add("循环直送数据中心：本条类=" + (int)z.F[XyZhu.FieldType]
+						+ "，数据空间=" + step.DataSpace);
 					run.State.DataCenter.Add(z.Clone());
 				}
 			}
