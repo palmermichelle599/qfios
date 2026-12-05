@@ -96,6 +96,21 @@ public class FilesPage : ContentPage
 	protected override void OnAppearing()
 	{
 		base.OnAppearing();
+		// iOS 的边缘右滑会把 NavigationPage 栈顶弹掉，回到没有内容的空页（表现为整页变白）。
+		// 文件页不需要返回手势，直接关掉。
+#if IOS
+		try
+		{
+			if (Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController() is UIKit.UINavigationController nc
+				&& nc.InteractivePopGestureRecognizer != null)
+			{
+				nc.InteractivePopGestureRecognizer.Enabled = false;
+			}
+		}
+		catch (Exception)
+		{
+		}
+#endif
 		Refresh();
 	}
 
