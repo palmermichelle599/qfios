@@ -92,6 +92,7 @@ public class PlanPage : ContentPage
 	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
 	private IDispatcherTimer _progTimer;
 	private bool _running;
+	private Button _pauseBtn;
 	private System.Threading.CancellationTokenSource _cts;
 
 	private void StopRun()
@@ -123,7 +124,20 @@ public class PlanPage : ContentPage
 		{
 			_progTimer = Dispatcher.CreateTimer();
 			_progTimer.Interval = TimeSpan.FromMilliseconds(400);
-			_progTimer.Tick += delegate { _progText.Text = XyProgress.Line(start); };
+			_progTimer.Tick += delegate
+			{
+				int total = XyProgress.Total;
+				long done = XyProgress.Count;
+				string body = total > 0
+					? ("计算中… " + done.ToString("N0") + "/" + total + " 组合" + (XyProgress.Paused ? "（已暂停）" : ""))
+					: XyProgress.Line(start);
+				_progText.Text = body;
+				if (total > 0 && done >= 0)
+				{
+					double frac = Math.Min(1.0, (double)done / total);
+					if (frac > _progress.Progress) _progress.Progress = frac;
+				}
+			};
 			_progTimer.Start();
 		}
 		catch
@@ -723,6 +737,34 @@ public class PlanPage : ContentPage
 		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		runBar.Add(new Label { Text = "期数", FontSize = 13, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		runBar.Add(_designTerms, 1, 0);
+		Button pauseBtn = new Button
+		{
+			Text = "⏸ 暂停",
+			FontSize = 12,
+			CornerRadius = 16,
+			HeightRequest = 34,
+			WidthRequest = 92,
+			BackgroundColor = Color.FromArgb("#FFF3E0"),
+			TextColor = Color.FromArgb("#B26A00"),
+			IsVisible = false
+		};
+		_pauseBtn = pauseBtn;
+		pauseBtn.Clicked += delegate
+		{
+			if (XyProgress.Paused)
+			{
+				XyProgress.Resume();
+				pauseBtn.Text = "⏸ 暂停";
+				pauseBtn.BackgroundColor = Color.FromArgb("#FFF3E0");
+			}
+			else
+			{
+				XyProgress.Pause();
+				pauseBtn.Text = "▶ 继续";
+				pauseBtn.BackgroundColor = Color.FromArgb("#E8F5E9");
+			}
+		};
+
 		Button runNow = new Button
 		{
 			Text = "▶ 执行方案",
@@ -1707,6 +1749,13 @@ public class PlanPage : ContentPage
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		_progress.IsVisible = true;
+		XyProgress.Resume();
+		if (_pauseBtn != null)
+		{
+			_pauseBtn.IsVisible = true;
+			_pauseBtn.Text = "⏸ 暂停";
+			_pauseBtn.BackgroundColor = Color.FromArgb("#FFF3E0");
+		}
 		_progress.Progress = 0.05;
 		if (_emptyHint != null) _emptyHint.IsVisible = false;
 		_result.Text = "计算中…（可点「停止」）";
@@ -1769,6 +1818,7 @@ public class PlanPage : ContentPage
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
+			if (_pauseBtn != null) _pauseBtn.IsVisible = false;
 		}
 		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + ResultFormat.Tidy(outp));
 	}
