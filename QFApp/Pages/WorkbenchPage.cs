@@ -80,8 +80,8 @@ public class WorkbenchPage : ContentPage
 	{
 		_mode = mode;
 		Title = TitleOf(mode);
-		// 项数：一到八项（按用户要求上限 8）
-		for (int i = 1; i <= 8; i++) _terms.Items.Add(CnNum(i) + "项");
+		// 项数：按源码 GONGSHIT.m_nCount「1 到 36 项」
+		for (int i = 1; i <= 36; i++) _terms.Items.Add(CnNum(i) + "项");
 		_terms.SelectedIndex = 5;   // 原版默认六项
 
 		// 属性类型：显示成「肖位类[模12]」这种原版写法
