@@ -151,7 +151,7 @@ public class FilesPage : ContentPage
 			try
 			{
 				XyDirs.Ensure();
-				return XyDirs.PlanDir;
+				return XyDirs.Root;
 			}
 			catch
 			{
@@ -174,7 +174,7 @@ public class FilesPage : ContentPage
 		string baseDir = BaseDir;
 		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
 
-		_crumb.Text = "数据大师 / 方案组" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
+		_crumb.Text = "XY" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
 
 		if (!Directory.Exists(dir))
 		{
@@ -187,7 +187,7 @@ public class FilesPage : ContentPage
 		try
 		{
 			dirs = Directory.GetDirectories(dir);
-			files = Directory.GetFiles(dir, "*.fan");
+			files = Directory.GetFiles(dir);
 		}
 		catch (Exception ex)
 		{
@@ -213,6 +213,16 @@ public class FilesPage : ContentPage
 			if (file.EndsWith(".fan", StringComparison.OrdinalIgnoreCase))
 			{
 				tap = delegate { _ = OpenPlanAsync(file); };
+			}
+			else
+			{
+				string nf = file;
+				tap = delegate
+				{
+					_ = DisplayAlert(System.IO.Path.GetFileName(nf),
+						"类型：非方案文件\n大小：" + size + "\n路径：" + nf
+						+ "\n\n这类文件请在 Filza 里编辑（点顶部「Filza」会复制本目录并打开）。", "好");
+				};
 			}
 			_list.Children.Add(Row("📄", System.IO.Path.GetFileName(f), size, tap));
 		}
