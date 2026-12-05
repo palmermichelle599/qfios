@@ -700,7 +700,7 @@ public class PlanPage : ContentPage
 			BackgroundColor = Colors.White,
 			TextColor = Color.FromArgb("#2F6BFF")
 		};
-		addChild.Clicked += delegate { AddChildStep(); };
+		addChild.Clicked += delegate { ApplyDesign(); AddChildStep(); };
 		_design.Children.Add(addChild);
 		Button saveStep = new Button
 		{
@@ -713,7 +713,7 @@ public class PlanPage : ContentPage
 			BackgroundColor = Color.FromArgb("#2F6BFF"),
 			TextColor = Colors.White
 		};
-		saveStep.Clicked += delegate { SaveStep(); };
+		saveStep.Clicked += delegate { ApplyDesign(); SaveStep(); };
 		_design.Children.Add(saveStep);
 
 		// 执行条：设计页直接能跑，不用再切到「运算」tab
@@ -751,11 +751,10 @@ public class PlanPage : ContentPage
 			TextColor = SubColor
 		});
 
-		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
-		_dNum1.TextChanged += delegate { ApplyDesign(); };
-		_dNum2.TextChanged += delegate { ApplyDesign(); };
-		_dTiqu.SelectedIndexChanged += delegate { ApplyDesign(); };
-		_dSubmit.SelectedIndexChanged += delegate { ApplyDesign(); };
+		// 注意：这里不再自动 ApplyDesign。
+		// 下拉框/输入框在「回填」和「用户随手开关页面」时都会触发 Changed，
+		// 以前只要碰一下就把表单当前值写回步骤参数——结果提取被写成 0（不提取）、
+		// 动作码被写成第 1 项。现在改成只在「保存修改」「添子步骤」时显式写回。
 	}
 
 	private void FillActs()
