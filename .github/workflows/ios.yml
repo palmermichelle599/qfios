@@ -1,4 +1,4 @@
-﻿name: build-ios-ipa
+name: build-ios-ipa
 
 on:
   push:
@@ -12,7 +12,7 @@ on:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - name: Checkout
@@ -26,6 +26,26 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      # ---------- 本地推理引擎：llama.cpp 静态库 ----------
+      - name: Build llama.cpp (iOS arm64, static)
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git llama-src
+          cmake -B llama-build -S llama-src \
+            -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DGGML_METAL=ON
+          cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 -quiet
+          mkdir -p QFApp/libs/ios
+          find llama-build -name "*.a" -path "*Release-iphoneos*" -exec cp {} QFApp/libs/ios/ \;
+          ls -lh QFApp/libs/ios
+
       - name: Install MAUI iOS workload
         run: dotnet workload install maui-ios --skip-sign-check
 
@@ -34,6 +54,10 @@ jobs:
 
       - name: Publish (unsigned, device arm64)
         run: |
+          set -e
+          LIBS="$PWD/QFApp/libs/ios"
+          EXTRA="-gcc_flags \"-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -lggml-metal -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework CoreML -lc++\""
+          echo "MtouchExtraArgs: $EXTRA"
           dotnet publish QFApp/QFApp.csproj \
             -f net10.0-ios \
             -c Release \
@@ -42,7 +66,8 @@ jobs:
             -p:CodesignProvision="" \
             -p:CodesignEntitlements="" \
             -p:EnableCodeSigning=false \
-            -p:ArchiveOnBuild=false
+            -p:ArchiveOnBuild=false \
+            -p:MtouchExtraArgs="$EXTRA"
 
       - name: Pack IPA
         run: |
@@ -60,3 +85,23 @@ jobs:
           name: QFApp-unsigned-ipa
           path: QFApp-unsigned.ipa
           if-no-files-found: error
+
+      # 失败时也留一份构建日志，方便排查（网页日志看不了）
+      - name: Save build log on failure
+        if: failure()
+        run: |
+          mkdir -p diag
+          ls -lh QFApp/libs/ios 2>/dev/null || true
+          find . -name "*.log" -newer ios.yml -maxdepth 3 2>/dev/null | head -20 || true
+          echo "--- 环境 ---" > diag/build.txt
+          xcodebuild -version >> diag/build.txt 2>&1 || true
+          dotnet --info >> diag/build.txt 2>&1 || true
+          ls -R llama-build 2>/dev/null | head -100 >> diag/build.txt || true
+
+      - name: Upload diag
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diag
+          path: diag
+          if-no-files-found: ignore
