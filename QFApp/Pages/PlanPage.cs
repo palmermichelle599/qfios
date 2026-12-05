@@ -153,7 +153,7 @@ public class PlanPage : ContentPage
 		Title = "方案设计 窗口7";
 		BackgroundColor = PageColor;
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(10, 4, 10, 12) };
 		
 
 		// 方案流程面板
@@ -168,7 +168,7 @@ public class PlanPage : ContentPage
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 320 });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 400 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -182,8 +182,8 @@ public class PlanPage : ContentPage
 			Button b = new Button
 			{
 				Text = tabNames[i],
-				FontSize = 13,
-				HeightRequest = 38,
+				FontSize = 12.5,
+				HeightRequest = 32,
 				CornerRadius = 0,
 				BackgroundColor = i == 0 ? Colors.White : Color.FromArgb("#EEF2F6"),
 				TextColor = i == 0 ? Color.FromArgb("#2F6BFF") : TitleColor
@@ -362,7 +362,7 @@ public class PlanPage : ContentPage
 			Margin = new Thickness(0, 30, 0, 0)
 		};
 		_ops.Children.Add(_emptyHint);
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 900 });
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 1100 });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
