@@ -48,7 +48,7 @@
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
-	</dict>
+</dict>
 	<!-- 让「文件」App 和 Filza 能直接看到 App 的 Documents（XY 目录就在里面） -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
@@ -72,5 +72,11 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>选择图片发给 AI 时需要访问相册</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存图片到相册时需要权限</string>
+	<key>NSCameraUsageDescription</key>
+	<string>拍照发给 AI 时需要访问相机</string>
 </dict>
 </plist>
