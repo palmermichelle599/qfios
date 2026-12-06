@@ -180,6 +180,8 @@ internal sealed class W1P
 					break;
 				}
 				case "项数": p.Terms = Clamp(ToInt(val, p.Terms), 1, 36); break;
+				case "左界": p.Left = Clamp(ToInt(val, p.Left), 0, 24); break;
+				case "右界": p.Right = Clamp(ToInt(val, p.Right), 0, 24); break;
 				case "常数": p.Number = ToInt(val, p.Number); break;
 				case "取数值项": p.UseNumber = true; break;
 				case "只要": p.MaxValid = Math.Max(0, ToInt(val, 0)); break;
