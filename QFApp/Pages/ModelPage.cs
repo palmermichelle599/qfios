@@ -29,6 +29,13 @@ public class ModelPage : ContentPage
 	public ModelPage()
 	{
 		Title = "模型管理";
+		ToolbarItem close = new ToolbarItem { Text = "返回", Order = ToolbarItemOrder.Primary };
+		close.Clicked += async delegate
+		{
+			try { await Navigation.PopModalAsync(); } catch { }
+		};
+		ToolbarItems.Add(close);
+
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(14) };
