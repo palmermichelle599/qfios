@@ -122,6 +122,54 @@ public static class DrawData
 	///   输出：YYYY-MM-DD 期号(3位) 号1..号7（两位、空格分隔）
 	/// 与 update-draw.yml 的转换逻辑一致。
 	/// </summary>
+	/// <summary>把 CC彩票网 /api/result 的 JSON 转成「日期 期号 7个号码」。
+	/// 期号 = (年-2000)*10000+月*100+日 再拼序号，例如 2026-12-07 第12场 → 26120712。</summary>
+	public static string ConvertCcCpw(string json)
+	{
+		try
+		{
+			using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(json);
+			if (!doc.RootElement.TryGetProperty("body", out System.Text.Json.JsonElement body)) return "";
+			if (!body.TryGetProperty("issuelist", out System.Text.Json.JsonElement list)) return "";
+			System.Text.StringBuilder sb = new();
+			foreach (System.Text.Json.JsonElement it in list.EnumerateArray())
+			{
+				try
+				{
+					System.Text.Json.JsonElement iss = it.GetProperty("issue");
+					System.Text.Json.JsonElement res = it.GetProperty("result");
+					string ct = iss.TryGetProperty("createtime", out var c) ? c.GetString() : "";
+					int sub = iss.TryGetProperty("subissue", out var sb2) ? sb2.GetInt32() : 0;
+					if (ct == null || ct.Length < 10 || sub <= 0) continue;
+					string day = ct.Substring(0, 10);
+					if (!int.TryParse(day.Substring(0, 4), out int yr)) continue;
+					if (!int.TryParse(day.Substring(5, 2), out int mo)) continue;
+					if (!int.TryParse(day.Substring(8, 2), out int dd)) continue;
+					long period = ((long)(yr - 2000) * 10000 + mo * 100 + dd) * 100 + sub;
+					System.Text.StringBuilder nums = new();
+					bool ok = true;
+					for (int i = 1; i <= 7; i++)
+					{
+						if (!res.TryGetProperty("ball" + i, out System.Text.Json.JsonElement ball)) { ok = false; break; }
+						int v = ball.GetInt32();
+						if (v <= 0) { ok = false; break; }
+						nums.Append(' ').Append(v.ToString("00"));
+					}
+					if (!ok) continue;
+					sb.Append(day).Append(' ').Append(period).Append(nums).Append('\n');
+				}
+				catch
+				{
+				}
+			}
+			return sb.ToString();
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
 	/// <summary>把福彩官方快乐8接口的 JSON 转成「日期 期号 20个号码」。</summary>
 	public static string ConvertKl8(string json)
 	{
