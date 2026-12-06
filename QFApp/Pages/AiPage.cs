@@ -27,6 +27,9 @@ public class AiPage : ContentPage
 	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
 
+	private Button savedToggle;
+	private Border savedCard;
+
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
 	private readonly Entry _base = new Entry { Text = "https://api.deepseek.com", FontSize = 12 };
@@ -42,6 +45,20 @@ public class AiPage : ContentPage
 	{
 		Title = "AI";
 		BackgroundColor = Bg;
+
+		ToolbarItem back = new ToolbarItem { Text = "返回", Order = ToolbarItemOrder.Primary };
+		back.Clicked += delegate
+		{
+			try
+			{
+				TabbedPage tabs = this.Parent?.Parent as TabbedPage ?? this.Parent as TabbedPage;
+				if (tabs != null && tabs.Children.Count > 0) tabs.CurrentPage = tabs.Children[0];
+			}
+			catch
+			{
+			}
+		};
+		ToolbarItems.Add(back);
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
@@ -60,6 +77,22 @@ public class AiPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(12)
 		};
+		Button toggle = new Button
+		{
+			Text = "⚙️ AI 设置（点开填写 Key）",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F8"),
+			TextColor = TitleColor
+		};
+		toggle.Clicked += delegate
+		{
+			card.IsVisible = !card.IsVisible;
+			toggle.Text = card.IsVisible ? "⚙️ 收起设置" : "⚙️ AI 设置（点开填写 Key）";
+		};
+		savedToggle = toggle;
+
 		VerticalStackLayout form = new VerticalStackLayout { Spacing = 8 };
 		form.Children.Add(new Label { Text = "API Key（可留空）", FontSize = 11, TextColor = SubColor });
 		form.Children.Add(_key);
@@ -77,7 +110,9 @@ public class AiPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set("ai_key", _key.Text ?? "");
 			Microsoft.Maui.Storage.Preferences.Set("ai_model", _model.Text ?? "deepseek-chat");
 			Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
-			_ = DisplayAlert("已保存", "Key 只保存在本机。", "好");
+			if (savedToggle != null) savedToggle.Text = "⚙️ AI 设置（已保存）";
+			if (savedCard != null) savedCard.IsVisible = false;
+			_ = DisplayAlert("已保存", "Key 只保存在本机。已收起设置。", "好");
 		});
 		Button docs = Btn("📚 资料", false, delegate
 		{
@@ -101,6 +136,13 @@ public class AiPage : ContentPage
 		btns.Add(refresh, 2, 0);
 		form.Children.Add(btns);
 		card.Content = form;
+		savedCard = card;
+		if (Microsoft.Maui.Storage.Preferences.Get("ai_key", "").Length > 0)
+		{
+			card.IsVisible = false;
+			toggle.Text = "⚙️ AI 设置（已填写）";
+		}
+		root.Children.Add(toggle);
 		root.Children.Add(card);
 
 		Border logBox = new Border
