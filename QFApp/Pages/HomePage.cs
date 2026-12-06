@@ -171,6 +171,7 @@ public class HomePage : ContentPage
 	{
 		if (index < 0 || index >= DrawRepo.Types.Count) return;
 		DrawRepo.Current = index;
+		DrawRepo.SaveCurrent();
 		// 只换数据，不重建页面（重建会把已挂到界面上的控件再挂一次，导致异常/不能滑动）
 		await DrawStore.LoadAsync(true);
 		FillDraws();
