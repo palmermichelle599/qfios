@@ -180,8 +180,6 @@ internal sealed class W1P
 					break;
 				}
 				case "项数": p.Terms = Clamp(ToInt(val, p.Terms), 1, 36); break;
-				case "左界": p.Left = Clamp(ToInt(val, p.Left), 0, 24); break;
-				case "右界": p.Right = Clamp(ToInt(val, p.Right), 0, 24); break;
 				case "常数": p.Number = ToInt(val, p.Number); break;
 				case "取数值项": p.UseNumber = true; break;
 				case "只要": p.MaxValid = Math.Max(0, ToInt(val, 0)); break;
@@ -857,7 +855,7 @@ internal static class W1Kit
 					if (cur[c] >= cur[c - 1]) cur[c] = cur[c - 1] - 1;
 				}
 				guard++;
-				if (guard > 4000000) yield break;
+				if (guard > 1200000) yield break;
 			}
 		}
 	}
@@ -904,7 +902,7 @@ internal static class W1Kit
 		r.Cls = d.P.Type;
 		r.Mod = mod;
 
-		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 400000;
+		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 120000;
 		HashSet<string> same = new HashSet<string>();
 		bool diag = Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1";
 		System.Diagnostics.Stopwatch sw = diag ? System.Diagnostics.Stopwatch.StartNew() : null;
@@ -1461,12 +1459,11 @@ internal static class W1Run
 				SizeOrder = ctx.SizeOrder,
 				Note = ctx.Note
 			};
-			XyProgress.Bump();
 			sb.Append(ChaXun(sub, mode));
 			if (p < end) sb.Append("\r\n");
 			blocks++;
 			// 多期分段文本别无限长（每段已限制 2000 条公式），否则界面渲染会卡住
-			if (sb.Length > 400000)
+			if (sb.Length > 120000)
 			{
 				sb.Append("……（历史分析段落太多，后面 ").Append(end - p).Append(" 段已省略，把「历史分析」期数调小可看全）\r\n");
 				break;
@@ -1512,13 +1509,12 @@ internal static class W1Run
 		StringBuilder saveText = new StringBuilder();
 		int valid = 0;
 		int shown = 0;
-		const int MaxListLines = 2000;
+		const int MaxListLines = 600;
 		HashSet<string> same = new HashSet<string>();
-		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 400000;
+		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 120000;
 
 		foreach (W1F f in W1Kit.Formulas(d))
 		{
-			XyProgress.Bump();          // 可随时「停止」，同时给界面报进度
 			if (valid >= cap) break;
 			bool pass = W1Engine.Judge(d, f, d.P.Pos, mode);
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG2") == "1")
