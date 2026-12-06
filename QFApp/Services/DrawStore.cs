@@ -8,7 +8,8 @@ public class Draw
 {
 	public string Date;
 	public int Period;
-	public int[] Balls = new int[7];
+	public int[] Balls = new int[20];      // 最多 20 个（快乐8）
+	public int BallCount = 7;              // 实际个数：六合彩 7，快乐8 20
 	public int Total;
 
 	public string Label
@@ -54,8 +55,12 @@ public static class DrawStore
 			Draw d = new Draw();
 			d.Date = parts[0];
 			d.Period = period;
+			int cnt = Math.Min(20, parts.Length - 2);
+			if (cnt > 7) cnt = 20;               // 快乐8
+			else cnt = 7;                         // 六合彩
+			d.BallCount = cnt;
 			bool ok = true;
-			for (int i = 0; i < 7; i++)
+			for (int i = 0; i < cnt; i++)
 			{
 				int n;
 				if (!int.TryParse(parts[2 + i], out n)) { ok = false; break; }
