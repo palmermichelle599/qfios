@@ -15,6 +15,8 @@ public sealed class DrawType
 	public string FetchUrl = "";     // 直连数据源（可选，需要转换的留空）
 	public bool IsKl8;                // 快乐8：官方接口返回 JSON
 	public bool IsCustom;              // 用户导入的彩种（Asset 是绝对路径）
+	/// <summary>期号偏移：显示期号 = 源期号 + 偏移（对齐网站上的期号）。</summary>
+	public int PeriodOffset;
 
 	/// <summary>本地缓存文件名。</summary>
 	public string CacheName
@@ -65,6 +67,7 @@ public static class DrawRepo
 			Asset = "qf/q00016.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00016.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBCC1DHK1.txt",
+			PeriodOffset = 866,
 		},
 		new DrawType
 		{
@@ -72,6 +75,7 @@ public static class DrawRepo
 			Asset = "qf/q00017.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00017.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBSGHK1.txt",
+			PeriodOffset = 4143,
 		},
 		new DrawType
 		{
