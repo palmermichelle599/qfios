@@ -123,7 +123,11 @@ public static class XyFuncRegistry
 	/// </summary>
 	public static async System.Threading.Tasks.Task<string> RunOffThreadAsync(string name, XyFuncContext ctx, int timeoutMs = 150000)
 	{
-		System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Run(delegate { return Run(name, ctx); });
+		System.Threading.Tasks.Task<string> work = System.Threading.Tasks.Task.Run(delegate
+		{
+			try { System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.BelowNormal; } catch { }
+			return Run(name, ctx);
+		});
 		if (timeoutMs > 0)
 		{
 			System.Threading.Tasks.Task done = await System.Threading.Tasks.Task.WhenAny(work, System.Threading.Tasks.Task.Delay(timeoutMs));
@@ -255,6 +259,11 @@ public static class XyProgress
 			throw new OperationCanceledException("已停止");
 		}
 		System.Threading.Interlocked.Add(ref _count, n);
+		// 每 4000 次让出一次 CPU：否则计算线程会把 UI 线程饿死（表现为滑不动屏幕）
+		if ((System.Threading.Interlocked.Read(ref _count) & 0xFFF) == 0)
+		{
+			System.Threading.Thread.Sleep(1);
+		}
 	}
 
 	/// <summary>状态栏一行文字（界面每 400ms 取一次）：开始时间 + 已用秒数 + 当前计算次数。</summary>
