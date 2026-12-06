@@ -281,7 +281,7 @@ public class BatchPage : ContentPage
 	protected override async void OnAppearing()
 	{
 		base.OnAppearing();
-		if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
+		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 		_period.Items.Clear();
 		List<Draw> rows = DrawStore.Rows;
 		if (rows.Count > 0)
