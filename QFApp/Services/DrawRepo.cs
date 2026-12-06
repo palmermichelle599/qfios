@@ -44,14 +44,6 @@ public static class DrawRepo
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00012.txt",
 			FetchUrl = DrawData.SourceXiangGang,
 		},
-		new DrawType
-		{
-			Name = "福彩快乐8",
-			Asset = "qf/q00013.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00013.txt",
-			FetchUrl = "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=kl8&issueCount=30",
-			IsKl8 = true,
-		},
 	};
 
 	/// <summary>当前彩种下标。</summary>
