@@ -861,7 +861,7 @@ public class WorkbenchPage : ContentPage
 			BeginProgress();
 			try
 			{
-				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
+				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 0);
 				ResultPanel.Set(_out, ResultFormat.Tidy(outp));
 			}
 			catch (OperationCanceledException)
