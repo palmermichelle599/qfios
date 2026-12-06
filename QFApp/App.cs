@@ -24,7 +24,7 @@ public class App : Application
 		try
 		{
 			await Task.Delay(300);
-			bool changed = await DrawRepo.UpdateAsync();
+			int changed = await DrawRepo.UpdateAllAsync();   // 所有彩种都更新
 			if (changed)
 			{
 				await DrawStore.LoadAsync(true);
