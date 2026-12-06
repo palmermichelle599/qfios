@@ -33,14 +33,14 @@ public static class DrawRepo
 	{
 		new DrawType
 		{
-			Name = "新澳门",
+			Name = "新澳门私",
 			Asset = "qf/q00011.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00011.txt",
 			FetchUrl = DrawData.SourceXinAoMen,
 		},
 		new DrawType
 		{
-			Name = "香港彩",
+			Name = "香港官方",
 			Asset = "qf/q00012.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00012.txt",
 			FetchUrl = DrawData.SourceXiangGang,
