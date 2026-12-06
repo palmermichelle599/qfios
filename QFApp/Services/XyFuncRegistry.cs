@@ -198,6 +198,9 @@ public static class XyProgress
 	private static int _cancel;
 
 	public static bool Running { get { return System.Threading.Volatile.Read(ref _running) == 1; } }
+	private static int _total;
+	public static int Total { get { return System.Threading.Volatile.Read(ref _total); } }
+	public static void SetTotal(int n) { System.Threading.Volatile.Write(ref _total, n); }
 	public static long Count { get { return System.Threading.Interlocked.Read(ref _count); } }
 	public static DateTime StartTime { get { return _start; } }
 
