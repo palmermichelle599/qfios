@@ -32,6 +32,9 @@ public sealed class ScrapeRule
 	public bool KeyByPeriod { get; set; }
 	/// <summary>理论命中率（四肖 33.33、三肖 25）</summary>
 	public double TheoryPct { get; set; } = 33.33;
+	/// <summary>第二个站点（可选；填了就双站合并统计）</summary>
+	public string Url2 { get; set; } = "";
+	public string StopKeyword2 { get; set; } = "";
 	public string TheoryLabel { get; set; } = "12选4";
 
 	[JsonIgnore]
@@ -135,6 +138,23 @@ public sealed class ScrapeRule
 				StatsTitle = "八肖出场概率",
 				TheoryPct = 66.67,
 				TheoryLabel = "12选8"
+			},
+			new ScrapeRule
+			{
+				Name = "双站九肖（48zl + 139266）",
+				Url = "https://48zl.net/article/list.aspx?id=77",
+				StopKeyword = "唯唯诺诺",
+				Url2 = "https://139266.com/article/list.aspx?id=279",
+				StopKeyword2 = "欣欣宝贝",
+				ListPattern = "href=["']([^"']*show\\.aspx\\?id=\\d+)["']",
+				ItemPattern = "(\\d+)\\s*期\\s*[〖【]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】]?\\s*(?:九肖)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{9})",
+				ItemPattern2 = "[〖【]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】]?\\s*(?:九肖)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{9})",
+				PeriodPattern = "(\\d+)\\s*期",
+				ValueLength = 9,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "九肖出场概率",
+				TheoryPct = 75.0,
+				TheoryLabel = "12选9"
 			}
 		};
 	}
