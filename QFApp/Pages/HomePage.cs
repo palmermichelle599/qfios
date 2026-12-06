@@ -395,7 +395,9 @@ public class HomePage : ContentPage
 			}
 			line.Children.Add(BallWithZodiac(d1.Balls[i], ballCount == 7 && i == 6));
 		}
-		_drawSlots.Children.Add(line);
+		ScrollView hs = new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never };
+		hs.Content = line;
+		_drawSlots.Children.Add(hs);
 		_drawTitle.Text = string.Format("{0} · 最新 {1} · 总分 {2}",
 			DrawRepo.Cur.Name, d1.Label, d1.Total);
 	}
@@ -403,21 +405,21 @@ public class HomePage : ContentPage
 	/// <summary>大号号码球：球体 + 下方生肖。</summary>
 	private View BallWithZodiac(int n, bool special)
 	{
-		VerticalStackLayout box = new VerticalStackLayout { Spacing = 3, WidthRequest = 46 };
+		VerticalStackLayout box = new VerticalStackLayout { Spacing = 2, WidthRequest = 38 };
 		Border b = new Border
 		{
 			BackgroundColor = BallColor(n),
 			Stroke = special ? Color.FromArgb("#FFD60A") : Color.FromArgb("#FFFFFF"),
 			StrokeThickness = special ? 2 : 1,
-			StrokeShape = new RoundRectangle { CornerRadius = 20 },
-			WidthRequest = 40,
-			HeightRequest = 40,
+			StrokeShape = new RoundRectangle { CornerRadius = 16 },
+			WidthRequest = 32,
+			HeightRequest = 32,
 			HorizontalOptions = LayoutOptions.Center
 		};
 		b.Content = new Label
 		{
 			Text = n.ToString("00"),
-			FontSize = 15,
+			FontSize = 13,
 			FontAttributes = FontAttributes.Bold,
 			TextColor = Colors.White,
 			HorizontalOptions = LayoutOptions.Center,
