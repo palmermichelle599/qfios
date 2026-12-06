@@ -387,6 +387,13 @@ public class ScrapePage : ContentPage
 				var list = cnt.Select(kv => new { z = kv.Key, count = kv.Value, prob = total > 0 ? kv.Value * 100.0 / total : 0 })
 					.OrderByDescending(x => x.count).ToList();
 				HashSet<char> stars = list.OrderBy(x => Math.Abs(x.prob - 33.33)).Take(3).Select(x => x.z).ToHashSet();
+				// 特肖落在哪一档
+				if (special != '\0' && cnt.TryGetValue(special, out int sc))
+				{
+					int sameCount = cnt.Count(kv => kv.Value == sc);
+					stats.Add("特肖 " + special + " 出现在「" + sc + "次」这一档，同档 " + sameCount + " 个");
+				}
+
 				stats.Add("\n【各取值次数（少→多）】");
 				foreach (var it in list.OrderBy(x => x.count))
 					stats.Add(it.z + " : " + it.count + "次" + (it.z == special ? " ★" : ""));
