@@ -24,7 +24,8 @@ public class App : Application
 		try
 		{
 			await Task.Delay(300);
-			DrawRepo.LoadCustom();                            // 恢复用户导入的彩种
+			DrawRepo.LoadCustom();
+			DrawRepo.RestoreCurrent();                            // 恢复用户导入的彩种
 			int changed = await DrawRepo.UpdateAllAsync();   // 所有彩种都更新
 			if (changed > 0)
 			{
