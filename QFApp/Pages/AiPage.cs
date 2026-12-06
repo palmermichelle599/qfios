@@ -222,6 +222,8 @@ public class AiPage : ContentPage
 		catch
 		{
 		}
+		LoadHistory();
+		if (_history.Count == 0)
 		AddBubble("assistant", "你好，我是数据大师的 AI 助手。填了 DeepSeek API Key 就能对话；要算公式/看开奖，直接说，我会调用本机功能算给你。");
 	}
 
@@ -261,6 +263,91 @@ public class AiPage : ContentPage
 			TextColor = TitleColor,
 			LineBreakMode = LineBreakMode.WordWrap
 		};
+		// 点一下气泡 = 复制这条消息
+		try
+		{
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			string copyText = text ?? "";
+			tap.Tapped += async delegate
+			{
+				try
+				{
+					await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(copyText);
+					_input.Placeholder = "✓ 已复制这条消息";
+				}
+				catch
+				{
+				}
+			};
+			b.GestureRecognizers.Add(tap);
+		}
+		catch
+		{
+		}
+		_log.Children.Add(b);
+		_history.Add(new[] { role, text ?? "" });
+		SaveHistory();
+	}
+
+	/// <summary>聊天记录文件（闪退/重开都能恢复）。</summary>
+	private static string HistoryFile
+	{
+		get
+		{
+			string dir = Microsoft.Maui.Storage.FileSystem.AppDataDirectory;
+			System.IO.Directory.CreateDirectory(dir);
+			return System.IO.Path.Combine(dir, "ai_chat.json");
+		}
+	}
+
+	private readonly List<string[]> _history = new();
+
+	/// <summary>把当前对话写盘。</summary>
+	private void SaveHistory()
+	{
+		try
+		{
+			System.IO.File.WriteAllText(HistoryFile, System.Text.Json.JsonSerializer.Serialize(_history));
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>启动时恢复上次对话。</summary>
+	private void LoadHistory()
+	{
+		try
+		{
+			if (!System.IO.File.Exists(HistoryFile)) return;
+			List<string[]> saved = System.Text.Json.JsonSerializer.Deserialize<List<string[]>>(System.IO.File.ReadAllText(HistoryFile));
+			if (saved == null || saved.Count == 0) return;
+			foreach (string[] it in saved)
+			{
+				if (it == null || it.Length < 2) continue;
+				_history.Add(it);
+				AddBubbleNoSave(it[0], it[1]);
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>只画气泡、不再写盘（恢复历史时用，避免重复保存）。</summary>
+	private void AddBubbleNoSave(string role, string text)
+	{
+		bool user = role == "user";
+		Border b = new Border
+		{
+			BackgroundColor = user ? Color.FromArgb("#E8F0FF") : Color.FromArgb("#F7F9FC"),
+			Stroke = Color.FromArgb("#E3E9F2"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = new Thickness(10, 8),
+			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
+		};
+		b.Content = new Label { Text = text ?? "", FontSize = 13, TextColor = TitleColor, LineBreakMode = LineBreakMode.WordWrap };
 		_log.Children.Add(b);
 	}
 
@@ -703,7 +790,20 @@ public class AiPage : ContentPage
 				{ DevicePlatform.Android, new[] { "image/*" } },
 				{ DevicePlatform.WinUI, new[] { ".png", ".jpg", ".jpeg" } }
 			});
-			FileResult fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择图片", FileTypes = type });
+			// 先用系统相册选择器（更可靠），不行再退回文件选择
+			FileResult fr = null;
+			try
+			{
+				fr = await Microsoft.Maui.Media.MediaPicker.Default.PickPhotoAsync();
+			}
+			catch
+			{
+				fr = null;
+			}
+			if (fr == null)
+			{
+				try { fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择图片", FileTypes = type }); } catch { }
+			}
 			if (fr == null) return;
 			string path = System.IO.Path.Combine(FileSystem.CacheDirectory, fr.FileName);
 			using (Stream src = await fr.OpenReadAsync())
