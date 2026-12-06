@@ -169,6 +169,43 @@ public class HomePage : ContentPage
 		return card;
 	}
 
+	/// <summary>按当前彩种间隔启动/停止自动更新（高频彩种用）。</summary>
+	private void RestartAutoRefresh()
+	{
+		try
+		{
+			if (_autoTimer != null)
+			{
+				_autoTimer.Stop();
+				_autoTimer = null;
+			}
+			int sec = DrawRepo.Cur != null ? DrawRepo.Cur.AutoRefreshSeconds : 0;
+			if (sec <= 0) return;
+
+			_autoTimer = Dispatcher.CreateTimer();
+			_autoTimer.Interval = TimeSpan.FromSeconds(sec);
+			_autoTimer.Tick += async delegate
+			{
+				try
+				{
+					bool ch = await DrawRepo.UpdateAsync();
+					if (ch)
+					{
+						await DrawStore.LoadAsync(true);
+						FillDraws();
+					}
+				}
+				catch
+				{
+				}
+			};
+			_autoTimer.Start();
+		}
+		catch
+		{
+		}
+	}
+
 	private async System.Threading.Tasks.Task SwitchType(int index)
 	{
 		if (index < 0 || index >= DrawRepo.Types.Count) return;
