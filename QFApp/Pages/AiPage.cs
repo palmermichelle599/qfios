@@ -75,7 +75,7 @@ public class AiPage : ContentPage
 				{
 				}
 			};
-			GestureRecognizers.Add(swipe);
+			if (Content != null) Content.GestureRecognizers.Add(swipe);
 		}
 		catch
 		{
