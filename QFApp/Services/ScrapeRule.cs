@@ -33,6 +33,10 @@ public sealed class ScrapeRule
 	/// <summary>理论命中率（四肖 33.33、三肖 25、五肖 41.67、八肖 66.67、九肖 75）</summary>
 	public double TheoryPct { get; set; } = 33.33;
 	public string TheoryLabel { get; set; } = "12选4";
+	/// <summary>列表翻页模板（含 {0}），例如 https://x/list/p/{0}.html</summary>
+	public string ListNext { get; set; } = "";
+	/// <summary>列表最多翻多少页</summary>
+	public int ListMaxPages { get; set; } = 30;
 	/// <summary>第二个站点（可选；填了就双站合并统计）</summary>
 	public string Url2 { get; set; } = "";
 	public string StopKeyword2 { get; set; } = "";
@@ -189,6 +193,23 @@ public sealed class ScrapeRule
 				StatsTitle = "九肖出场概率",
 				TheoryPct = 75.0,
 				TheoryLabel = "12选9"
+			},
+			new ScrapeRule
+			{
+				Name = "四肖全自动（5705755）",
+				Url = "https://aa.5705755.com/Article/ar_list/id/75/p/2.html",
+				ListNext = "https://aa.5705755.com/Article/ar_list/id/75/p/{0}.html",
+				ListMaxPages = 40,
+				ListPattern = "href=[\"']([^\"']*?/ar_content/id/\\d+/[^\"']*?)[\"']",
+				ItemPattern = "",
+				ItemPattern2 = "([\\u4e00-\\u9fa5A-Za-z0-9]{2,12})[^\\u4e00-\\u9fa5A-Za-z0-9]{0,20}(?:四肖|参赛四肖|四 肖)[^\\u4e00-\\u9fa5]{0,25}([鼠牛虎兔龙蛇马羊猴鸡狗猪]{4})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				StopKeyword = "蠢弱木鸡",
+				PeriodPattern = "(\\d+)\\s*期",
+				ValueLength = 4,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "四肖出场概率",
+				TheoryPct = 33.33,
+				TheoryLabel = "12选4"
 			},
 			new ScrapeRule
 			{
