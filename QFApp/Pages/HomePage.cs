@@ -178,6 +178,8 @@ public class HomePage : ContentPage
 		root.Children.Add(Header());
 		root.Children.Add(DrawCard());
 
+		root.Children.Add(AiCard());
+
 		root.Children.Add(Section("计算"));
 		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
 		{
@@ -260,6 +262,80 @@ public class HomePage : ContentPage
 				DrawRepo.LastDetail + "\n\n当前显示：" + DrawStore.Rows.Count + " 期",
 				"好");
 		}
+	}
+
+	/// <summary>首页的 AI 入口：显示最新一期 + Key 状态，点一下切到 AI 页签。</summary>
+	private View AiCard()
+	{
+		Border b = new Border
+		{
+			BackgroundColor = Color.FromArgb("#EAF1FF"),
+			Stroke = Color.FromArgb("#D3E0FB"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 14 },
+			Padding = new Thickness(14, 12, 14, 12),
+			Margin = new Thickness(0, 8, 0, 4)
+		};
+		Grid g = new Grid { ColumnSpacing = 10, RowSpacing = 2 };
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+		string last = "开奖数据未载入";
+		try
+		{
+			if (DrawStore.Rows.Count > 0)
+			{
+				Draw d = DrawStore.Rows[DrawStore.Rows.Count - 1];
+				last = "最新 " + d.Date + " 第" + d.Period.ToString("000") + "期";
+			}
+		}
+		catch
+		{
+		}
+		bool hasKey = Microsoft.Maui.Storage.Preferences.Get("ai_key", "").Length > 0;
+
+		Label t = new Label { Text = "🤖 AI 助手", FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B") };
+		Label sub2 = new Label
+		{
+			Text = last + " · " + (hasKey ? "已配置 Key" : "未配置 Key（可在 AI 页填）"),
+			FontSize = 11,
+			TextColor = Color.FromArgb("#5B7BC0")
+		};
+		Button go = new Button
+		{
+			Text = "打开",
+			FontSize = 12,
+			WidthRequest = 66,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		go.Clicked += delegate
+		{
+			try
+			{
+				TabbedPage tabs = this.Parent?.Parent as TabbedPage ?? this.Parent as TabbedPage;
+				if (tabs != null)
+				{
+					for (int i = 0; i < tabs.Children.Count; i++)
+					{
+						if (tabs.Children[i].Title == "AI") { tabs.CurrentPage = tabs.Children[i]; break; }
+					}
+				}
+			}
+			catch
+			{
+			}
+		};
+		g.Add(t, 0, 0);
+		g.Add(sub2, 0, 1);
+		g.Add(go, 1, 0);
+		Grid.SetRowSpan(go, 2);
+		b.Content = g;
+		return b;
 	}
 
 	private void FillDraws()
