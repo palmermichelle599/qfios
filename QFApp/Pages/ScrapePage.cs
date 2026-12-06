@@ -34,6 +34,7 @@ public class ScrapePage : ContentPage
 	private readonly Entry _qi = new() { Placeholder = "留空抓到底", FontSize = 13, Keyboard = Keyboard.Numeric, HorizontalTextAlignment = TextAlignment.Center };
 	private readonly Label _status = new() { Text = "准备就绪", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
 	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11.5F, FontFamily = "Menlo", BackgroundColor = Colors.White };
+	private readonly Editor _urlList = new() { FontSize = 11, HeightRequest = 96, BackgroundColor = Colors.White, Placeholder = "https://.../list.aspx?id=77\nhttps://.../list.aspx?id=78" };
 	private readonly Editor _ruleJson = new() { FontSize = 10.5F, FontFamily = "Menlo", BackgroundColor = Color.FromArgb("#FBFCFE"), HeightRequest = 260, IsVisible = false };
 	private readonly Button _run;
 	private CancellationTokenSource _cts;
@@ -57,6 +58,8 @@ public class ScrapePage : ContentPage
 		root.Children.Add(_url1);
 		root.Children.Add(_stop1);
 		root.Children.Add(_url2);
+		root.Children.Add(new Label { Text = "网址列表（一行一个，可选；填了就按列表抓，适合多站尾数）", FontSize = 10.5F, TextColor = Color.FromArgb("#8A97A5") });
+		root.Children.Add(_urlList);
 		root.Children.Add(_stop2);
 
 		Grid row = new() { ColumnSpacing = 8 };
@@ -365,7 +368,19 @@ public class ScrapePage : ContentPage
 
 		try
 		{
+			List<string> extra = new();
+			foreach (string line in (_urlList.Text ?? "").Replace("\r", "").Split('\n'))
+			{
+				string u = line.Trim();
+				if (u.StartsWith("http") && !extra.Contains(u)) extra.Add(u);
+			}
+
 			Dictionary<string, (int qi, string v)> m1 = await ScrapeOneAsync(rule, (_url1.Text ?? "").Trim(), stop1, targetQi, "站点1");
+			for (int i = 0; i < extra.Count; i++)
+			{
+				Dictionary<string, (int qi, string v)> mm = await ScrapeOneAsync(rule, extra[i], stop1, targetQi, "站点" + (i + 2));
+				foreach (var kv in mm) m1[kv.Key] = kv.Value;
+			}
 			Dictionary<string, (int qi, string v)> m2 = new();
 			if (!string.IsNullOrEmpty((_url2.Text ?? "").Trim()))
 			{
