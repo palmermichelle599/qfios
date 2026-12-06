@@ -270,12 +270,15 @@ public class AiPage : ContentPage
 			Padding = new Thickness(10, 8),
 			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
 		};
-		b.Content = new Label
+		b.Content = new Editor
 		{
 			Text = text ?? "",
 			FontSize = 13,
 			TextColor = TitleColor,
-			LineBreakMode = LineBreakMode.WordWrap
+			IsReadOnly = true,          // 只读但可长按选中/复制
+			BackgroundColor = Colors.Transparent,
+			AutoSize = EditorAutoSizeOption.TextChanges,
+			HorizontalOptions = LayoutOptions.Fill
 		};
 		// 点一下气泡 = 复制这条消息
 		try
@@ -361,7 +364,16 @@ public class AiPage : ContentPage
 			Padding = new Thickness(10, 8),
 			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
 		};
-		b.Content = new Label { Text = text ?? "", FontSize = 13, TextColor = TitleColor, LineBreakMode = LineBreakMode.WordWrap };
+		b.Content = new Editor
+		{
+			Text = text ?? "",
+			FontSize = 13,
+			TextColor = TitleColor,
+			IsReadOnly = true,
+			BackgroundColor = Colors.Transparent,
+			AutoSize = EditorAutoSizeOption.TextChanges,
+			HorizontalOptions = LayoutOptions.Fill
+		};
 		_log.Children.Add(b);
 	}
 
