@@ -1,4 +1,4 @@
-# 最近一次构建失败 2026-12-06T05:32:36Z
+# 最近一次构建失败 2026-12-06T05:34:51Z
 
 ## 编译错误
 /Users/runner/work/qfios/qfios/QFApp/Services/ScrapeRule.cs(114,27): error CS1003: Syntax error, ',' expected [/Users/runner/work/qfios/qfios/QFApp/QFApp.csproj::TargetFramework=net10.0-ios]
