@@ -453,10 +453,6 @@ public class ScrapePage : ContentPage
 				prob = total > 0 ? kv.Value * 100.0 / total : 0
 			}).OrderByDescending(x => x.count).ToList();
 
-			stats.Add("\n【各取值次数（少→多）】");
-			foreach (var it in list.OrderBy(x => x.count))
-				stats.Add(it.z + " : " + it.count + "次" + (it.z == special ? " ★" : ""));
-
 			stats.Add("\n📊 【" + (string.IsNullOrEmpty(rule.StatsTitle) ? "出现概率" : rule.StatsTitle) + "】");
 			stats.Add("(" + rule.TheoryLabel + ",理论命中率 " + rule.TheoryPct.ToString("0.##") + "%)\n");
 
