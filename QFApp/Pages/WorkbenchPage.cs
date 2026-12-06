@@ -80,8 +80,8 @@ public class WorkbenchPage : ContentPage
 	{
 		_mode = mode;
 		Title = TitleOf(mode);
-		// 项数：按源码 GONGSHIT.m_nCount「1 到 36 项」
-		for (int i = 1; i <= 36; i++) _terms.Items.Add(CnNum(i) + "项");
+		// 项数：一到八项（按用户要求上限 8）
+		for (int i = 1; i <= 8; i++) _terms.Items.Add(CnNum(i) + "项");
 		_terms.SelectedIndex = 5;   // 原版默认六项
 
 		// 属性类型：显示成「肖位类[模12]」这种原版写法
@@ -537,7 +537,7 @@ public class WorkbenchPage : ContentPage
 	{
 		base.OnAppearing();
 		UpdateParamButton();
-		if (DrawStore.Rows.Count > 0)
+		if (DrawStore.Rows.Count > 0 && DrawStore.LoadedType == DrawRepo.Current)
 		{
 			FillPickers(DrawStore.Rows);
 			return;
@@ -565,10 +565,6 @@ public class WorkbenchPage : ContentPage
 		{
 			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
 		}
-		// 再多一项「下一期」：最后已开奖那期的下一期（真正要预测的期次）
-		Draw lastRow = rows[rows.Count - 1];
-		string lastYear = lastRow.Date.Length >= 4 ? lastRow.Date.Substring(0, 4) : "";
-		_period.Items.Add(lastYear + "年" + (lastRow.Period + 1).ToString("000") + "期（下一期）");
 		_period.SelectedIndex = _period.Items.Count - 1;
 		UpdateParamButton();
 	}
@@ -829,12 +825,7 @@ public class WorkbenchPage : ContentPage
 		// 查询期（下拉里是最近 60 期）+ 历史分析期数
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
-		// 下拉最后一项是「下一期」：底数据仍用最后已开奖那期
-		int sel = _period.SelectedIndex;
-		bool nextPeriod = sel >= 0 && sel >= _period.Items.Count - 1 && _period.Items.Count > 1;
-		int b = nextPeriod
-			? total - 1
-			: (sel >= 0 ? Math.Min(total - 1, baseFrom + sel) : total - 1);
+		int b = _period.SelectedIndex >= 0 ? Math.Min(total - 1, baseFrom + _period.SelectedIndex) : total - 1;
 		if (b < 0) b = 0;
 		int nTerms = _history.IsChecked ? ParseInt(_historyN.Text, 20) : 10;
 		if (nTerms < 1) nTerms = 1;
@@ -861,15 +852,8 @@ public class WorkbenchPage : ContentPage
 			BeginProgress();
 			try
 			{
-				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 0);
-				string shown = await Task.Run(() => ResultFormat.Tidy(outp));
-				if (shown != null && shown.Length > 60000)
-				{
-					string head = shown.Substring(0, 60000);
-					try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(shown); } catch { }
-					shown = head + "\n\n…（结果太长，界面只显示前 6 万字符；完整内容已复制到剪贴板）";
-				}
-				ResultPanel.Set(_out, shown);
+				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
+				ResultPanel.Set(_out, ResultFormat.Tidy(outp));
 			}
 			catch (OperationCanceledException)
 			{
@@ -944,13 +928,7 @@ public class WorkbenchPage : ContentPage
 		}
 		try
 		{
-			string txt = await Task.Run(() => ResultFormat.Tidy(work.Result));
-			if (txt != null && txt.Length > 60000)
-			{
-				string head = txt.Substring(0, 60000);
-				txt = head + "\n\n…（结果太长，界面只显示前 6 万字符）";
-			}
-			ResultPanel.Set(_out, txt);
+			ResultPanel.Set(_out, ResultFormat.Tidy(work.Result));
 		}
 		catch (OperationCanceledException)
 		{
@@ -978,14 +956,11 @@ public class WorkbenchPage : ContentPage
 	}
 
 	/// <summary>状态栏「已用 mm:ss · 已算 N 次 · 开始时间」——独立后台泵每 300ms 刷新，不依赖 Dispatcher 计时器。</summary>
-	private volatile bool _progressOn;
-
 	private void BeginProgress()
 	{
 		DateTime start = DateTime.Now;
 		_progText.IsVisible = true;
 		_progText.Text = "已用 00:00  ·  已算 0 次  ·  开始 " + start.ToString("HH:mm:ss");
-		_progressOn = true;
 		_ = PumpProgressAsync(start);
 	}
 
@@ -993,7 +968,7 @@ public class WorkbenchPage : ContentPage
 	{
 		try
 		{
-			while (_progressOn)
+			while (_busy.IsVisible)
 			{
 				string line = XyProgress.Line(start);
 				try
@@ -1014,7 +989,6 @@ public class WorkbenchPage : ContentPage
 
 	private void EndProgress()
 	{
-		_progressOn = false;
 		try
 		{
 			if (_progTimer != null)
@@ -1086,9 +1060,6 @@ public class WorkbenchPage : ContentPage
 				+ (_saveFormula.IsChecked ? ";保存公式" : "");
 			if (_excludeSame.IsChecked) pa += ";排除=" + ParseInt(_excludeN.Text, 10);
 			if (_limitFind.IsChecked) pa += ";只要=" + ParseInt(_findN.Text, 200);
-			// 左右界一定要传：查询内核优先用设置里的值，不传就是 0
-			pa += ";左界=" + ParseIntAllowZero(_left.Text) + ";右界=" + ParseIntAllowZero(_right.Text);
-			if (_history.IsChecked) pa += ";历史=" + ParseInt(_historyN.Text, 20);
 		}
 
 		XyFuncContext ctx = new XyFuncContext
