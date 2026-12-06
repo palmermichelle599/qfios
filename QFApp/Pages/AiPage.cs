@@ -365,6 +365,43 @@ public class AiPage : ContentPage
 		_log.Children.Add(b);
 	}
 
+	/// <summary>「文件」里可见的 nq 指令目录。</summary>
+	private static string NqDir
+	{
+		get
+		{
+			string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+			string dir = System.IO.Path.Combine(docs, "nq指令");
+			try { System.IO.Directory.CreateDirectory(dir); } catch { }
+			return dir;
+		}
+	}
+
+	/// <summary>把 nq指令 目录里的文件读成一段提示，供 AI 选用。</summary>
+	private static string NqCatalog()
+	{
+		try
+		{
+			if (!System.IO.Directory.Exists(NqDir)) return "";
+			string[] files = System.IO.Directory.GetFiles(NqDir);
+			if (files.Length == 0) return "";
+			System.Text.StringBuilder sb = new();
+			sb.Append("可用的 nq 指令文件（用户消息写「/nq 文件名」就能执行）：\n");
+			int n = 0;
+			foreach (string f in files)
+			{
+				if (n >= 30) break;
+				sb.Append("- ").Append(System.IO.Path.GetFileName(f)).Append('\n');
+				n++;
+			}
+			return sb.ToString();
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
 	private async Task SendAsync()
 	{
 		string text = (_input.Text ?? "").Trim();
@@ -377,7 +414,25 @@ public class AiPage : ContentPage
 		if (text.StartsWith("/nq", StringComparison.OrdinalIgnoreCase))
 		{
 			string nqText = text.Substring(3).Trim();
-			if (nqText.Length == 0) nqText = "帮助";
+			if (nqText.Length == 0)
+			{
+				string cat = NqCatalog();
+				nqText = cat.Length > 0 ? "帮助\n\n" + cat : "帮助";
+			}
+			else
+			{
+				// 若是一个文件名，就读出里面的指令来执行
+				try
+				{
+					string guess = System.IO.Path.Combine(NqDir, nqText);
+					if (!System.IO.File.Exists(guess)) guess = System.IO.Path.Combine(NqDir, nqText + ".txt");
+					if (System.IO.File.Exists(guess))
+						nqText = System.IO.File.ReadAllText(guess).Trim();
+				}
+				catch
+				{
+				}
+			}
 			_busy.IsVisible = true;
 			_busy.IsRunning = true;
 			try
