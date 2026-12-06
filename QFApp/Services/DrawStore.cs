@@ -32,6 +32,13 @@ public static class DrawStore
 			return Rows;
 		}
 		string text = await DrawRepo.LoadAsync();
+		// 换彩种后如果拿不到数据，必须清空，否则会显示上一个彩种的旧记录
+		if (string.IsNullOrWhiteSpace(text))
+		{
+			Rows.Clear();
+			LoadedType = DrawRepo.Current;
+			return Rows;
+		}
 		List<Draw> list = Parse(text);
 		// 显示期号对齐网站：源期号 + 该彩种的偏移
 		try
