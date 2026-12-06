@@ -99,6 +99,17 @@ public class ScrapePage : ContentPage
 			}
 		};
 		bar.Add(edit, 2, 0);
+		Button saveTxt = new() { Text = "存TXT", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EEF2F8"), TextColor = Color.FromArgb("#1F2A36") };
+		saveTxt.Clicked += async delegate
+		{
+			if (_last.Length == 0) { await DisplayAlert("提示", "还没有结果", "好"); return; }
+			ScrapeRule r0 = Current;
+			string path = SaveTxt(r0, 0, _last);
+			if (path.Length > 0) { _status.Text = "已保存 TXT"; await DisplayAlert("已保存", path, "好"); }
+			else await DisplayAlert("保存失败", "写入失败，检查存储空间", "好");
+		};
+		bar.ColumnDefinitions.Add(new ColumnDefinition { Width = 84 });
+		bar.Add(saveTxt, 3, 0);
 		root.Children.Add(bar);
 
 		Button saveRule = new() { Text = "💾 保存规则", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B") };
@@ -357,6 +368,10 @@ public class ScrapePage : ContentPage
 				var list = cnt.Select(kv => new { z = kv.Key, count = kv.Value, prob = total > 0 ? kv.Value * 100.0 / total : 0 })
 					.OrderByDescending(x => x.count).ToList();
 				HashSet<char> stars = list.OrderBy(x => Math.Abs(x.prob - 33.33)).Take(3).Select(x => x.z).ToHashSet();
+				stats.Add("\n【各取值次数（少→多）】");
+				foreach (var it in list.OrderBy(x => x.count))
+					stats.Add(it.z + " : " + it.count + "次");
+
 				foreach (var it in list)
 				{
 					double diff = Math.Abs(it.prob - 33.33);
@@ -375,7 +390,11 @@ public class ScrapePage : ContentPage
 			Log(new string('=', 18));
 			Log("已复制到剪贴板");
 
+			// 保存成 txt（App 数据目录/统计/ 下）
+			string savedPath = SaveTxt(rule, maxQi, _last);
+
 			_status.Text = "✓ 提取 " + data.Count + " 条（已复制）";
+			if (savedPath.Length > 0) Log("已保存：" + savedPath);
 			_status.TextColor = Color.FromArgb("#34C759");
 		}
 		catch (OperationCanceledException)
@@ -391,6 +410,24 @@ public class ScrapePage : ContentPage
 			_cts?.Dispose();
 			_cts = null;
 			_run.IsEnabled = true;
+		}
+	}
+
+	/// <summary>把结果写成 txt：App 数据目录/统计/规则名_第N期_时间.txt</summary>
+	private static string SaveTxt(ScrapeRule rule, int qi, string text)
+	{
+		try
+		{
+			string dir = System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "统计");
+			System.IO.Directory.CreateDirectory(dir);
+			string name = (rule?.Name ?? "抓取") + "_第" + qi + "期_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt";
+			string path = System.IO.Path.Combine(dir, name);
+			System.IO.File.WriteAllText(path, text ?? "");
+			return path;
+		}
+		catch
+		{
+			return "";
 		}
 	}
 
