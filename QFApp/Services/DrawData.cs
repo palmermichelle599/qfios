@@ -26,10 +26,10 @@ public static class DrawData
 	public const string SourceXiangGang = "https://wuweicb9.com/kj/CBHK1.txt";
 
 	public const string RemoteUrl =
-		"https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt";
+		"https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00011.txt";
 
 	public const string MirrorUrl =
-		"https://ghproxy.net/https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt";
+		"https://ghproxy.net/https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00011.txt";
 
 	/// <summary>界面展示用的源列表（顺序即尝试顺序）。</summary>
 	public static readonly string[][] Sources =
