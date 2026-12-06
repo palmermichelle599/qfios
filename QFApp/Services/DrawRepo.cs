@@ -135,6 +135,26 @@ public static class DrawRepo
 	public static string LastDetail = "";
 
 	/// <summary>联网更新当前彩种；有新数据返回 true。</summary>
+	/// <summary>把所有彩种都更新一遍（新澳、香港…），启动时调用。</summary>
+	public static async Task<int> UpdateAllAsync()
+	{
+		int changed = 0;
+		int keep = Current;
+		for (int i = 0; i < Types.Length; i++)
+		{
+			try
+			{
+				Current = i;
+				if (await UpdateAsync()) changed++;
+			}
+			catch
+			{
+			}
+		}
+		Current = keep;
+		return changed;
+	}
+
 	public static async Task<bool> UpdateAsync()
 	{
 		DrawType t = Cur;
