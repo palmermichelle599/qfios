@@ -107,7 +107,7 @@ public class HomePage : ContentPage
 			HorizontalOptions = LayoutOptions.Start
 		};
 		_switchBtn = switchBtn;
-		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Length); };
+		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Count); };
 
 		// 实时更新按钮
 		Button refresh = new Button
@@ -160,7 +160,7 @@ public class HomePage : ContentPage
 
 	private async System.Threading.Tasks.Task SwitchType(int index)
 	{
-		if (index < 0 || index >= DrawRepo.Types.Length) return;
+		if (index < 0 || index >= DrawRepo.Types.Count) return;
 		DrawRepo.Current = index;
 		// 只换数据，不重建页面（重建会把已挂到界面上的控件再挂一次，导致异常/不能滑动）
 		await DrawStore.LoadAsync(true);
@@ -184,6 +184,10 @@ public class HomePage : ContentPage
 		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
 		{
 			_ = Navigation.PushAsync(new OnlineDataPage());
+		}));
+		root.Children.Add(Row("📥", "导入彩种数据", "官方没接口的彩种：导入 txt 变成可用彩种", delegate
+		{
+			_ = Navigation.PushAsync(new ImportDrawPage());
 		}));
 		root.Children.Add(Row("🧲", "四肖收割机", "抓「人名:四肖」并统计概率（原 Pythonista 脚本功能）", delegate
 		{
