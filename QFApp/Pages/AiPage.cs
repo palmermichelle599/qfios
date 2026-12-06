@@ -828,9 +828,9 @@ public class AiPage : ContentPage
 			}
 
 			if (text.Length > 3000) text = text.Substring(0, 3000);
-			_input.Text = "（图片文字）\n" + text;
-			AddBubble("user", "🖼 图片文字（已识别 " + text.Length + " 字）：\n" + text);
-			await SendAsync();
+			// 只填进输入框，让你补充问题后自己点「发送」
+			_input.Text = text;
+			_input.Placeholder = "已识别 " + text.Length + " 字，可在后面补一句要求再发送";
 		}
 		catch (Exception ex)
 		{
