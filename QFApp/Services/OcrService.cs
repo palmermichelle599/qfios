@@ -25,7 +25,7 @@ public static class OcrService
 			List<string> lines = new();
 			using NSUrl url = NSUrl.FromFilename(filePath);
 			using VNImageRequestHandler handler = new(url, new NSDictionary());
-			using VNRecognizeTextRequest req = new();
+			using VNRecognizeTextRequest req = new((request, error) => { });
 			req.RecognitionLevel = VNRequestTextRecognitionLevel.Accurate;
 			req.UsesLanguageCorrection = true;
 			req.RecognitionLanguages = new[] { "zh-Hans", "zh-Hant", "en-US" };
@@ -39,8 +39,8 @@ public static class OcrService
 			// 按纵向位置排序，保证阅读顺序
 			Array.Sort(obs, (a, b) =>
 			{
-				double ya = a.BoundingBox.GetMidY();
-				double yb = b.BoundingBox.GetMidY();
+				double ya = a.BoundingBox.Y + a.BoundingBox.Height / 2.0;
+				double yb = b.BoundingBox.Y + b.BoundingBox.Height / 2.0;
 				return yb.CompareTo(ya);   // 屏幕坐标 y 向下增大
 			});
 
