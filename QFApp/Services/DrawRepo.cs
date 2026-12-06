@@ -14,6 +14,8 @@ public sealed class DrawType
 	public string Remote = "";       // 仓库里的原始文件
 	public string FetchUrl = "";     // 直连数据源（可选，需要转换的留空）
 	public bool IsCcPw;                // CC彩票网 JSON 接口
+	/// <summary>自动更新间隔（秒），0 = 不自动。5 分钟一期的彩种填 60。</summary>
+	public int AutoRefreshSeconds;
 	public bool IsKl8;                // 快乐8：官方接口返回 JSON
 	public bool IsCustom;              // 用户导入的彩种（Asset 是绝对路径）
 	/// <summary>期号偏移：显示期号 = 源期号 + 偏移（对齐网站上的期号）。</summary>
@@ -84,6 +86,7 @@ public static class DrawRepo
 			Remote = "",
 			FetchUrl = "https://cccpw.cc/api/result?cbid=CBMO5HK&page=1",
 			IsCcPw = true,
+			AutoRefreshSeconds = 60,
 		},
 	};
 
