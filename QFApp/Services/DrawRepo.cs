@@ -43,6 +43,41 @@ public static class DrawRepo
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00012.txt",
 			FetchUrl = DrawData.SourceXiangGang,
 		},
+		new DrawType
+		{
+			Name = "澳门",
+			Asset = "qf/q00014.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00014.txt",
+			FetchUrl = "https://wuweicb9.com/kj/CBAMHK1.txt",
+		},
+		new DrawType
+		{
+			Name = "北京",
+			Asset = "qf/q00015.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00015.txt",
+			FetchUrl = "https://wuweicb9.com/kj/CBBJHK1.txt",
+		},
+		new DrawType
+		{
+			Name = "重庆",
+			Asset = "qf/q00016.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00016.txt",
+			FetchUrl = "https://wuweicb9.com/kj/CBCC1DHK1.txt",
+		},
+		new DrawType
+		{
+			Name = "韶关",
+			Asset = "qf/q00017.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00017.txt",
+			FetchUrl = "https://wuweicb9.com/kj/CBSGHK1.txt",
+		},
+		new DrawType
+		{
+			Name = "台湾",
+			Asset = "qf/q00018.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00018.txt",
+			FetchUrl = "https://wuweicb9.com/kj/CBTWHK1.txt",
+		},
 	};
 
 	/// <summary>当前彩种下标。</summary>
