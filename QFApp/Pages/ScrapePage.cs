@@ -241,6 +241,7 @@ public class ScrapePage : ContentPage
 				string full = new Uri(new Uri(startUrl), WebUtility.HtmlDecode(m.Groups[1].Value)).ToString();
 				if (!queue.Contains(full)) queue.Add(full);
 			}
+			if (queue.Count == 0) queue.Add(startUrl);   // 起始页本身就是文章页
 			Log("✅ 初始 " + queue.Count + " 个链接，开始深挖…\n");
 
 			Dictionary<string, (int qi, string v)> data = new();
@@ -281,20 +282,21 @@ public class ScrapePage : ContentPage
 				foreach ((int qi, string name, string v) in found)
 				{
 					string nm = name.Trim('〖', '〗', '【', '】');
+					string key = rule.KeyByPeriod ? (qi + "_" + nm) : nm;
 					if (nm.Length < 2) continue;
 					if (targetQi > 0 && qi != targetQi) continue;
 					if (rule.ValueLength > 0 && v.Length != rule.ValueLength) continue;
 
 					any = true;
 					fail = 0;
-					if (!data.TryGetValue(nm, out var old))
+					if (!data.TryGetValue(key, out var old))
 					{
-						data[nm] = (qi, v);
+						data[key] = (qi, v);
 						Log("✅ " + nm + " : 【" + v + "】");
 					}
-					else if (qi > old.qi)
+					else if (qi > old.qi && !rule.KeyByPeriod)
 					{
-						data[nm] = (qi, v);
+						data[key] = (qi, v);
 						Log("🔄 " + nm + " 更新至第" + qi + "期");
 					}
 				}
@@ -383,10 +385,10 @@ public class ScrapePage : ContentPage
 
 				int total = data.Count;
 				stats.Add("\n📊 【" + (string.IsNullOrEmpty(rule.StatsTitle) ? "出现概率" : rule.StatsTitle) + "】");
-				stats.Add("(12选4,理论命中率 33.33%)\n");
+				stats.Add("(" + rule.TheoryLabel + ",理论命中率 " + rule.TheoryPct.ToString("0.##") + "%)\n");
 				var list = cnt.Select(kv => new { z = kv.Key, count = kv.Value, prob = total > 0 ? kv.Value * 100.0 / total : 0 })
 					.OrderByDescending(x => x.count).ToList();
-				HashSet<char> stars = list.OrderBy(x => Math.Abs(x.prob - 33.33)).Take(3).Select(x => x.z).ToHashSet();
+				HashSet<char> stars = list.OrderBy(x => Math.Abs(x.prob - rule.TheoryPct)).Take(3).Select(x => x.z).ToHashSet();
 				// 特肖落在哪一档
 				if (special != '\0' && cnt.TryGetValue(special, out int sc))
 				{
@@ -400,8 +402,8 @@ public class ScrapePage : ContentPage
 
 				foreach (var it in list)
 				{
-					double diff = Math.Abs(it.prob - 33.33);
-					stats.Add(it.z + " : " + it.prob.ToString("0.0") + "% (" + it.count + "次) | 距33.33%差 " + diff.ToString("0.0") + "%" + (it.z == special ? " ★" : "")
+					double diff = Math.Abs(it.prob - rule.TheoryPct);
+					stats.Add(it.z + " : " + it.prob.ToString("0.0") + "% (" + it.count + "次) | 距" + rule.TheoryPct.ToString("0.##") + "%差 " + diff.ToString("0.0") + "%" + (it.z == special ? " ★" : "")
 						+ (stars.Contains(it.z) ? " ⭐⭐⭐⭐⭐" : ""));
 				}
 				stats.Add("\n(共 " + total + " 条,总频次 " + cnt.Values.Sum() + " 次)");
