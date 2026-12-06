@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 namespace QFApp.Services;
 
 /// <summary>
-/// 抓取规则（脚本化）：一个规则描述「抓哪个站、怎么找链接、怎么取条目、遇到什么停、怎么统计」。
+/// 抓取规则（脚本化）：一条规则描述「抓哪个站、怎么找链接、怎么取条目、遇到什么停、怎么统计」。
 /// 存在 App 数据目录 scrape_rules.json，可增删改，不用改代码。
 /// </summary>
 public sealed class ScrapeRule
@@ -25,17 +25,17 @@ public sealed class ScrapeRule
 	public string PeriodPattern { get; set; } = @"(\d+)\s*期";
 	/// <summary>取值长度校验，0 表示不校验</summary>
 	public int ValueLength { get; set; }
-	/// <summary>统计用全集（如 12 生肖），空表示不统计</summary>
+	/// <summary>统计用全集（如 12 生肖 / 0-9 尾数），空表示不统计</summary>
 	public string Universe { get; set; } = "";
 	public string StatsTitle { get; set; } = "";
 	/// <summary>true = 同一个人在不同期算不同条目（回溯抓取用）</summary>
 	public bool KeyByPeriod { get; set; }
-	/// <summary>理论命中率（四肖 33.33、三肖 25）</summary>
+	/// <summary>理论命中率（四肖 33.33、三肖 25、五肖 41.67、八肖 66.67、九肖 75）</summary>
 	public double TheoryPct { get; set; } = 33.33;
+	public string TheoryLabel { get; set; } = "12选4";
 	/// <summary>第二个站点（可选；填了就双站合并统计）</summary>
 	public string Url2 { get; set; } = "";
 	public string StopKeyword2 { get; set; } = "";
-	public string TheoryLabel { get; set; } = "12选4";
 
 	[JsonIgnore]
 	public bool StatsZodiac => !string.IsNullOrEmpty(Universe);
@@ -87,20 +87,29 @@ public sealed class ScrapeRule
 		}
 	}
 
-	/// <summary>内置规则：四肖收割机。</summary>
+	// 常用正则片段（逐字字符串，避免转义出错）
+	private const string ListPat = @"href=[""']([^""']*(?:show|article)\.aspx\?id=\d+)[""']";
+	private const string NamePat = @"[〖【\[]?\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10})\s*[〗】\]]?";
+	private const string ZodiacBody = @"[鼠牛虎兔龙蛇马羊猴鸡狗猪]";
+
+	/// <summary>内置规则。</summary>
 	public static List<ScrapeRule> Builtin()
 	{
+		string four = ZodiacBody + "{4})(?!" + ZodiacBody + ")";
+		string five = ZodiacBody + "{5})(?!" + ZodiacBody + ")";
+		string eight = ZodiacBody + "{8})";
+		string nine = ZodiacBody + "{9})";
+
 		return new List<ScrapeRule>
 		{
 			new ScrapeRule
 			{
 				Name = "四肖收割机（48zl）",
 				Url = "https://48zl.net/article/list.aspx?id=75",
-				ListPattern = "href=[\"']([^\"']*(?:show|article)\\.aspx\\?id=\\d+)[\"']",
-				ItemPattern = "(\\d+)\\s*期\\s*[〖【]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】]?\\s*(?:四肖)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{4})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
-				ItemPattern2 = "[〖【]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】]?\\s*(?:四肖)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{4})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ListPattern = ListPat,
+				ItemPattern = @"(\d+)\s*期\s*[〖【]?\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10})\s*[〗】]?\s*(?:四肖)?\s*[:：]\s*[〖【]?\s*(" + four,
+				ItemPattern2 = NamePat + @"\s*(?:四肖)?\s*[:：]\s*[〖【]?\s*(" + four,
 				StopKeyword = "听其自流",
-				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 4,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
 				StatsTitle = "四肖出场概率",
@@ -111,28 +120,25 @@ public sealed class ScrapeRule
 			{
 				Name = "三肖回溯（48zl）",
 				Url = "https://48zl.net/article/show.aspx?id=2147466718",
-				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
-				ItemPattern = "(\\d+)\\s*期[\\s\\S]{0,80}?[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?三肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{3})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
-				ItemPattern2 = "[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?三肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{3})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ListPattern = ListPat,
+				ItemPattern = @"(\d+)\s*期[\s\S]{0,80}?" + NamePat + @"\s*(?:参赛)?三肖\s*[:：]?\s*[〖【\[]?\s*(" + ZodiacBody + "{3})(?!" + ZodiacBody + ")",
+				ItemPattern2 = NamePat + @"\s*(?:参赛)?三肖\s*[:：]?\s*[〖【\[]?\s*(" + ZodiacBody + "{3})(?!" + ZodiacBody + ")",
 				StopKeyword = "轰动三省",
-				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 3,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
 				StatsTitle = "三肖出场概率",
 				KeyByPeriod = true,
 				TheoryPct = 25.0,
 				TheoryLabel = "12选3"
-			}
-			,
+			},
 			new ScrapeRule
 			{
 				Name = "五肖回溯（48zl）",
 				Url = "https://48zl.net/article/show.aspx?id=2147466718",
-				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
-				ItemPattern = "(\\d+)\\s*期[\\s\\S]{0,80}?[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?五肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{5})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
-				ItemPattern2 = "[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?五肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{5})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ListPattern = ListPat,
+				ItemPattern = @"(\d+)\s*期[\s\S]{0,80}?" + NamePat + @"\s*(?:参赛)?五肖\s*[:：]?\s*[〖【\[]?\s*(" + five,
+				ItemPattern2 = NamePat + @"\s*(?:参赛)?五肖\s*[:：]?\s*[〖【\[]?\s*(" + five,
 				StopKeyword = "轰动三省",
-				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 5,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
 				StatsTitle = "五肖出场概率",
@@ -142,28 +148,12 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
-				Name = "尾数连抓（多站）",
-				Url = "",
-				ListPattern = "",
-				ItemPattern = "(\\d+)\\s*期[\\s\\S]{0,60}?[〖【\\[]\\s*((?:\\d+尾[，,]?)+)\\s*[\\]】〗]",
-				ItemPattern2 = "(\\d+)\\s*期[\\s\\S]{0,60}?[〖【\\[]\\s*([\\d\\s，,.\\]]{2,20})",
-				StopKeyword = "",
-				PeriodPattern = "(\\d+)\\s*期",
-				ValueLength = 0,
-				Universe = "0123456789",
-				StatsTitle = "尾数热度统计",
-				TheoryPct = 0,
-				TheoryLabel = "按来源数"
-			},
-			new ScrapeRule
-			{
 				Name = "八肖收割机（48kj）",
 				Url = "https://48kj.vip/list.aspx?id=77",
-				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
-				ItemPattern = "([\\u4e00-\\u9fa5A-Za-z0-9]{2,8})\\s*(?:八肖|八码|八肖中特)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪\\s、，,]{4,60})[\\]】〗]?",
+				ListPattern = ListPat,
+				ItemPattern = NamePat + @"\s*(?:八肖|八码|八肖中特)?\s*[:：]\s*[〖【]?\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪\s、，,]{4,60})",
 				ItemPattern2 = "",
 				StopKeyword = "一夜秋风",
-				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 8,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
 				StatsTitle = "八肖出场概率",
@@ -172,20 +162,47 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
-				Name = "双站九肖（48zl + 139266）",
+				Name = "九肖（48zl）",
 				Url = "https://48zl.net/article/list.aspx?id=77",
+				ListPattern = ListPat,
+				ItemPattern = @"(\d+)\s*期\s*[〖【]?\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10})\s*[〗】]?\s*(?:九肖)?\s*[:：]\s*[〖【]?\s*(" + nine,
+				ItemPattern2 = NamePat + @"\s*(?:九肖)?\s*[:：]\s*[〖【]?\s*(" + nine,
 				StopKeyword = "唯唯诺诺",
-				Url2 = "https://139266.com/article/list.aspx?id=279",
-				StopKeyword2 = "欣欣宝贝",
-				ListPattern = "href=["']([^"']*show\\.aspx\\?id=\\d+)["']",
-				ItemPattern = "(\\d+)\\s*期\\s*[〖【]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】]?\\s*(?:九肖)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{9})",
-				ItemPattern2 = "[〖【]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】]?\\s*(?:九肖)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{9})",
-				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 9,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
 				StatsTitle = "九肖出场概率",
 				TheoryPct = 75.0,
 				TheoryLabel = "12选9"
+			},
+			new ScrapeRule
+			{
+				Name = "双站九肖（48zl + 139266）",
+				Url = "https://48zl.net/article/list.aspx?id=77",
+				StopKeyword = "唯唯诺诺",
+				Url2 = "https://139266.com/article/list.aspx?id=279",
+				StopKeyword2 = "欣欣宝贝",
+				ListPattern = ListPat,
+				ItemPattern = @"(\d+)\s*期\s*[〖【]?\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10})\s*[〗】]?\s*(?:九肖)?\s*[:：]\s*[〖【]?\s*(" + nine,
+				ItemPattern2 = NamePat + @"\s*(?:九肖)?\s*[:：]\s*[〖【]?\s*(" + nine,
+				ValueLength = 9,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "九肖出场概率",
+				TheoryPct = 75.0,
+				TheoryLabel = "12选9"
+			},
+			new ScrapeRule
+			{
+				Name = "尾数连抓（多站）",
+				Url = "",
+				ListPattern = "",
+				ItemPattern = @"(\d+)\s*期[\s\S]{0,60}?[〖【\[]\s*((?:\d+尾[，,]?)+)\s*[\]]",
+				ItemPattern2 = @"(\d+)\s*期[\s\S]{0,60}?[〖【\[]\s*([\d\s，,.]{2,20})",
+				StopKeyword = "",
+				ValueLength = 0,
+				Universe = "0123456789",
+				StatsTitle = "尾数热度统计",
+				TheoryPct = 0,
+				TheoryLabel = "按来源数"
 			}
 		};
 	}
