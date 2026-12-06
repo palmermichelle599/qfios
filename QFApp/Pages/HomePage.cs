@@ -12,6 +12,7 @@ public class HomePage : ContentPage
 {
 	private readonly VerticalStackLayout _drawSlots = new VerticalStackLayout { Spacing = 0 };
 	private Button _switchBtn;
+	private IDispatcherTimer _autoTimer;
 	private readonly Label _drawTitle = new Label
 	{
 		Text = "正在加载开奖数据…",
@@ -173,9 +174,21 @@ public class HomePage : ContentPage
 		DrawRepo.Current = index;
 		DrawRepo.SaveCurrent();
 		// 只换数据，不重建页面（重建会把已挂到界面上的控件再挂一次，导致异常/不能滑动）
+		// 高频彩种（如 CC澳5，5 分钟一期）：切过来先立刻拉一次最新
+		try
+		{
+			if (DrawRepo.Cur != null && DrawRepo.Cur.AutoRefreshSeconds > 0)
+			{
+				await DrawRepo.UpdateAsync();
+			}
+		}
+		catch
+		{
+		}
 		await DrawStore.LoadAsync(true);
 		FillDraws();
 		if (_switchBtn != null) _switchBtn.Text = DrawRepo.Cur.Name + "  ⇄";
+		RestartAutoRefresh();
 	}
 
 	private VerticalStackLayout BuildRoot()
