@@ -60,6 +60,27 @@ public class AiPage : ContentPage
 		};
 		ToolbarItems.Add(back);
 
+		// 右滑返回：AI 是页签根页，没有系统返回手势，这里自己加
+		try
+		{
+			SwipeGestureRecognizer swipe = new SwipeGestureRecognizer { Direction = SwipeDirection.Right, Threshold = 40 };
+			swipe.Swiped += delegate
+			{
+				try
+				{
+					TabbedPage tabs = this.Parent?.Parent as TabbedPage ?? this.Parent as TabbedPage;
+					if (tabs != null && tabs.Children.Count > 0) tabs.CurrentPage = tabs.Children[0];
+				}
+				catch
+				{
+				}
+			};
+			GestureRecognizers.Add(swipe);
+		}
+		catch
+		{
+		}
+
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
 		root.Children.Add(new Label
