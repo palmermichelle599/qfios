@@ -76,7 +76,7 @@ public class ScrapePage : ContentPage
 		copy.Clicked += async delegate
 		{
 			if (_last.Length == 0) { await DisplayAlert("提示", "还没有结果", "好"); return; }
-			await Clipboard.SetTextAsync(_last);
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_last);
 			_status.Text = "✓ 已复制";
 			_status.TextColor = Color.FromArgb("#34C759");
 		};
@@ -360,7 +360,7 @@ public class ScrapePage : ContentPage
 
 			string statsText = stats.ToString();
 			_last = string.Join("\n", detail) + "\n" + statsText;
-			try { await Clipboard.SetTextAsync(_last); } catch { }
+			try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_last); } catch { }
 
 			Log("\n" + new string('=', 18));
 			Log(statsText);
