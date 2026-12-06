@@ -413,8 +413,6 @@ public class ScrapePage : ContentPage
 			{
 			}
 
-			foreach (var kv in all.OrderBy(x => x.Key, StringComparer.Ordinal))
-				detail.Add(kv.Value.qi > 0 ? "[" + kv.Key + "] (第" + kv.Value.qi + "期): " + kv.Value.v : "[" + kv.Key + "]: " + kv.Value.v);
 
 			List<string> stats = new()
 			{
