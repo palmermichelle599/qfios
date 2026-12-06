@@ -340,6 +340,24 @@ public class ScrapePage : ContentPage
 
 			if (data.Count == 0) { Log("\n❌ 没有提取到数据。"); return; }
 
+			// 上期开出的特肖（最后一条开奖记录的特码）
+			char special = '\0';
+			string specialInfo = "";
+			try
+			{
+				if (DrawStore.Rows.Count > 0)
+				{
+					Draw lastDraw = DrawStore.Rows[DrawStore.Rows.Count - 1];
+					int tn = lastDraw.Balls[6];
+					int yr = int.TryParse(lastDraw.Date.Substring(0, 4), out int yy) ? yy : DateTime.Now.Year;
+					special = ZodiacOfNumber(tn, yr);
+					specialInfo = "上期特肖：" + special + "（第" + lastDraw.Period.ToString("000") + "期 特码 " + tn.ToString("00") + "）";
+				}
+			}
+			catch
+			{
+			}
+
 			List<string> detail = new() { "【数据明细】" };
 			foreach (KeyValuePair<string, (int qi, string v)> kv in data.OrderBy(x => x.Key, StringComparer.Ordinal))
 				detail.Add(kv.Value.qi > 0 ? "[" + kv.Key + "] (第" + kv.Value.qi + "期): " + kv.Value.v : "[" + kv.Key + "]: " + kv.Value.v);
@@ -347,6 +365,7 @@ public class ScrapePage : ContentPage
 			StringBuilder2 stats = new();
 			stats.Add("\n🏆 第 " + maxQi + " 期 统计结果 (共 " + data.Count + " 条)");
 			stats.Add("统计结果:");
+			if (specialInfo.Length > 0) stats.Add(specialInfo);
 
 			Dictionary<char, int> cnt = new();
 			if (rule.StatsZodiac)
@@ -359,7 +378,7 @@ public class ScrapePage : ContentPage
 				foreach (var g in cnt.Where(x => x.Value > 0).GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 				{
 					List<char> zs = g.Select(kv => kv.Key).ToList();
-					stats.Add("【" + g.Key + "次】:" + string.Join(",", zs) + ",(共" + zs.Count + "个)");
+					stats.Add("【" + g.Key + "次】:" + string.Join(",", zs.Select(c => c == special ? c + "★" : c.ToString())) + ",(共" + zs.Count + "个)");
 				}
 
 				int total = data.Count;
@@ -370,12 +389,12 @@ public class ScrapePage : ContentPage
 				HashSet<char> stars = list.OrderBy(x => Math.Abs(x.prob - 33.33)).Take(3).Select(x => x.z).ToHashSet();
 				stats.Add("\n【各取值次数（少→多）】");
 				foreach (var it in list.OrderBy(x => x.count))
-					stats.Add(it.z + " : " + it.count + "次");
+					stats.Add(it.z + " : " + it.count + "次" + (it.z == special ? " ★" : ""));
 
 				foreach (var it in list)
 				{
 					double diff = Math.Abs(it.prob - 33.33);
-					stats.Add(it.z + " : " + it.prob.ToString("0.0") + "% (" + it.count + "次) | 距33.33%差 " + diff.ToString("0.0") + "%"
+					stats.Add(it.z + " : " + it.prob.ToString("0.0") + "% (" + it.count + "次) | 距33.33%差 " + diff.ToString("0.0") + "%" + (it.z == special ? " ★" : "")
 						+ (stars.Contains(it.z) ? " ⭐⭐⭐⭐⭐" : ""));
 				}
 				stats.Add("\n(共 " + total + " 条,总频次 " + cnt.Values.Sum() + " 次)");
@@ -411,6 +430,16 @@ public class ScrapePage : ContentPage
 			_cts = null;
 			_run.IsEnabled = true;
 		}
+	}
+
+	/// <summary>号码对应的实际生肖（按年份旋转；2026 马年时 01 是马）。</summary>
+	private static char ZodiacOfNumber(int n, int year)
+	{
+		string all = "鼠牛虎兔龙蛇马羊猴鸡狗猪";
+		if (n < 1) n = 1;
+		int r = ((year - 2020) % 12 + 12) % 12 + 1;      // 当年生肖的名次
+		int idx = ((r - 1 - ((n - 1) % 12)) % 12 + 12) % 12;
+		return all[idx];
 	}
 
 	/// <summary>把结果写成 txt：App 数据目录/统计/规则名_第N期_时间.txt</summary>
