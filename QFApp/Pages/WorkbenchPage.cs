@@ -1060,6 +1060,9 @@ public class WorkbenchPage : ContentPage
 				+ (_saveFormula.IsChecked ? ";保存公式" : "");
 			if (_excludeSame.IsChecked) pa += ";排除=" + ParseInt(_excludeN.Text, 10);
 			if (_limitFind.IsChecked) pa += ";只要=" + ParseInt(_findN.Text, 200);
+			// 左右界一定要传：查询内核优先用设置里的值，不传就是 0
+			pa += ";左界=" + ParseIntAllowZero(_left.Text) + ";右界=" + ParseIntAllowZero(_right.Text);
+			if (_history.IsChecked) pa += ";历史=" + ParseInt(_historyN.Text, 20);
 		}
 
 		XyFuncContext ctx = new XyFuncContext
