@@ -33,14 +33,14 @@ public static class DrawRepo
 		{
 			Name = "新澳门",
 			Asset = "qf/q00011.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00011.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00011.txt",
 			FetchUrl = DrawData.SourceXinAoMen,
 		},
 		new DrawType
 		{
 			Name = "香港彩",
 			Asset = "qf/q00012.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios/main/QFApp/Resources/Raw/qf/q00012.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00012.txt",
 			FetchUrl = DrawData.SourceXiangGang,
 		},
 	};
