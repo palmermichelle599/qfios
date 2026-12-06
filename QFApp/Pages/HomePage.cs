@@ -191,17 +191,9 @@ public class HomePage : ContentPage
 		root.Children.Add(AiCard());
 
 		root.Children.Add(Section("计算"));
-		root.Children.Add(Row("🌐", "在线数据", "读其它网站的数据 → 统计号码 / 指定行加 X", delegate
-		{
-			_ = Navigation.PushAsync(new OnlineDataPage());
-		}));
 		root.Children.Add(Row("🐲", "三/四/五肖统计", "抓网页统计三肖四肖五肖（可删编号、带校验）", delegate
 		{
 			_ = Navigation.PushAsync(new Zodiac345Page());
-		}));
-		root.Children.Add(Row("📥", "导入彩种数据", "官方没接口的彩种：导入 txt 变成可用彩种", delegate
-		{
-			_ = Navigation.PushAsync(new ImportDrawPage());
 		}));
 		root.Children.Add(Row("🧲", "四肖收割机", "抓「人名:四肖」并统计概率（原 Pythonista 脚本功能）", delegate
 		{
