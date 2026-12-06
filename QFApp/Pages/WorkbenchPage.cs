@@ -862,7 +862,7 @@ public class WorkbenchPage : ContentPage
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 0);
-				string shown = ResultFormat.Tidy(outp);
+				string shown = await Task.Run(() => ResultFormat.Tidy(outp));
 				if (shown != null && shown.Length > 60000)
 				{
 					string head = shown.Substring(0, 60000);
@@ -944,7 +944,7 @@ public class WorkbenchPage : ContentPage
 		}
 		try
 		{
-			string txt = ResultFormat.Tidy(work.Result);
+			string txt = await Task.Run(() => ResultFormat.Tidy(work.Result));
 			if (txt != null && txt.Length > 60000)
 			{
 				string head = txt.Substring(0, 60000);
@@ -978,11 +978,14 @@ public class WorkbenchPage : ContentPage
 	}
 
 	/// <summary>状态栏「已用 mm:ss · 已算 N 次 · 开始时间」——独立后台泵每 300ms 刷新，不依赖 Dispatcher 计时器。</summary>
+	private volatile bool _progressOn;
+
 	private void BeginProgress()
 	{
 		DateTime start = DateTime.Now;
 		_progText.IsVisible = true;
 		_progText.Text = "已用 00:00  ·  已算 0 次  ·  开始 " + start.ToString("HH:mm:ss");
+		_progressOn = true;
 		_ = PumpProgressAsync(start);
 	}
 
@@ -990,7 +993,7 @@ public class WorkbenchPage : ContentPage
 	{
 		try
 		{
-			while (_busy.IsVisible)
+			while (_progressOn)
 			{
 				string line = XyProgress.Line(start);
 				try
@@ -1011,6 +1014,7 @@ public class WorkbenchPage : ContentPage
 
 	private void EndProgress()
 	{
+		_progressOn = false;
 		try
 		{
 			if (_progTimer != null)
