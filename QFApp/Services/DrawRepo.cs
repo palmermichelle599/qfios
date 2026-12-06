@@ -140,7 +140,7 @@ public static class DrawRepo
 
 	public static DrawType Cur
 	{
-		get { return Types[Math.Max(0, Math.Min(Current, Types.Length - 1))]; }
+		get { return Types[Math.Max(0, Math.Min(Current, Types.Count - 1))]; }
 	}
 
 	public static string LocalPath(DrawType t)
@@ -234,7 +234,7 @@ public static class DrawRepo
 	{
 		int changed = 0;
 		int keep = Current;
-		for (int i = 0; i < Types.Length; i++)
+		for (int i = 0; i < Types.Count; i++)
 		{
 			try
 			{
