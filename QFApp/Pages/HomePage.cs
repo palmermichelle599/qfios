@@ -194,10 +194,6 @@ public class HomePage : ContentPage
 		{
 			_ = Navigation.PushAsync(new Zodiac345Page());
 		}));
-		root.Children.Add(Row("🧲", "四肖收割机", "抓「人名:四肖」并统计概率（原 Pythonista 脚本功能）", delegate
-		{
-			_ = Navigation.PushAsync(new ScrapePage());
-		}));
 		root.Children.Add(Row("🔍", "公式查询", "窗口1 · X 期内命中 Y 期 / 级别挑选", delegate { Open("query"); }));
 		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { _ = Navigation.PushAsync(new VerifyPage()); }));
 		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { _ = Navigation.PushAsync(new BatchPage()); }));
