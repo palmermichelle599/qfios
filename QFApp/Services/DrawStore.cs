@@ -22,6 +22,8 @@ public class Draw
 public static class DrawStore
 {
 	public static readonly List<Draw> Rows = new List<Draw>();
+	/// <summary>当前 Rows 属于哪个彩种（下标）。换了彩种就要重载。</summary>
+	public static int LoadedType = -1;
 
 	public static async Task<List<Draw>> LoadAsync(bool force)
 	{
@@ -45,6 +47,7 @@ public static class DrawStore
 		}
 		Rows.Clear();
 		Rows.AddRange(list);
+		LoadedType = DrawRepo.Current;
 		return Rows;
 	}
 
