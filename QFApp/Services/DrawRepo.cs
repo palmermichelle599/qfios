@@ -135,6 +135,36 @@ public static class DrawRepo
 		}
 	}
 
+	/// <summary>记住当前彩种（下次启动恢复）。</summary>
+	public static void SaveCurrent()
+	{
+		try
+		{
+			if (Current >= 0 && Current < Types.Count)
+				Microsoft.Maui.Storage.Preferences.Set("draw_type_name", Types[Current].Name);
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>启动时恢复上次的彩种。</summary>
+	public static void RestoreCurrent()
+	{
+		try
+		{
+			string name = Microsoft.Maui.Storage.Preferences.Get("draw_type_name", "");
+			if (string.IsNullOrEmpty(name)) return;
+			for (int i = 0; i < Types.Count; i++)
+			{
+				if (Types[i].Name == name) { Current = i; return; }
+			}
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>当前彩种下标。</summary>
 	public static int Current;
 
