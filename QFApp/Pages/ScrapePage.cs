@@ -292,13 +292,21 @@ public class ScrapePage : ContentPage
 				{
 					int idx = text.IndexOf(rule.StopKeyword, StringComparison.Ordinal);
 					string snippet = idx + 150 <= text.Length ? text.Substring(idx, 150) : text.Substring(idx);
-					Match fb = Regex.Match(snippet, "[\\u4e00-\\u9fa5]{2,6}\\s*[:：]\\s*\\S{2,8}");
+					Match fb = Regex.Match(snippet, "[:：]\\s*[〖【]?\\s*([^\\s〖【】]{2,12})");
 					if (fb.Success)
 					{
-						string val = fb.Value.Split(':', '：').Last().Trim();
-						data[rule.StopKeyword] = (targetQi > 0 ? targetQi : maxQi, val);
-						Log("🔨 兜底提取 " + rule.StopKeyword + " : 【" + val + "】");
-						any = true;
+						string val = (fb.Groups[1].Value ?? "").Trim().Trim('〖', '〗', '【', '】', ',', '，');
+						if (rule.ValueLength > 0 && val.Length != rule.ValueLength)
+						{
+							Match fb2 = Regex.Match(snippet, "[\\u4e00-\\u9fa5A-Za-z0-9]{2,12}");
+							if (fb2.Success) val = fb2.Value;
+						}
+						if (val.Length > 0)
+						{
+							data[rule.StopKeyword] = (targetQi > 0 ? targetQi : maxQi, val);
+							Log("🔨 兜底提取 " + rule.StopKeyword + " : 【" + val + "】");
+							any = true;
+						}
 					}
 				}
 
@@ -337,9 +345,9 @@ public class ScrapePage : ContentPage
 					foreach (char c in kv.Value.v)
 						if (cnt.ContainsKey(c)) cnt[c]++;
 
-				foreach (IGrouping<int, char> g in cnt.Where(x => x.Value > 0).GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
+				foreach (var g in cnt.Where(x => x.Value > 0).GroupBy(x => x.Value).OrderBy(g2 => g2.Key))
 				{
-					List<char> zs = g.ToList();
+					List<char> zs = g.Select(kv => kv.Key).ToList();
 					stats.Add("【" + g.Key + "次】:" + string.Join(",", zs) + ",(共" + zs.Count + "个)");
 				}
 
@@ -376,7 +384,7 @@ public class ScrapePage : ContentPage
 		}
 		catch (Exception ex)
 		{
-			Log("\n出错：" + ex.Message);
+			Log("\n出错：" + ex);
 		}
 		finally
 		{
