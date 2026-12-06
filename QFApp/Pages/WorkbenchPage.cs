@@ -862,7 +862,14 @@ public class WorkbenchPage : ContentPage
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 0);
-				ResultPanel.Set(_out, ResultFormat.Tidy(outp));
+				string shown = ResultFormat.Tidy(outp);
+				if (shown != null && shown.Length > 60000)
+				{
+					string head = shown.Substring(0, 60000);
+					try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(shown); } catch { }
+					shown = head + "\n\n…（结果太长，界面只显示前 6 万字符；完整内容已复制到剪贴板）";
+				}
+				ResultPanel.Set(_out, shown);
 			}
 			catch (OperationCanceledException)
 			{
@@ -937,7 +944,13 @@ public class WorkbenchPage : ContentPage
 		}
 		try
 		{
-			ResultPanel.Set(_out, ResultFormat.Tidy(work.Result));
+			string txt = ResultFormat.Tidy(work.Result);
+			if (txt != null && txt.Length > 60000)
+			{
+				string head = txt.Substring(0, 60000);
+				txt = head + "\n\n…（结果太长，界面只显示前 6 万字符）";
+			}
+			ResultPanel.Set(_out, txt);
 		}
 		catch (OperationCanceledException)
 		{
