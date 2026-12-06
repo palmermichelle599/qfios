@@ -229,12 +229,44 @@ public static class FormulaLibrary
 		return Encoding.Latin1.GetString(bytes);
 	}
 
+	/// <summary>按公式内容判断属性，返回子文件夹名（尾数类 / 肖位类 / 单特类 …）。</summary>
+	public static string ClassFolder(string text)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(text)) return "";
+			string first = text.Split('\n')[0];
+			// 形如 [L肖位类] 或 [L尾数类]
+			System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(first, @"\[L([^\]]+)\]");
+			if (m.Success)
+			{
+				string name = m.Groups[1].Value.Trim();
+				if (name.Length > 0) return name;
+			}
+			// 形如 [模12]
+			System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(first, @"\[模(\d+)\]");
+			if (mm.Success && int.TryParse(mm.Groups[1].Value, out int mod))
+			{
+				for (int i = 0; i < XyClassTables.Count; i++)
+				{
+					if (XyClassTables.Mods[i] == mod) return XyClassValue.NameOf(i);
+				}
+			}
+		}
+		catch
+		{
+		}
+		return "";
+	}
+
 	/// <summary>把文本存进公式库（追加），返回实际路径。</summary>
 	public static string Save(string name, string text, bool append)
 	{
 		if (string.IsNullOrWhiteSpace(text)) return "";   // 空内容不建空文件
 		string file = Normalize(name);
-		string path = Path.Combine(Dir, file);
+		// 按属性分文件夹（尾数类/肖位类/单特类…），读不出属性就放根目录
+		string folder = ClassFolder(text);
+		string path = folder.Length > 0 ? Path.Combine(Path.Combine(Dir, folder), file) : Path.Combine(Dir, file);
 		string dir = Path.GetDirectoryName(path);
 		if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 		if (append && File.Exists(path))
@@ -250,7 +282,8 @@ public static class FormulaLibrary
 		string file = Normalize(name);
 		if (file.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) file = file.Substring(0, file.Length - 4);
 		if (!file.EndsWith(".xyk", StringComparison.OrdinalIgnoreCase)) file += ".xyk";
-		string path = Path.Combine(Dir, file);
+		string folder = ClassFolder(text);
+		string path = folder.Length > 0 ? Path.Combine(Path.Combine(Dir, folder), file) : Path.Combine(Dir, file);
 		string dir = Path.GetDirectoryName(path);
 		if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 		WriteZyk(path, text ?? "");
