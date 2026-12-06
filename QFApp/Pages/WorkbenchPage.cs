@@ -565,6 +565,10 @@ public class WorkbenchPage : ContentPage
 		{
 			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
 		}
+		// 再多一项「下一期」：最后已开奖那期的下一期（真正要预测的期次）
+		Draw lastRow = rows[rows.Count - 1];
+		string lastYear = lastRow.Date.Length >= 4 ? lastRow.Date.Substring(0, 4) : "";
+		_period.Items.Add(lastYear + "年" + (lastRow.Period + 1).ToString("000") + "期（下一期）");
 		_period.SelectedIndex = _period.Items.Count - 1;
 		UpdateParamButton();
 	}
@@ -825,7 +829,12 @@ public class WorkbenchPage : ContentPage
 		// 查询期（下拉里是最近 60 期）+ 历史分析期数
 		int total = DrawStore.Rows.Count;
 		int baseFrom = Math.Max(0, total - 60);
-		int b = _period.SelectedIndex >= 0 ? Math.Min(total - 1, baseFrom + _period.SelectedIndex) : total - 1;
+		// 下拉最后一项是「下一期」：底数据仍用最后已开奖那期
+		int sel = _period.SelectedIndex;
+		bool nextPeriod = sel >= 0 && sel >= _period.Items.Count - 1 && _period.Items.Count > 1;
+		int b = nextPeriod
+			? total - 1
+			: (sel >= 0 ? Math.Min(total - 1, baseFrom + sel) : total - 1);
 		if (b < 0) b = 0;
 		int nTerms = _history.IsChecked ? ParseInt(_historyN.Text, 20) : 10;
 		if (nTerms < 1) nTerms = 1;
