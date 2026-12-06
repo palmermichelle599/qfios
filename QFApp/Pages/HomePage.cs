@@ -369,7 +369,7 @@ public class HomePage : ContentPage
 		_drawSlots.Children.Clear();
 		// 只显示最新一期
 		Draw d1 = rows[rows.Count - 1];
-		HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 5 };
+		HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 2 };
 		line.Children.Add(new Label
 		{
 			Text = d1.Period.ToString("000") + "期",
@@ -393,11 +393,60 @@ public class HomePage : ContentPage
 					Margin = new Thickness(4, 0, 4, 0)
 				});
 			}
-			line.Children.Add(SmallBall(d1.Balls[i], ballCount == 7 && i == 6));
+			line.Children.Add(BallWithZodiac(d1.Balls[i], ballCount == 7 && i == 6));
 		}
 		_drawSlots.Children.Add(line);
 		_drawTitle.Text = string.Format("{0} · 最新 {1} · 总分 {2}",
 			DrawRepo.Cur.Name, d1.Label, d1.Total);
+	}
+
+	/// <summary>大号号码球：球体 + 下方生肖。</summary>
+	private View BallWithZodiac(int n, bool special)
+	{
+		VerticalStackLayout box = new VerticalStackLayout { Spacing = 3, WidthRequest = 46 };
+		Border b = new Border
+		{
+			BackgroundColor = BallColor(n),
+			Stroke = special ? Color.FromArgb("#FFD60A") : Color.FromArgb("#FFFFFF"),
+			StrokeThickness = special ? 2 : 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 20 },
+			WidthRequest = 40,
+			HeightRequest = 40,
+			HorizontalOptions = LayoutOptions.Center
+		};
+		b.Content = new Label
+		{
+			Text = n.ToString("00"),
+			FontSize = 15,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = Colors.White,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		box.Children.Add(b);
+
+		string z = "";
+		try
+		{
+			int yr = 2026;
+			if (DrawStore.Rows.Count > 0)
+			{
+				Draw last = DrawStore.Rows[DrawStore.Rows.Count - 1];
+				if (last.Date.Length >= 4) int.TryParse(last.Date.Substring(0, 4), out yr);
+			}
+			z = ZodiacOfNumber(n, yr);
+		}
+		catch
+		{
+		}
+		box.Children.Add(new Label
+		{
+			Text = z,
+			FontSize = 9,
+			TextColor = Color.FromArgb("#CFE7DE"),
+			HorizontalOptions = LayoutOptions.Center
+		});
+		return box;
 	}
 
 	/// <summary>开奖记录里用的紧凑号码球。</summary>
@@ -446,6 +495,22 @@ public class HomePage : ContentPage
 			VerticalOptions = LayoutOptions.Center
 		};
 		return b;
+	}
+
+	/// <summary>号码对应的生肖（按该年立春后的生肖年）。</summary>
+	private static string ZodiacOfNumber(int n, int year)
+	{
+		const string Z = "鼠牛虎兔龙蛇马羊猴鸡狗猪";
+		try
+		{
+			int baseIdx = ((year - 4) % 12 + 12) % 12;      // 2026 → 6（马）
+			int idx = ((baseIdx - (n - 1)) % 12 + 12) % 12; // 1 号 = 当年生肖
+			return Z[idx].ToString();
+		}
+		catch
+		{
+			return "";
+		}
 	}
 
 	private static Color BallColor(int n)
