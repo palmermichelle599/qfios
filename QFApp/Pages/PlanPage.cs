@@ -983,9 +983,8 @@ public class PlanPage : ContentPage
 		}
 		if (page == null)
 		{
-			await DisplayAlert("这类步骤没有独立窗口",
-				"第 " + (index + 1) + " 步是「" + _current.Steps[index].ClassName + "」，"
-				+ "属于方案内部的循环/基本操作/后期处理，没有对应的窗口页。", "好");
+			// 循环类/基本操作类等没有独立窗口：直接在下方表单里编辑
+			SelectStep(index);
 			return;
 		}
 		await Navigation.PushAsync(page);
