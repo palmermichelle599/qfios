@@ -1,0 +1,54 @@
+name: build-llama-ios
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/native.yml'
+
+jobs:
+  llama:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch llama.cpp
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama
+          cd /tmp/llama
+          echo "LLAMA_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+
+      - name: Build static libs (ios arm64, no metal)
+        run: |
+          cd /tmp/llama
+          cmake -B build-ios \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=OFF \
+            -DGGML_ACCELERATE=ON \
+            -DGGML_BLAS=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_CURL=OFF
+          cmake --build build-ios --config Release -j 4
+          ls -la build-ios/bin || true
+          find build-ios -name '*.a' | head -20
+
+      - name: Collect libs
+        run: |
+          mkdir -p out
+          find /tmp/llama/build-ios -name '*.a' -exec cp {} out/ \;
+          ls -la out
+          du -sh out
+
+      - name: Upload libs
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-ios-libs
+          path: out/*.a
+          if-no-files-found: error
