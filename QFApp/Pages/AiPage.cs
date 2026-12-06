@@ -184,7 +184,7 @@ public class AiPage : ContentPage
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.Add(Btn("📎 文件", false, delegate { _ = AttachFileAsync(); }), 0, 0);
-		attachRow.Add(Btn("🖼 图片", false, delegate { _ = ShareImageAsync(); }), 1, 0);
+		attachRow.Add(Btn("🖼 图片", false, delegate { _ = PickImageAsync(); }), 1, 0);
 		attachRow.Add(Btn("📤 分享回复", false, delegate { _ = ShareLastAsync(); }), 2, 0);
 		root.Children.Add(attachRow);
 
@@ -780,17 +780,11 @@ public class AiPage : ContentPage
 	}
 
 	/// <summary>选一张图片，直接用系统分享发到微信/其它 App。</summary>
-	private async Task ShareImageAsync()
+	/// <summary>选相册图片 → 识别文字 → 作为一条消息发给 AI。</summary>
+	private async Task PickImageAsync()
 	{
 		try
 		{
-			FilePickerFileType type = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
-			{
-				{ DevicePlatform.iOS, new[] { "public.image" } },
-				{ DevicePlatform.Android, new[] { "image/*" } },
-				{ DevicePlatform.WinUI, new[] { ".png", ".jpg", ".jpeg" } }
-			});
-			// 先用系统相册选择器（更可靠），不行再退回文件选择
 			FileResult fr = null;
 			try
 			{
@@ -802,25 +796,45 @@ public class AiPage : ContentPage
 			}
 			if (fr == null)
 			{
-				try { fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择图片", FileTypes = type }); } catch { }
+				try
+				{
+					FilePickerFileType type = new(new Dictionary<DevicePlatform, IEnumerable<string>>
+					{
+						{ DevicePlatform.iOS, new[] { "public.image" } },
+						{ DevicePlatform.Android, new[] { "image/*" } },
+						{ DevicePlatform.WinUI, new[] { ".png", ".jpg", ".jpeg" } }
+					});
+					fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择图片", FileTypes = type });
+				}
+				catch
+				{
+				}
 			}
 			if (fr == null) return;
+
 			string path = System.IO.Path.Combine(FileSystem.CacheDirectory, fr.FileName);
 			using (Stream src = await fr.OpenReadAsync())
 			using (FileStream dst = File.Create(path))
 			{
 				await src.CopyToAsync(dst);
 			}
-			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
-				new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
-				{
-					Title = "分享图片",
-					File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(path)
-				});
+
+			AddBubble("assistant", "🔍 正在识别图片文字…");
+			string text = await QFApp.Services.OcrService.RecognizeAsync(path);
+			if (string.IsNullOrWhiteSpace(text))
+			{
+				AddBubble("assistant", "这张图里没识别到文字。建议截「开奖号码/公式」这类文字清楚的图。");
+				return;
+			}
+
+			if (text.Length > 3000) text = text.Substring(0, 3000);
+			_input.Text = "（图片文字）\n" + text;
+			AddBubble("user", "🖼 图片文字（已识别 " + text.Length + " 字）：\n" + text);
+			await SendAsync();
 		}
 		catch (Exception ex)
 		{
-			await DisplayAlert("分享图片失败", ex.Message, "好");
+			AddBubble("assistant", "图片处理失败：" + ex.Message);
 		}
 	}
 
