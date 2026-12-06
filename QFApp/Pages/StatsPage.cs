@@ -316,6 +316,18 @@ public class StatsPage : ContentPage
 			{
 				_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
 			}
+			// 末尾加「下一期」并默认选中（最新已开奖 + 1）
+			if (_period.Items.Count > 0)
+			{
+				string lastP = _period.Items[_period.Items.Count - 1];
+				System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(lastP, "(\\d+)(?!.*\\d)");
+				int lastNo;
+				if (mm.Success && int.TryParse(mm.Value, out lastNo))
+				{
+					string nextP = lastP.Substring(0, mm.Index) + (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0') + lastP.Substring(mm.Index + mm.Length);
+					if (!_period.Items.Contains(nextP)) _period.Items.Add(nextP);
+				}
+			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
 	}
