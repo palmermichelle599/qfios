@@ -13,6 +13,7 @@ public sealed class DrawType
 	public string Asset = "";        // 例 "qf/q00011.txt"
 	public string Remote = "";       // 仓库里的原始文件
 	public string FetchUrl = "";     // 直连数据源（可选，需要转换的留空）
+	public bool IsKl8;                // 快乐8：官方接口返回 JSON
 
 	/// <summary>本地缓存文件名。</summary>
 	public string CacheName
@@ -42,6 +43,14 @@ public static class DrawRepo
 			Asset = "qf/q00012.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00012.txt",
 			FetchUrl = DrawData.SourceXiangGang,
+		},
+		new DrawType
+		{
+			Name = "福彩快乐8",
+			Asset = "qf/q00013.txt",
+			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00013.txt",
+			FetchUrl = "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=kl8&issueCount=30",
+			IsKl8 = true,
 		},
 	};
 
@@ -170,10 +179,10 @@ public static class DrawRepo
 
 		if (!string.IsNullOrEmpty(t.FetchUrl))
 		{
-			string raw = await DrawData.TryGetLatin1Async(t.FetchUrl);
+			string raw = t.IsKl8 ? await DrawData.TryGetAsync(t.FetchUrl) : await DrawData.TryGetLatin1Async(t.FetchUrl);
 			if (!string.IsNullOrEmpty(raw))
 			{
-				text = DrawData.ConvertXinAoMen(raw);
+				text = t.IsKl8 ? DrawData.ConvertKl8(raw) : DrawData.ConvertXinAoMen(raw);
 				src = raw.Length + " 字节直连";
 				if (string.IsNullOrEmpty(text)) src += "（转换失败）";
 			}
