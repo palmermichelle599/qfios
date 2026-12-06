@@ -244,9 +244,9 @@ public class ScrapePage : ContentPage
 
 		List<string> queue = new();
 
-		void Collect(string html)
+		void Collect(string htmlText)
 		{
-			foreach (Match m in listPat.Matches(html))
+			foreach (Match m in listPat.Matches(htmlText))
 			{
 				string full = new Uri(new Uri(startUrl), WebUtility.HtmlDecode(m.Groups[1].Value)).ToString();
 				if (!queue.Contains(full)) queue.Add(full);
