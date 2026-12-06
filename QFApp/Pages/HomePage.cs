@@ -107,7 +107,16 @@ public class HomePage : ContentPage
 			HorizontalOptions = LayoutOptions.Start
 		};
 		_switchBtn = switchBtn;
-		switchBtn.Clicked += delegate { _ = SwitchType((DrawRepo.Current + 1) % DrawRepo.Types.Count); };
+		// 彩种下拉：点一下列出全部，直接选
+		switchBtn.Clicked += async delegate
+		{
+			string[] names = new string[DrawRepo.Types.Count];
+			for (int i = 0; i < names.Length; i++) names[i] = DrawRepo.Types[i].Name;
+			string picked = await DisplayActionSheet("选择彩种", "取消", null, names);
+			if (string.IsNullOrEmpty(picked) || picked == "取消") return;
+			int idx = Array.IndexOf(names, picked);
+			if (idx >= 0) await SwitchType(idx);
+		};
 
 		// 实时更新按钮
 		Button refresh = new Button
