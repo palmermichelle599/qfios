@@ -28,6 +28,7 @@ public class ScrapePage : ContentPage
 
 	private readonly Picker _rulePick = new() { Title = "抓取规则" };
 	private readonly Entry _url = new() { FontSize = 12, ClearButtonVisibility = ClearButtonVisibility.WhileEditing };
+	private readonly Entry _stop = new() { Placeholder = "终点人名（留空用规则默认）", FontSize = 12 };
 	private readonly Entry _qi = new() { Placeholder = "留空抓到底", FontSize = 14, Keyboard = Keyboard.Numeric, HorizontalTextAlignment = TextAlignment.Center };
 	private readonly Label _status = new() { Text = "准备就绪", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
 	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11.5F, FontFamily = "Menlo", BackgroundColor = Colors.White };
@@ -53,6 +54,7 @@ public class ScrapePage : ContentPage
 		_rulePick.SelectedIndexChanged += delegate { ApplyRule(); };
 		root.Children.Add(_rulePick);
 		root.Children.Add(_url);
+		root.Children.Add(_stop);
 
 		Grid row = new() { ColumnSpacing = 8 };
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = 70 });
@@ -218,6 +220,9 @@ public class ScrapePage : ContentPage
 		string startUrl = (_url.Text ?? "").Trim();
 		if (!startUrl.StartsWith("http")) { _status.Text = "请输入有效网址"; return; }
 		int targetQi = int.TryParse((_qi.Text ?? "").Trim(), out int tq) ? tq : 0;
+		string stopWord = (_stop.Text ?? "").Trim();
+		if (stopWord.Length == 0) stopWord = rule.StopKeyword;
+		rule.StopKeyword = stopWord;
 
 		_cts = new CancellationTokenSource();
 		_run.IsEnabled = false;
@@ -285,6 +290,12 @@ public class ScrapePage : ContentPage
 					string key = rule.KeyByPeriod ? (qi + "_" + nm) : nm;
 					if (nm.Length < 2) continue;
 					if (targetQi > 0 && qi != targetQi) continue;
+					if (!string.IsNullOrEmpty(rule.Universe))
+					{
+						string pure = new string(v.Where(c => rule.Universe.Contains(c)).ToArray());
+						v = pure;
+					}
+					if (v.Length == 0) continue;
 					if (rule.ValueLength > 0 && v.Length != rule.ValueLength) continue;
 
 					any = true;
