@@ -33,6 +33,10 @@ public class AiPage : ContentPage
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
 	private readonly Entry _base = new Entry { Text = "https://api.deepseek.com", FontSize = 12 };
+	// 视觉模型（可选）：填了就能直接发图，不必靠 OCR
+	private readonly Entry _vKey = new Entry { Placeholder = "视觉模型 Key（可选，如通义千问）", IsPassword = true, FontSize = 12 };
+	private readonly Entry _vModel = new Entry { Text = "qwen-vl-max", FontSize = 12 };
+	private readonly Entry _vBase = new Entry { Text = "https://dashscope.aliyuncs.com/compatible-mode/v1", FontSize = 12 };
 	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我验证这 200 条公式最近 10 期命中如何", HeightRequest = 90, FontSize = 13, BackgroundColor = Colors.White };
 	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4) };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
@@ -117,6 +121,10 @@ public class AiPage : ContentPage
 		VerticalStackLayout form = new VerticalStackLayout { Spacing = 8 };
 		form.Children.Add(new Label { Text = "API Key（可留空）", FontSize = 11, TextColor = SubColor });
 		form.Children.Add(_key);
+		form.Children.Add(new Label { Text = "视觉模型（可选，填了能直接发图识别）", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") });
+		form.Children.Add(_vKey);
+		form.Children.Add(_vModel);
+		form.Children.Add(_vBase);
 		form.Children.Add(new Label { Text = "服务地址（可换第三方/局域网模型服务）", FontSize = 11, TextColor = SubColor });
 		form.Children.Add(_base);
 		form.Children.Add(new Label { Text = "模型", FontSize = 11, TextColor = SubColor });
@@ -131,6 +139,9 @@ public class AiPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set("ai_key", _key.Text ?? "");
 			Microsoft.Maui.Storage.Preferences.Set("ai_model", _model.Text ?? "deepseek-chat");
 			Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
+		Microsoft.Maui.Storage.Preferences.Set("ai_vkey", _vKey.Text ?? "");
+		Microsoft.Maui.Storage.Preferences.Set("ai_vmodel", _vModel.Text ?? "qwen-vl-max");
+		Microsoft.Maui.Storage.Preferences.Set("ai_vbase", _vBase.Text ?? "https://dashscope.aliyuncs.com/compatible-mode/v1");
 			if (savedToggle != null) savedToggle.Text = "⚙️ AI 设置（已保存）";
 			if (savedCard != null) savedCard.IsVisible = false;
 			_ = DisplayAlert("已保存", "Key 只保存在本机。已收起设置。", "好");
@@ -218,6 +229,9 @@ public class AiPage : ContentPage
 			_key.Text = Microsoft.Maui.Storage.Preferences.Get("ai_key", "");
 			_model.Text = Microsoft.Maui.Storage.Preferences.Get("ai_model", "deepseek-chat");
 			_base.Text = Microsoft.Maui.Storage.Preferences.Get("ai_base", "https://api.deepseek.com");
+			_vKey.Text = Microsoft.Maui.Storage.Preferences.Get("ai_vkey", "");
+			_vModel.Text = Microsoft.Maui.Storage.Preferences.Get("ai_vmodel", "qwen-vl-max");
+			_vBase.Text = Microsoft.Maui.Storage.Preferences.Get("ai_vbase", "https://dashscope.aliyuncs.com/compatible-mode/v1");
 		}
 		catch
 		{
@@ -781,6 +795,59 @@ public class AiPage : ContentPage
 
 	/// <summary>选一张图片，直接用系统分享发到微信/其它 App。</summary>
 	/// <summary>选相册图片 → 识别文字 → 作为一条消息发给 AI。</summary>
+	/// <summary>把图片（base64）发给视觉模型，返回它的回答。</summary>
+	private async Task<string> AskVisionAsync(string imagePath)
+	{
+		try
+		{
+			byte[] bytes = await File.ReadAllBytesAsync(imagePath);
+			string b64 = Convert.ToBase64String(bytes);
+			string ext = System.IO.Path.GetExtension(imagePath).ToLowerInvariant();
+			string mime = ext == ".png" ? "image/png" : "image/jpeg";
+
+			string baseUrl = Microsoft.Maui.Storage.Preferences.Get("ai_vbase", "https://dashscope.aliyuncs.com/compatible-mode/v1").TrimEnd('/');
+			string model = Microsoft.Maui.Storage.Preferences.Get("ai_vmodel", "qwen-vl-max");
+			string vkey = Microsoft.Maui.Storage.Preferences.Get("ai_vkey", "");
+
+			System.Text.Json.Nodes.JsonArray content = new()
+			{
+				new System.Text.Json.Nodes.JsonObject
+				{
+					["type"] = "text",
+					["text"] = "这是彩票相关图片。请把里面的文字和号码原样抄出来；如果是开奖号码，按期号 + 号码列出。"
+				},
+				new System.Text.Json.Nodes.JsonObject
+				{
+					["type"] = "image_url",
+					["image_url"] = new System.Text.Json.Nodes.JsonObject { ["url"] = "data:" + mime + ";base64," + b64 }
+				}
+			};
+
+			System.Text.Json.Nodes.JsonObject body = new()
+			{
+				["model"] = model,
+				["messages"] = new System.Text.Json.Nodes.JsonArray
+				{
+					new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["content"] = content }
+				}
+			};
+
+			using HttpClient http = new() { Timeout = TimeSpan.FromSeconds(90) };
+			http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Bearer " + vkey);
+			using StringContent sc = new(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+			using HttpResponseMessage r = await http.PostAsync(baseUrl + "/chat/completions", sc);
+			string json = await r.Content.ReadAsStringAsync();
+			if (!r.IsSuccessStatusCode) return "视觉接口报错：" + json;
+			using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(json);
+			System.Text.Json.JsonElement msgs = doc.RootElement.GetProperty("choices")[0].GetProperty("message");
+			return msgs.TryGetProperty("content", out System.Text.Json.JsonElement c) ? (c.GetString() ?? "") : "";
+		}
+		catch (Exception ex)
+		{
+			return "视觉请求失败：" + ex.Message;
+		}
+	}
+
 	private async Task PickImageAsync()
 	{
 		try
@@ -817,6 +884,19 @@ public class AiPage : ContentPage
 			using (FileStream dst = File.Create(path))
 			{
 				await src.CopyToAsync(dst);
+			}
+
+			string vkey = Microsoft.Maui.Storage.Preferences.Get("ai_vkey", "");
+			if (!string.IsNullOrWhiteSpace(vkey))
+			{
+				AddBubble("assistant", "🖼 正在把图片发给视觉模型…");
+				string answer = await AskVisionAsync(path);
+				if (!string.IsNullOrEmpty(answer))
+				{
+					AddBubble("assistant", answer);
+					return;
+				}
+				AddBubble("assistant", "视觉模型没返回内容，改用本机识别。");
 			}
 
 			AddBubble("assistant", "🔍 正在识别图片文字…");
