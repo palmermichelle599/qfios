@@ -413,10 +413,6 @@ public class ScrapePage : ContentPage
 			{
 			}
 
-			List<string> detail = new()
-			{
-				"【合并数据明细（站点1 " + m1.Count + " 条，站点2 " + m2.Count + " 条，合计 " + all.Count + " 条）】"
-			};
 			foreach (var kv in all.OrderBy(x => x.Key, StringComparer.Ordinal))
 				detail.Add(kv.Value.qi > 0 ? "[" + kv.Key + "] (第" + kv.Value.qi + "期): " + kv.Value.v : "[" + kv.Key + "]: " + kv.Value.v);
 
@@ -425,7 +421,6 @@ public class ScrapePage : ContentPage
 				"\n🏆 统计结果 (共 " + all.Count + " 条)",
 				"统计结果:"
 			};
-			if (specialInfo.Length > 0) stats.Add(specialInfo);
 
 			Dictionary<char, int> cnt = new();
 			foreach (char c in rule.Universe) cnt[c] = 0;
@@ -462,12 +457,12 @@ public class ScrapePage : ContentPage
 				double diff = Math.Abs(it.prob - rule.TheoryPct);
 				stats.Add(it.z + " : " + it.prob.ToString("0.0") + "% (" + it.count + "次) | 距"
 					+ rule.TheoryPct.ToString("0.##") + "%差 " + diff.ToString("0.0") + "%"
-					+ (it.z == special ? " ★" : "") + (stars.Contains(it.z) ? " ⭐⭐⭐⭐⭐" : ""));
+					+ "" + (stars.Contains(it.z) ? " ⭐⭐⭐⭐⭐" : ""));
 			}
 			stats.Add("\n(总频次 " + cnt.Values.Sum() + " 次)");
 
 			string statsText = string.Join("\n", stats);
-			_last = string.Join("\n", detail) + "\n" + statsText;
+			_last = statsText;
 			try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_last); } catch { }
 
 			Log("\n" + new string('=', 18));
