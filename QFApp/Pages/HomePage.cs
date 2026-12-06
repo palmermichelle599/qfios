@@ -368,9 +368,10 @@ public class HomePage : ContentPage
 			WidthRequest = 50,
 			VerticalOptions = LayoutOptions.Center
 		});
-		for (int i = 0; i < 7; i++)
+		int ballCount = d1.BallCount > 0 ? d1.BallCount : 7;
+		for (int i = 0; i < ballCount; i++)
 		{
-			if (i == 6)
+			if (ballCount == 7 && i == 6)
 			{
 				// 特别号前加个 +，一眼看出是特码
 				line.Children.Add(new Label
@@ -382,7 +383,7 @@ public class HomePage : ContentPage
 					Margin = new Thickness(4, 0, 4, 0)
 				});
 			}
-			line.Children.Add(SmallBall(d1.Balls[i], i == 6));
+			line.Children.Add(SmallBall(d1.Balls[i], ballCount == 7 && i == 6));
 		}
 		_drawSlots.Children.Add(line);
 		_drawTitle.Text = string.Format("{0} · 最新 {1} · 总分 {2}",
