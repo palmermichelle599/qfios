@@ -1461,6 +1461,7 @@ internal static class W1Run
 				SizeOrder = ctx.SizeOrder,
 				Note = ctx.Note
 			};
+			XyProgress.Bump();
 			sb.Append(ChaXun(sub, mode));
 			if (p < end) sb.Append("\r\n");
 			blocks++;
@@ -1492,7 +1493,8 @@ internal static class W1Run
 		if (mode == DAI)
 		{
 			int mod = d.Mod;
-			while (mod <= (d.P.Left + d.P.Right + 1))
+			int spin2 = 0;
+			while (mod <= (d.P.Left + d.P.Right + 1) && spin2++ < 200)
 			{
 				if (d.P.Right > 0) d.P.Right--;
 				else if (d.P.Left > 0) d.P.Left--;
@@ -1517,6 +1519,7 @@ internal static class W1Run
 
 		foreach (W1F f in W1Kit.Formulas(d))
 		{
+			XyProgress.Bump();          // 可随时「停止」，同时给界面报进度
 			if (valid >= cap) break;
 			bool pass = W1Engine.Judge(d, f, d.P.Pos, mode);
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG2") == "1")
