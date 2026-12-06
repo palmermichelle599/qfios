@@ -242,9 +242,9 @@ public class VerifyPage : ContentPage
 	protected override async void OnAppearing()
 	{
 		base.OnAppearing();
-		if (DrawStore.Rows.Count == 0)
+		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current)
 		{
-			await DrawStore.LoadAsync(false);
+			await DrawStore.LoadAsync(true);
 		}
 		FillPeriods();
 		UpdateCount();
