@@ -286,8 +286,9 @@ public class ScrapePage : ContentPage
 					found.Add((0, m.Groups[1].Value.Trim(), m.Groups[2].Value));
 
 			bool any = false;
-			foreach ((int qi, string name, string v) in found)
+			foreach ((int qi, string name, string v0) in found)
 			{
+				string v = v0;
 				string nm = name.Trim('〖', '〗', '【', '】').Replace("八肖", "").Replace("八码", "").Trim();
 				if (nm.Length < 2) continue;
 				if (targetQi > 0 && qi != targetQi) continue;
