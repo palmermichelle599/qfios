@@ -78,5 +78,23 @@
 	<string>保存图片到相册时需要权限</string>
 	<key>NSCameraUsageDescription</key>
 	<string>拍照发给 AI 时需要访问相机</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>文本文件</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.plain-text</string>
+				<string>public.text</string>
+				<string>public.data</string>
+				<string>public.comma-separated-values-text</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
