@@ -185,7 +185,6 @@ public class HomePage : ContentPage
 			Spacing = 0,
 			Padding = new Thickness(0, 8, 0, 28)
 		};
-		root.Children.Add(Header());
 		root.Children.Add(DrawCard());
 
 		root.Children.Add(AiCard());
