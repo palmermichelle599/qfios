@@ -13,6 +13,7 @@ public sealed class DrawType
 	public string Asset = "";        // 例 "qf/q00011.txt"
 	public string Remote = "";       // 仓库里的原始文件
 	public string FetchUrl = "";     // 直连数据源（可选，需要转换的留空）
+	public bool IsCcPw;                // CC彩票网 JSON 接口
 	public bool IsKl8;                // 快乐8：官方接口返回 JSON
 	public bool IsCustom;              // 用户导入的彩种（Asset 是绝对路径）
 	/// <summary>期号偏移：显示期号 = 源期号 + 偏移（对齐网站上的期号）。</summary>
@@ -71,18 +72,18 @@ public static class DrawRepo
 		},
 		new DrawType
 		{
-			Name = "新加坡官",
-			Asset = "qf/q00017.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00017.txt",
-			FetchUrl = "https://wuweicb9.com/kj/CBSGHK1.txt",
-			PeriodOffset = 4143,
-		},
-		new DrawType
-		{
 			Name = "台湾官方",
 			Asset = "qf/q00018.txt",
 			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00018.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBTWHK1.txt",
+		},
+		new DrawType
+		{
+			Name = "CC澳5",
+			Asset = "qf/q00019.txt",
+			Remote = "",
+			FetchUrl = "https://cccpw.cc/api/result?cbid=CBMO5HK&page=1",
+			IsCcPw = true,
 		},
 	};
 
@@ -298,10 +299,10 @@ public static class DrawRepo
 
 		if (!string.IsNullOrEmpty(t.FetchUrl))
 		{
-			string raw = t.IsKl8 ? await DrawData.TryGetAsync(t.FetchUrl) : await DrawData.TryGetLatin1Async(t.FetchUrl);
+			string raw = (t.IsKl8 || t.IsCcPw) ? await DrawData.TryGetAsync(t.FetchUrl) : await DrawData.TryGetLatin1Async(t.FetchUrl);
 			if (!string.IsNullOrEmpty(raw))
 			{
-				text = t.IsKl8 ? DrawData.ConvertKl8(raw) : DrawData.ConvertXinAoMen(raw);
+				text = t.IsKl8 ? DrawData.ConvertKl8(raw) : (t.IsCcPw ? DrawData.ConvertCcCpw(raw) : DrawData.ConvertXinAoMen(raw));
 				src = raw.Length + " 字节直连";
 				if (string.IsNullOrEmpty(text)) src += "（转换失败）";
 			}
