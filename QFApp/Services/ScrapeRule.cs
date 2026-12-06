@@ -28,6 +28,11 @@ public sealed class ScrapeRule
 	/// <summary>统计用全集（如 12 生肖），空表示不统计</summary>
 	public string Universe { get; set; } = "";
 	public string StatsTitle { get; set; } = "";
+	/// <summary>true = 同一个人在不同期算不同条目（回溯抓取用）</summary>
+	public bool KeyByPeriod { get; set; }
+	/// <summary>理论命中率（四肖 33.33、三肖 25）</summary>
+	public double TheoryPct { get; set; } = 33.33;
+	public string TheoryLabel { get; set; } = "12选4";
 
 	[JsonIgnore]
 	public bool StatsZodiac => !string.IsNullOrEmpty(Universe);
@@ -95,7 +100,25 @@ public sealed class ScrapeRule
 				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 4,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
-				StatsTitle = "四肖出场概率"
+				StatsTitle = "四肖出场概率",
+				TheoryPct = 33.33,
+				TheoryLabel = "12选4"
+			},
+			new ScrapeRule
+			{
+				Name = "三肖回溯（48zl）",
+				Url = "https://48zl.net/article/show.aspx?id=2147466718",
+				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
+				ItemPattern = "(\\d+)\\s*期[\\s\\S]{0,80}?[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?三肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{3})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ItemPattern2 = "[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?三肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{3})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				StopKeyword = "轰动三省",
+				PeriodPattern = "(\\d+)\\s*期",
+				ValueLength = 3,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "三肖出场概率",
+				KeyByPeriod = true,
+				TheoryPct = 25.0,
+				TheoryLabel = "12选3"
 			}
 		};
 	}
