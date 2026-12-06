@@ -259,6 +259,34 @@ public static class FormulaLibrary
 		return "";
 	}
 
+	/// <summary>把公式库根目录里已有的 txt/xyk 按属性移进子文件夹。返回移动数量。</summary>
+	public static int OrganizeExisting()
+	{
+		int moved = 0;
+		try
+		{
+			if (!Directory.Exists(Dir)) return 0;
+			foreach (string f in Directory.GetFiles(Dir))
+			{
+				string ext = Path.GetExtension(f).ToLowerInvariant();
+				if (ext != ".txt" && ext != ".xyk") continue;
+				string text = "";
+				try { text = LoadText(f, out _); } catch { }
+				string folder = ClassFolder(text);
+				if (folder.Length == 0) continue;
+				string targetDir = Path.Combine(Dir, folder);
+				Directory.CreateDirectory(targetDir);
+				string target = Path.Combine(targetDir, Path.GetFileName(f));
+				if (File.Exists(target)) continue;
+				try { File.Move(f, target); moved++; } catch { }
+			}
+		}
+		catch
+		{
+		}
+		return moved;
+	}
+
 	/// <summary>把文本存进公式库（追加），返回实际路径。</summary>
 	public static string Save(string name, string text, bool append)
 	{
