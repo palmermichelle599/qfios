@@ -122,6 +122,33 @@ public static class DrawData
 	///   输出：YYYY-MM-DD 期号(3位) 号1..号7（两位、空格分隔）
 	/// 与 update-draw.yml 的转换逻辑一致。
 	/// </summary>
+	/// <summary>把福彩官方快乐8接口的 JSON 转成「日期 期号 20个号码」。</summary>
+	public static string ConvertKl8(string json)
+	{
+		try
+		{
+			using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(json);
+			if (!doc.RootElement.TryGetProperty("result", out System.Text.Json.JsonElement arr)) return "";
+			System.Text.StringBuilder sb = new();
+			foreach (System.Text.Json.JsonElement it in arr.EnumerateArray())
+			{
+				string code = it.TryGetProperty("code", out var c) ? c.GetString() : "";
+				string date = it.TryGetProperty("date", out var d) ? d.GetString() : "";
+				string red = it.TryGetProperty("red", out var r) ? r.GetString() : "";
+				if (code.Length < 4 || red.Length == 0) continue;
+				string day = date.Length >= 10 ? date.Substring(0, 10) : date;
+				string period = code.Substring(code.Length - 3);
+				string nums = red.Replace(',', ' ');
+				sb.Append(day).Append(' ').Append(period).Append(' ').Append(nums).Append('\n');
+			}
+			return sb.ToString();
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
 	public static string ConvertXinAoMen(string raw)
 	{
 		if (string.IsNullOrEmpty(raw)) return null;
