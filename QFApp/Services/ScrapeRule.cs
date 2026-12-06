@@ -120,6 +120,22 @@ public sealed class ScrapeRule
 				TheoryPct = 25.0,
 				TheoryLabel = "12选3"
 			}
+			,
+			new ScrapeRule
+			{
+				Name = "八肖收割机（48kj）",
+				Url = "https://48kj.vip/list.aspx?id=77",
+				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
+				ItemPattern = "([\\u4e00-\\u9fa5A-Za-z0-9]{2,8})\\s*(?:八肖|八码|八肖中特)?\\s*[:：]\\s*[〖【]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪\\s、，,]{4,60})[\\]】〗]?",
+				ItemPattern2 = "",
+				StopKeyword = "一夜秋风",
+				PeriodPattern = "(\\d+)\\s*期",
+				ValueLength = 8,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "八肖出场概率",
+				TheoryPct = 66.67,
+				TheoryLabel = "12选8"
+			}
 		};
 	}
 }
