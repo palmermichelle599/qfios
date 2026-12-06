@@ -1493,8 +1493,7 @@ internal static class W1Run
 		if (mode == DAI)
 		{
 			int mod = d.Mod;
-			int spin2 = 0;
-			while (mod <= (d.P.Left + d.P.Right + 1) && spin2++ < 200)
+			while (mod <= (d.P.Left + d.P.Right + 1))
 			{
 				if (d.P.Right > 0) d.P.Right--;
 				else if (d.P.Left > 0) d.P.Left--;
