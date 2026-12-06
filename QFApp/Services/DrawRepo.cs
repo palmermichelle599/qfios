@@ -14,6 +14,7 @@ public sealed class DrawType
 	public string Remote = "";       // 仓库里的原始文件
 	public string FetchUrl = "";     // 直连数据源（可选，需要转换的留空）
 	public bool IsKl8;                // 快乐8：官方接口返回 JSON
+	public bool IsCustom;              // 用户导入的彩种（Asset 是绝对路径）
 
 	/// <summary>本地缓存文件名。</summary>
 	public string CacheName
@@ -28,7 +29,7 @@ public sealed class DrawType
 /// </summary>
 public static class DrawRepo
 {
-	public static readonly DrawType[] Types =
+	public static readonly List<DrawType> Types = new List<DrawType>
 	{
 		new DrawType
 		{
@@ -45,6 +46,59 @@ public static class DrawRepo
 			FetchUrl = DrawData.SourceXiangGang,
 		},
 	};
+
+	private static string CustomFile
+	{
+		get
+		{
+			string dir = Microsoft.Maui.Storage.FileSystem.AppDataDirectory;
+			Directory.CreateDirectory(dir);
+			return Path.Combine(dir, "custom_types.json");
+		}
+	}
+
+	/// <summary>把用户导入的彩种登记进来（并持久化）。</summary>
+	public static DrawType AddCustom(string name, string filePath)
+	{
+		DrawType t = new DrawType { Name = name, Asset = filePath, IsCustom = true };
+		Types.Add(t);
+		SaveCustom();
+		return t;
+	}
+
+	private static void SaveCustom()
+	{
+		try
+		{
+			List<string[]> list = new List<string[]>();
+			foreach (DrawType t in Types) if (t.IsCustom) list.Add(new[] { t.Name, t.Asset });
+			File.WriteAllText(CustomFile, System.Text.Json.JsonSerializer.Serialize(list));
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>启动时恢复用户导入的彩种。</summary>
+	public static void LoadCustom()
+	{
+		try
+		{
+			string f = CustomFile;
+			if (!File.Exists(f)) return;
+			List<string[]> list = System.Text.Json.JsonSerializer.Deserialize<List<string[]>>(File.ReadAllText(f));
+			if (list == null) return;
+			foreach (string[] it in list)
+			{
+				if (it == null || it.Length < 2) continue;
+				if (File.Exists(it[1]) && !Types.Exists(x => x.Name == it[0]))
+					Types.Add(new DrawType { Name = it[0], Asset = it[1], IsCustom = true });
+			}
+		}
+		catch
+		{
+		}
+	}
 
 	/// <summary>当前彩种下标。</summary>
 	public static int Current;
@@ -96,6 +150,10 @@ public static class DrawRepo
 	public static async Task<string> LoadAsync()
 	{
 		DrawType t = Cur;
+		if (t != null && t.IsCustom && File.Exists(t.Asset))
+		{
+			try { return await File.ReadAllTextAsync(t.Asset); } catch { }
+		}
 		try
 		{
 			string p = LocalPath(t);
