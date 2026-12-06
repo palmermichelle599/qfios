@@ -243,36 +243,11 @@ public class ScrapePage : ContentPage
 		Regex qiPat = string.IsNullOrEmpty(rule.PeriodPattern) ? null : new(rule.PeriodPattern);
 
 		List<string> queue = new();
-
-		void Collect(string htmlText)
+		foreach (Match m in listPat.Matches(page))
 		{
-			foreach (Match m in listPat.Matches(htmlText))
-			{
-				string full = new Uri(new Uri(startUrl), WebUtility.HtmlDecode(m.Groups[1].Value)).ToString();
-				if (!queue.Contains(full)) queue.Add(full);
-			}
+			string full = new Uri(new Uri(startUrl), WebUtility.HtmlDecode(m.Groups[1].Value)).ToString();
+			if (!queue.Contains(full)) queue.Add(full);
 		}
-
-		Collect(page);
-
-		// 列表翻页：规则给了模板就按 {0} 逐页抓
-		if (!string.IsNullOrEmpty(rule.ListNext))
-		{
-			int empty = 0;
-			for (int pg = 2; pg <= Math.Max(2, rule.ListMaxPages); pg++)
-			{
-				string listUrl = rule.ListNext.Replace("{0}", pg.ToString());
-				string html = await FetchAsync(listUrl);
-				if (html == null) { empty++; if (empty >= 2) break; continue; }
-				int before = queue.Count;
-				Collect(html);
-				if (queue.Count == before) { empty++; if (empty >= 2) { Log("列表翻到底了（第 " + pg + " 页没有新文章）"); break; } }
-				else empty = 0;
-				await Task.Delay(120, _cts.Token);
-			}
-			Log("列表共 " + queue.Count + " 篇文章");
-		}
-
 		if (queue.Count == 0) queue.Add(startUrl);
 
 		HashSet<string> visited = new();
