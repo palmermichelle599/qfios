@@ -40,29 +40,13 @@ public class PlanPage : ContentPage
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[4];
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
-	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 4, IsVisible = false };
-	private readonly Picker _dType = new Picker { Title = "步骤类型", HeightRequest = 32, FontSize = 12 };
-	private readonly Picker _dAct = new Picker { Title = "步骤", HeightRequest = 32, FontSize = 12 };
-	private readonly Entry _dNum1 = new Entry { Text = "0", Keyboard = Keyboard.Numeric, HeightRequest = 32, FontSize = 12 };
-	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric, HeightRequest = 32, FontSize = 12 };
-	private readonly Picker _dTiqu = new Picker { Title = "结果提取", HeightRequest = 32, FontSize = 12 };
-	private readonly Picker _dSubmit = new Picker { Title = "上交方式", HeightRequest = 32, FontSize = 12 };
-	// 文本参数：.fan 里 260 字节的字符串槽（step.PosPathfile 指向），后期处理类的组合条件就存这儿
-	private readonly Editor _dParamText = new Editor
-	{
-		HeightRequest = 56,
-		FontSize = 12,
-		Placeholder = "组合条件，例如：近期定位出最多=30",
-		BackgroundColor = Colors.White
-	};
-	private int _paramSlot = -1;      // 当前步骤的字符串槽号，<=0 表示这步没有文本参数
-	private bool _paramUtf8;          // 原槽是 UTF-8 还是 GBK，写回时保持一致
-
-	// 窗口设置（setValues 55 项）：选中步骤后在下方直接展开编辑
-	private readonly VerticalStackLayout _svPanel = new VerticalStackLayout { Spacing = 4, IsVisible = false };
-	private readonly Label _svTitle = new Label { FontSize = 13, TextColor = TitleColor, FontAttributes = FontAttributes.Bold };
-	private readonly List<Entry> _svEntries = new List<Entry>();
-	private int _svSlot = -1;
+	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
+	private readonly Picker _dType = new Picker { Title = "步骤类型" };
+	private readonly Picker _dAct = new Picker { Title = "步骤" };
+	private readonly Entry _dNum1 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
+	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
+	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
+	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
 	private string[] _makeNames = new string[0];
 	private byte[] _copiedStep;
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
@@ -73,9 +57,6 @@ public class PlanPage : ContentPage
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private Border _listBox;
 	private int _sel = -1;
-	// 回填表单期间为 true：任何 SelectedIndexChanged/TextChanged 都不许回写步骤，
-	// 否则 FillActs 里的 SelectedIndex=0 会把动作码改成第 1 项（数据中心组合处理 → 设置写测试暂存器）
-	private bool _filling;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
 	private readonly Entry _opTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
@@ -83,16 +64,12 @@ public class PlanPage : ContentPage
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
 	private readonly CheckBox _opDetail = new CheckBox { IsChecked = true };
 	private Button _execBtn;
-	private Button _designRunBtn;
-	private Button _tabRunBtn;
-	private readonly Entry _designTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60, FontSize = 13 };
 	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
 	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
 	private IDispatcherTimer _progTimer;
 	private bool _running;
-	private Button _pauseBtn;
 	private System.Threading.CancellationTokenSource _cts;
 
 	private void StopRun()
@@ -103,10 +80,6 @@ public class PlanPage : ContentPage
 		try { XyProgress.RequestCancel(); } catch { }
 		_running = false;
 		if (_execBtn != null) _execBtn.Text = "执行";
-		if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
-		if (_tabRunBtn != null) _tabRunBtn.Text = "▶ 执行";
-		if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
-		if (_tabRunBtn != null) _tabRunBtn.Text = "▶ 执行";
 		_busy.IsRunning = false;
 		_busy.IsVisible = false;
 		_progress.IsVisible = false;
@@ -124,20 +97,7 @@ public class PlanPage : ContentPage
 		{
 			_progTimer = Dispatcher.CreateTimer();
 			_progTimer.Interval = TimeSpan.FromMilliseconds(400);
-			_progTimer.Tick += delegate
-			{
-				int total = XyProgress.Total;
-				long done = XyProgress.Count;
-				string body = total > 0
-					? ("计算中… " + done.ToString("N0") + "/" + total + " 组合" + (XyProgress.Paused ? "（已暂停）" : ""))
-					: XyProgress.Line(start);
-				_progText.Text = body;
-				if (total > 0 && done >= 0)
-				{
-					double frac = Math.Min(1.0, (double)done / total);
-					if (frac > _progress.Progress) _progress.Progress = frac;
-				}
-			};
+			_progTimer.Tick += delegate { _progText.Text = XyProgress.Line(start); };
 			_progTimer.Start();
 		}
 		catch
@@ -185,7 +145,7 @@ public class PlanPage : ContentPage
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 320 });
+		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 270 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
 
@@ -209,26 +169,6 @@ public class PlanPage : ContentPage
 			_tabs[i] = b;
 			tabBar.Add(b, i, 0);
 		}
-		// 常驻「执行」：不管在哪个 tab 都能直接跑，不用滚到页面底部
-		tabBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Button tabRun = new Button
-		{
-			Text = "▶ 执行",
-			FontSize = 12,
-			HeightRequest = 38,
-			CornerRadius = 0,
-			WidthRequest = 76,
-			BackgroundColor = Color.FromArgb("#2F6BFF"),
-			TextColor = Colors.White
-		};
-		_tabRunBtn = tabRun;
-		tabRun.Clicked += delegate
-		{
-			if (_current == null) return;
-			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
-			_ = RunAsync(f, _opTerms.Text);
-		};
-		tabBar.Add(tabRun, tabNames.Length, 0);
 		root.Children.Add(tabBar);
 
 		// 管理：面包屑 + 图标
@@ -376,7 +316,7 @@ public class PlanPage : ContentPage
 			Margin = new Thickness(0, 30, 0, 0)
 		};
 		_ops.Children.Add(_emptyHint);
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 900 });
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 460 });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
@@ -406,7 +346,7 @@ public class PlanPage : ContentPage
 	protected override async void OnAppearing()
 	{
 		base.OnAppearing();
-		if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
+		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 		_opPeriod.Items.Clear();
 		List<Draw> rows = DrawStore.Rows;
 		if (rows.Count > 0)
@@ -504,158 +444,29 @@ public class PlanPage : ContentPage
 
 		_infoPanel.Children.Add(new Label { Text = "步骤详情", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 8, 0, 0) });
 
-		// 列顺序照桌面版：层级/窗口/工作类型/参数1/参数2/结果提取/上交/文本参数/状态/详情
-		// 手机放不下 10 列，所以整表放进横向 ScrollView 里
 		Grid head = new Grid { ColumnSpacing = 6 };
-		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2", "结果提取", "上交", "文本参数", "状态", "详情" };
-		double[] widths = { 40, 46, 128, 46, 46, 86, 56, 150, 44, 46 };
+		string[] cols = { "层级", "窗口", "工作类型", "参数1", "参数2" };
+		double[] widths = { 46, 96, 130, 52, 52 };
 		for (int i = 0; i < cols.Length; i++)
 		{
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[i] });
 			head.Add(new Label { Text = cols[i], FontSize = 11, TextColor = SubColor }, i, 0);
 		}
-
-		VerticalStackLayout table = new VerticalStackLayout { Spacing = 0 };
-		table.Add(head);
-		table.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#DDE4EC") });
-
-		XyFanScheme infoScheme = null;
-		try
-		{
-			if (!string.IsNullOrEmpty(_currentPath)) infoScheme = XyFanScheme.Load(_currentPath);
-		}
-		catch (Exception) { }
-
-		// 层级 = 在步骤树里的深度（桌面版口径：0,1,1,1,1），不是行号
-		Dictionary<int, int> depthOf = new Dictionary<int, int>();
-		try
-		{
-			if (infoScheme != null && infoScheme.Root != null) FillDepth(infoScheme.Root, 0, depthOf);
-		}
-		catch (Exception) { }
+		_infoPanel.Children.Add(head);
 
 		for (int i = 0; i < _current.Steps.Count; i++)
 		{
 			FanFile.Step st = _current.Steps[i];
-			int captured = i;
-			int rm = st.Params.Length > 2 ? st.Params[2] : 0;
-			int rs = st.Params.Length > 3 ? st.Params[3] : 0;
-			string rmName = (rm >= 0 && rm < MakeNames.Length) ? MakeNames[rm] : rm.ToString();
-			string rsName = rs == 0 ? "交父" : ("暂存" + rs);
-			string paramText = "";
-			bool hasDetail = false;
-			try
-			{
-				if (infoScheme != null && infoScheme.Flat != null && i < infoScheme.Flat.Count)
-				{
-					XyFanStep fs = infoScheme.Flat[i];
-					hasDetail = fs.PosXySetValue > 0 || fs.PosCanshu > 0;
-					if (fs.PosPathfile > 0 && fs.PosPathfile < infoScheme.Strings.Count)
-						paramText = infoScheme.Strings[fs.PosPathfile] ?? "";
-				}
-			}
-			catch (Exception) { }
-
-			Grid row = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 5) };
+			Grid row = new Grid { ColumnSpacing = 6 };
 			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
-			row.Add(new Label { Text = (depthOf.TryGetValue(i, out int dep0) ? dep0 : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
-			row.Add(new Label { Text = st.ClassName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 1, 0);
-			// 带上动作码数字：跨版本对比时能一眼看出读到的 Act 是否一致
-			row.Add(new Label { Text = st.ActionName + " (" + st.Act + ")", FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 2, 0);
+			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
+			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
+			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
 			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
 			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
-			row.Add(new Label { Text = rmName, FontSize = 10.5, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 5, 0);
-			row.Add(new Label { Text = rsName, FontSize = 10.5, TextColor = TitleColor }, 6, 0);
-			row.Add(new Label { Text = paramText, FontSize = 10.5, TextColor = SubColor, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }, 7, 0);
-			row.Add(new Label { Text = "✅", FontSize = 11, TextColor = Color.FromArgb("#2E9E7B") }, 8, 0);
-			row.Add(new Label { Text = hasDetail ? "ⓘ" : "", FontSize = 12, TextColor = Color.FromArgb("#2F6BFF") }, 9, 0);
-			TapGestureRecognizer tap = new TapGestureRecognizer();
-			tap.Tapped += delegate { ShowStepDetailDialog(captured); };
-			row.GestureRecognizers.Add(tap);
-			table.Add(row);
-			table.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+			_infoPanel.Children.Add(row);
+			_infoPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
-		_infoPanel.Children.Add(new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = table, HorizontalScrollBarVisibility = ScrollBarVisibility.Never });
-	}
-
-	// 结果提取 15 项（桌面版文字），BuildDesign 与信息页共用
-	private static readonly string[] MakeNames =
-	{
-		"不提取", "结果综合", "取百分比综合", "取最低位", "取最高位", "取两头",
-		"取非最低位", "取非最高位", "取非两头", "取定位", "取绝对定位",
-		"取最低位(只一项)", "取最高位(只一项)", "取次数", "直送数据中心"
-	};
-
-	// 窗口设置快照（XIAZHU 的 55 个字段）名字，照桌面版「窗口设置快照」的顺序
-	private static readonly string[] SetValueNames =
-	{
-		"球序", "方向", "级别", "属性", "排除相同", "排除期数", "项数", "数字项",
-		"显示模式", "码次", "期次", "日期行", "历史分析", "输出", "保存格式", "默认值",
-		"保存开关", "显码次", "无连中", "强制参数", "过滤", "对错1", "连对1", "对错2",
-		"连对2", "对错3", "连对3", "对错4", "连对4", "对错5", "连对5", "对错6",
-		"连对6", "右界", "期数1", "期数2", "期数3", "期数4", "期数5", "期数6",
-		"期数7", "期数8", "期数9", "期数10", "期数11", "期数12", "左界", "[47]",
-		"[48]", "[49]", "[50]", "保留", "[52]", "[53]", "[54]"
-	};
-
-	/// <summary>点「查看」：打开步骤详情页（基本参数 / 窗口设置快照 / 查询参数）。</summary>
-	private async void ShowStepDetailDialog(int index)
-	{
-		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
-		if (index < 0 || index >= _current.Steps.Count) return;
-		FanFile.Step st = _current.Steps[index];
-		List<KeyValuePair<string, string>> basic = new List<KeyValuePair<string, string>>();
-		basic.Add(new KeyValuePair<string, string>("窗口", st.Sub.ToString()));
-		basic.Add(new KeyValuePair<string, string>("工作类型", st.Act.ToString()));
-		basic.Add(new KeyValuePair<string, string>("数字参数1", (st.Params.Length > 0 ? st.Params[0] : 0).ToString()));
-		basic.Add(new KeyValuePair<string, string>("数字参数2", (st.Params.Length > 1 ? st.Params[1] : 0).ToString()));
-		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
-		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
-		basic.Add(new KeyValuePair<string, string>("结果提取", (rm >= 0 && rm < MakeNames.Length) ? MakeNames[rm] : rm.ToString()));
-		basic.Add(new KeyValuePair<string, string>("上交方式", rs == 0 ? "交父步骤" : ("暂存器" + rs)));
-
-		List<KeyValuePair<string, long>> snap = new List<KeyValuePair<string, long>>();
-		List<int> pvals = new List<int>();
-		int pbytes = 0;
-		try
-		{
-			XyFanScheme sc = XyFanScheme.Load(_currentPath);
-			if (sc != null && sc.Flat != null && index < sc.Flat.Count)
-			{
-				XyFanStep fs = sc.Flat[index];
-				basic.Add(new KeyValuePair<string, string>("有详细参数", fs.HasXiangxi != 0 ? "是" : "否"));
-				basic.Add(new KeyValuePair<string, string>("有效性", fs.ValidStep == 2 ? "有效" : ("无效(" + fs.ValidStep + ")")));
-				basic.Add(new KeyValuePair<string, string>("设置组号", fs.PosXySetValue > 0 ? ("#" + fs.PosXySetValue) : "无"));
-				if (fs.PosXySetValue > 0 && fs.PosXySetValue < sc.SetValues.Count)
-				{
-					long[] f = sc.SetValues[fs.PosXySetValue].F;
-					for (int i = 0; i < SetValueNames.Length && i < f.Length; i++)
-						snap.Add(new KeyValuePair<string, long>(SetValueNames[i], f[i]));
-				}
-				if (fs.PosCanshu > 0 && fs.PosCanshu < sc.Params.Count)
-				{
-					byte[] raw = sc.Params[fs.PosCanshu];
-					pbytes = raw.Length;
-					int n = raw.Length / 4;
-					for (int i = 0; i < n; i++)
-					{
-						int v = BitConverter.ToInt32(raw, i * 4);
-						if (v != 0) pvals.Add(v);
-					}
-				}
-			}
-		}
-		catch (Exception) { }
-
-		await Navigation.PushModalAsync(new StepDetailPage(st.ClassName + "." + st.ActionName, basic, snap, pvals, pbytes));
-	}
-
-	private static void FillDepth(XyFanStep s, int d, Dictionary<int, int> dep)
-	{
-		if (s == null || d > 40) return;
-		dep[s.Index] = d;
-		FillDepth(s.LChild, d + 1, dep);
-		FillDepth(s.RChild, d, dep);
 	}
 
 	private void InfoRow(string key, string val)
@@ -673,7 +484,12 @@ public class PlanPage : ContentPage
 		_dType.SelectedIndexChanged += delegate { FillActs(); };
 
 		// 结果提取：原版下拉的 15 项（与桌面版文字一致）
-		_makeNames = MakeNames;
+		_makeNames = new[]
+		{
+			"不提取", "结果综合", "取百分比综合", "取最低位", "取最高位", "取两头",
+			"取非最低位", "取非最高位", "取非两头", "取定位", "取绝对定位",
+			"取最低位(只一项)", "取最高位(只一项)", "取次数", "直送数据中心"
+		};
 		foreach (string n in _makeNames) _dTiqu.Items.Add(n);
 		_dTiqu.SelectedIndex = 0;
 
@@ -682,26 +498,24 @@ public class PlanPage : ContentPage
 		for (int k = 1; k <= 11; k++) _dSubmit.Items.Add("添加暂存器" + k);
 		_dSubmit.SelectedIndex = 0;
 
-		_design.Children.Add(FRow(F("步骤类型", _dType), F("步骤", _dAct)));
+		_design.Children.Add(F("步骤类型", _dType));
+		_design.Children.Add(F("步骤", _dAct));
 
-		Grid nums = new Grid { ColumnSpacing = 10 };
+		Grid nums = new Grid { ColumnSpacing = 6 };
 		nums.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		nums.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		nums.Add(F("数字参数1", _dNum1), 0, 0);
 		nums.Add(F("数字参数2", _dNum2), 1, 0);
 		_design.Children.Add(nums);
 
-		_design.Children.Add(new Label { Text = "文本参数", FontSize = 11, TextColor = SubColor, Margin = new Thickness(0, 4, 0, 0) });
-		_design.Children.Add(_dParamText);
-		_design.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#DCE3EA"), Margin = new Thickness(0, 0, 0, 2) });
+		_design.Children.Add(new Label { Text = "文本参数", FontSize = 14, TextColor = TitleColor, Margin = new Thickness(0, 6, 0, 0) });
 
-		Grid txt = new Grid { ColumnSpacing = 10 };
+		Grid txt = new Grid { ColumnSpacing = 6 };
 		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		txt.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		txt.Add(F("结果提取", _dTiqu), 0, 0);
 		txt.Add(F("上交方式", _dSubmit), 1, 0);
 		_design.Children.Add(txt);
-
 
 		Button addChild = new Button
 		{
@@ -714,7 +528,7 @@ public class PlanPage : ContentPage
 			BackgroundColor = Colors.White,
 			TextColor = Color.FromArgb("#2F6BFF")
 		};
-		addChild.Clicked += delegate { ApplyDesign(); AddChildStep(); };
+		addChild.Clicked += delegate { AddChildStep(); };
 		_design.Children.Add(addChild);
 		Button saveStep = new Button
 		{
@@ -727,64 +541,8 @@ public class PlanPage : ContentPage
 			BackgroundColor = Color.FromArgb("#2F6BFF"),
 			TextColor = Colors.White
 		};
-		saveStep.Clicked += delegate { ApplyDesign(); SaveStep(); };
+		saveStep.Clicked += delegate { SaveStep(); };
 		_design.Children.Add(saveStep);
-
-		// 执行条：设计页直接能跑，不用再切到「运算」tab
-		Grid runBar = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
-		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		runBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		runBar.Add(new Label { Text = "期数", FontSize = 13, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
-		runBar.Add(_designTerms, 1, 0);
-		Button pauseBtn = new Button
-		{
-			Text = "⏸ 暂停",
-			FontSize = 12,
-			CornerRadius = 16,
-			HeightRequest = 34,
-			WidthRequest = 92,
-			BackgroundColor = Color.FromArgb("#FFF3E0"),
-			TextColor = Color.FromArgb("#B26A00"),
-			IsVisible = false
-		};
-		_pauseBtn = pauseBtn;
-		pauseBtn.Clicked += delegate
-		{
-			if (XyProgress.Paused)
-			{
-				XyProgress.Resume();
-				pauseBtn.Text = "⏸ 暂停";
-				pauseBtn.BackgroundColor = Color.FromArgb("#FFF3E0");
-			}
-			else
-			{
-				XyProgress.Pause();
-				pauseBtn.Text = "▶ 继续";
-				pauseBtn.BackgroundColor = Color.FromArgb("#E8F5E9");
-			}
-		};
-
-		Button runNow = new Button
-		{
-			Text = "▶ 执行方案",
-			FontSize = 13,
-			CornerRadius = 18,
-			HeightRequest = 40,
-			WidthRequest = 140,
-			BackgroundColor = Color.FromArgb("#2F6BFF"),
-			TextColor = Colors.White
-		};
-		_designRunBtn = runNow;
-		runNow.Clicked += delegate
-		{
-			if (_running) { StopRun(); return; }
-			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
-			_ = RunAsync(f, _designTerms.Text);
-		};
-		runBar.Add(runNow, 2, 0);
-		_design.Children.Add(runBar);
-
 
 		_design.Children.Add(new Label
 		{
@@ -793,10 +551,11 @@ public class PlanPage : ContentPage
 			TextColor = SubColor
 		});
 
-		// 注意：这里不再自动 ApplyDesign。
-		// 下拉框/输入框在「回填」和「用户随手开关页面」时都会触发 Changed，
-		// 以前只要碰一下就把表单当前值写回步骤参数——结果提取被写成 0（不提取）、
-		// 动作码被写成第 1 项。现在改成只在「保存修改」「添子步骤」时显式写回。
+		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
+		_dNum1.TextChanged += delegate { ApplyDesign(); };
+		_dNum2.TextChanged += delegate { ApplyDesign(); };
+		_dTiqu.SelectedIndexChanged += delegate { ApplyDesign(); };
+		_dSubmit.SelectedIndexChanged += delegate { ApplyDesign(); };
 	}
 
 	private void FillActs()
@@ -830,9 +589,6 @@ public class PlanPage : ContentPage
 		_sel = index;
 		FanFile.Step st = _current.Steps[index];
 
-		_filling = true;
-		try
-		{
 		BuildDesign();
 		SwitchTab(1);
 
@@ -856,198 +612,7 @@ public class PlanPage : ContentPage
 		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
 		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
 		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
-		}
-		finally
-		{
-			_filling = false;
-		}
-		LoadParamEditor(index);
-		// 窗口设置不在设计页展开（用户要求）：要看/改走「信息 → 查看」里的快照
 		HighlightFlow(index);
-	}
-
-	/// <summary>
-	/// 把这一步所属的那组「窗口设置」（.fan 里 XIAZHU 那 220 字节）摊到下面直接编辑。
-	/// 这样改方案不用再跳到对应窗口页：选中步骤 → 下面就是它窗口的全部参数。
-	/// </summary>
-	private void LoadWindowSettings(int index)
-	{
-		_svSlot = -1;
-		_svEntries.Clear();
-		_svPanel.Children.Clear();
-		_svPanel.IsVisible = false;
-		_svTitle.Text = "";
-		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
-		try
-		{
-			XyFanScheme sc = XyFanScheme.Load(_currentPath);
-			if (sc == null || sc.Flat == null || index < 0 || index >= sc.Flat.Count) return;
-			XyFanStep fs = sc.Flat[index];
-			// 查询步骤自己的 m_iPosXySetValue 是 0（没有独立设置组），
-			// 它运行时用的是前面「公式查询窗口设置」那一步的设置 —— 这里沿同一个逻辑往上找，
-			// 否则点「返回设置」后面板是空的/默认值，看着像没生效。
-			int slot = fs.PosXySetValue;
-			bool inherited = false;
-			if (slot <= 0 || slot >= sc.SetValues.Count)
-			{
-				for (int k = index - 1; k >= 0; k--)
-				{
-					int ps = sc.Flat[k].PosXySetValue;
-					if (ps > 0 && ps < sc.SetValues.Count) { slot = ps; inherited = true; break; }
-				}
-			}
-			if (slot <= 0 || slot >= sc.SetValues.Count) return;
-			_svSlot = slot;
-			long[] f = sc.SetValues[_svSlot].F;
-			_svTitle.Text = inherited
-				? ("窗口设置（继承自设置#" + _svSlot + "）")
-				: ("窗口设置（设置#" + _svSlot + "）");
-			Grid row = null;
-			for (int i = 0; i < SetValueNames.Length && i < f.Length; i++)
-			{
-				if (i % 2 == 0)
-				{
-					row = new Grid { ColumnSpacing = 6 };
-					row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-					row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-					_svPanel.Children.Add(row);
-				}
-				VerticalStackLayout cell = new VerticalStackLayout { Spacing = 0 };
-				cell.Add(new Label { Text = SetValueNames[i], FontSize = 10, TextColor = SubColor });
-				Entry e = new Entry
-				{
-					Text = f[i].ToString(),
-					FontSize = 12,
-					Keyboard = Keyboard.Numeric,
-					HeightRequest = 34,
-					BackgroundColor = Colors.White
-				};
-				_svEntries.Add(e);
-				cell.Add(e);
-				row.Add(cell, i % 2, 0);
-			}
-			_svPanel.IsVisible = true;
-		}
-		catch (Exception)
-		{
-		}
-	}
-
-	/// <summary>把编辑框里的 55 个值写回该设置组（只改这 220 字节）。</summary>
-	private void SaveWindowSettings()
-	{
-		if (_svSlot <= 0 || string.IsNullOrEmpty(_currentPath)) return;
-		byte[] data = File.ReadAllBytes(_currentPath);
-		if (data.Length < 80) return;
-		int setOff = BitConverter.ToInt32(data, 36);      // anHead[9]
-		int p = setOff + _svSlot * 220;
-		if (setOff <= 0 || p < 0 || p + 220 > data.Length) return;
-		for (int i = 0; i < _svEntries.Count && i < 55; i++)
-		{
-			int v;
-			if (!int.TryParse((_svEntries[i].Text ?? "").Trim(), out v)) v = 0;
-			Array.Copy(BitConverter.GetBytes(v), 0, data, p + i * 4, 4);
-		}
-		File.WriteAllBytes(_currentPath, data);
-	}
-
-	/// <summary>
-	/// 把这一步的「文本参数」读进编辑框。
-	/// 源码里它是 .fan 字符串表里的一格（260 字节 C 字符串），步骤用 m_iPosPathfile 指过去
-	/// （HandleFangangTiaojianIn9 的 ParamText 读的就是这根）。
-	/// </summary>
-	private void LoadParamEditor(int index)
-	{
-		_paramSlot = -1;
-		_paramUtf8 = false;
-		_dParamText.Text = "";
-		if (_current == null || string.IsNullOrEmpty(_currentPath)) return;
-		try
-		{
-			XyFanScheme sc = XyFanScheme.Load(_currentPath);
-			if (sc == null || sc.Flat == null || index < 0 || index >= sc.Flat.Count) return;
-			XyFanStep st = sc.Flat[index];
-			if (st.PosPathfile <= 0 || st.PosPathfile >= sc.Strings.Count) return;
-			byte[] raw = ReadStringSlot(st.PosPathfile);
-			if (raw == null) return;
-			_paramSlot = st.PosPathfile;
-			_paramUtf8 = LooksUtf8(raw);
-			_dParamText.Text = XyFanText.DecodeText(raw);
-		}
-		catch (Exception)
-		{
-		}
-	}
-
-	/// <summary>读 .fan 里第 slot 个字符串槽（260 字节，遇到 0 截断）。</summary>
-	private byte[] ReadStringSlot(int slot)
-	{
-		byte[] data = File.ReadAllBytes(_currentPath);
-		if (data.Length < 80) return null;
-		int strOff = BitConverter.ToInt32(data, 20);      // anHead[5]
-		int p = strOff + slot * 260;
-		if (strOff <= 0 || p < 0 || p + 260 > data.Length) return null;
-		int n = 0;
-		while (n < 260 && data[p + n] != 0) n++;
-		byte[] raw = new byte[n];
-		Array.Copy(data, p, raw, 0, n);
-		return raw;
-	}
-
-	/// <summary>判断原槽是不是 UTF-8（老方案是 GBK，新导出的可能是 UTF-8，写回要跟着走）。</summary>
-	private static bool LooksUtf8(byte[] raw)
-	{
-		if (raw == null || raw.Length == 0) return true;
-		bool high = false;
-		for (int i = 0; i < raw.Length; i++) if (raw[i] >= 0x80) { high = true; break; }
-		if (!high) return true;
-		try
-		{
-			new UTF8Encoding(false, true).GetString(raw);
-			return true;
-		}
-		catch (Exception)
-		{
-			return false;
-		}
-	}
-
-	private static Encoding GbkEnc()
-	{
-		try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch (Exception) { }
-		try { return Encoding.GetEncoding(936); } catch (Exception) { return Encoding.UTF8; }
-	}
-
-	/// <summary>把编辑框内容写回那个字符串槽：只改这 260 字节，其余字节原样；写前留 .bak。</summary>
-	private bool SaveParamText()
-	{
-		if (_paramSlot <= 0 || string.IsNullOrEmpty(_currentPath)) return true;
-		string text = (_dParamText.Text ?? "").Trim();
-		byte[] data = File.ReadAllBytes(_currentPath);
-		if (data.Length < 80) return true;
-		int strOff = BitConverter.ToInt32(data, 20);
-		int p = strOff + _paramSlot * 260;
-		if (strOff <= 0 || p < 0 || p + 260 > data.Length) return true;
-
-		byte[] bytes;
-		try
-		{
-			bytes = (_paramUtf8 ? new UTF8Encoding(false) : GbkEnc()).GetBytes(text);
-		}
-		catch (Exception)
-		{
-			bytes = Encoding.UTF8.GetBytes(text);
-		}
-		if (bytes.Length > 259)
-		{
-			Array.Resize(ref bytes, 259);
-			_ = DisplayAlert("提示", "文本参数超过 259 字节，已截断保存。", "好");
-		}
-		File.WriteAllBytes(_currentPath + ".bak", data);
-		Array.Clear(data, p, 260);
-		Array.Copy(bytes, 0, data, p, bytes.Length);
-		File.WriteAllBytes(_currentPath, data);
-		return true;
 	}
 
 	/// <summary>流程表里把当前步骤整行上蓝色（无效步骤保持红字），方便一眼看出在改哪一步。</summary>
@@ -1067,7 +632,6 @@ public class PlanPage : ContentPage
 
 	private void ApplyDesign()
 	{
-		if (_filling) return;
 		if (_current == null || _sel < 0 || _sel >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[_sel];
 
@@ -1094,39 +658,8 @@ public class PlanPage : ContentPage
 		}
 		try
 		{
-			byte[] before = File.ReadAllBytes(_currentPath);
-			string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-			File.WriteAllBytes(_currentPath + ".bak-" + stamp, before);   // 带时间戳的完整备份
-			File.WriteAllBytes(_currentPath + ".bak", before);
 			File.WriteAllBytes(_currentPath, _current.Save());
-			SaveParamText();                                     // 再把「文本参数」写回字符串槽
-			SaveWindowSettings();                                 // 以及下方窗口设置那 55 项
-			// 写回后立刻重读校验：步骤数 + 每步的 类/动作 必须和内存里一致，否则自动还原。
-			// （之前出现过保存后第 5 步从「数据中心组合处理」变成「清空指定暂存器」的情况）
-			try
-			{
-				FanFile chk = FanFile.Load(File.ReadAllBytes(_currentPath));
-				bool same = chk != null && chk.Steps.Count == _current.Steps.Count;
-				for (int i = 0; same && i < chk.Steps.Count; i++)
-				{
-					if (chk.Steps[i].Sub != _current.Steps[i].Sub || chk.Steps[i].Act != _current.Steps[i].Act) same = false;
-				}
-				if (!same)
-				{
-					File.WriteAllBytes(_currentPath, before);
-					_ = DisplayAlert("保存被拦下",
-						"保存后的文件与内存里的步骤不一致（动作码被改动了），已自动还原。\n备份：.bak-" + stamp, "好");
-					LoadPlan(_currentPath);
-					return;
-				}
-			}
-			catch (Exception)
-			{
-			}
-			LoadPlan(_currentPath);                              // 重载，界面按新内容刷新
-			if (_sel >= 0 && _current != null && _sel < _current.Steps.Count) SelectStep(_sel);
-			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath)
-				+ "\n（原文件已备份为 .fan.bak）", "好");
+			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath), "好");
 		}
 		catch (Exception ex)
 		{
@@ -1450,9 +983,9 @@ public class PlanPage : ContentPage
 		}
 		if (page == null)
 		{
-			// 没有独立窗口的步骤（循环/基本操作/后期处理）：不弹窗，直接选中它，
-			// 参数就在下方设计区里（文本参数 / 数字参数 / 窗口设置 / 结果提取 / 上交方式）
-			SelectStep(index);
+			await DisplayAlert("这类步骤没有独立窗口",
+				"第 " + (index + 1) + " 步是「" + _current.Steps[index].ClassName + "」，"
+				+ "属于方案内部的循环/基本操作/后期处理，没有对应的窗口页。", "好");
 			return;
 		}
 		await Navigation.PushAsync(page);
@@ -1669,29 +1202,13 @@ public class PlanPage : ContentPage
 				if (!dep.TryGetValue(i, out d0)) d0 = 0;
 				string line = new string(' ', d0 * 2) + (d0 == 0 ? "├ " : "└ ") + st.ClassName + "." + st.ActionName;
 				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
-				// 排版：主行只放「序号 类.动作」，参数另外起一行小字，
-				// 这样长步骤名不会被参数挤成三行，一屏能看到更多步
-				VerticalStackLayout cell = new VerticalStackLayout { Spacing = 1 };
 				Label lb = new Label
 				{
-					Text = (i + 1) + ". " + line,
-					FontSize = 13.5,
+					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
+					FontSize = 14,
 					TextColor = invalid ? Colors.Red : TitleColor,
-					LineBreakMode = LineBreakMode.TailTruncation,
-					MaxLines = 1
+					LineBreakMode = LineBreakMode.WordWrap
 				};
-				cell.Add(lb);
-				if (note.Length > 0)
-				{
-					cell.Add(new Label
-					{
-						Text = "    // " + note,
-						FontSize = 10.5,
-						TextColor = SubColor,
-						LineBreakMode = LineBreakMode.TailTruncation,
-						MaxLines = 1
-					});
-				}
 				Grid lineBox = new Grid
 				{
 					ColumnSpacing = 4,
@@ -1701,7 +1218,7 @@ public class PlanPage : ContentPage
 						new ColumnDefinition { Width = GridLength.Auto }
 					}
 				};
-				lineBox.Add(cell, 0, 0);
+				lineBox.Add(lb, 0, 0);
 				Button menu = new Button
 				{
 					Text = "⋮",
@@ -1744,18 +1261,9 @@ public class PlanPage : ContentPage
 		_running = true;
 		_cts = new System.Threading.CancellationTokenSource();
 		if (_execBtn != null) _execBtn.Text = "停止";
-		if (_designRunBtn != null) _designRunBtn.Text = "■ 停止";
-		if (_tabRunBtn != null) _tabRunBtn.Text = "运行中…";
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		_progress.IsVisible = true;
-		XyProgress.Resume();
-		if (_pauseBtn != null)
-		{
-			_pauseBtn.IsVisible = true;
-			_pauseBtn.Text = "⏸ 暂停";
-			_pauseBtn.BackgroundColor = Color.FromArgb("#FFF3E0");
-		}
 		_progress.Progress = 0.05;
 		if (_emptyHint != null) _emptyHint.IsVisible = false;
 		_result.Text = "计算中…（可点「停止」）";
@@ -1765,7 +1273,7 @@ public class PlanPage : ContentPage
 		string outp = "";
 		try
 		{
-			if (DrawStore.Rows.Count == 0) await DrawStore.LoadAsync(false);
+			if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 			_progress.Progress = 0.2;
 			await System.Threading.Tasks.Task.Yield();
 
@@ -1813,52 +1321,29 @@ public class PlanPage : ContentPage
 			EndProgress();
 			_running = false;
 			if (_execBtn != null) _execBtn.Text = "执行";
-			if (_designRunBtn != null) _designRunBtn.Text = "▶ 执行方案";
-			if (_tabRunBtn != null) _tabRunBtn.Text = "▶ 执行";
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
-			if (_pauseBtn != null) _pauseBtn.IsVisible = false;
 		}
 		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + ResultFormat.Tidy(outp));
 	}
 
 	private static string StepNote(FanFile.Step st)
 	{
-		// 用文件里的真实值：结果提取 = Params[2]，上交方式 = Params[3]。
-		// 以前这里按类名写死（汇总一律写「取结果综合」），跟实际参数不一致，容易误判。
-		if (st == null) return "";
-		int rm = st.Params != null && st.Params.Length > 2 ? st.Params[2] : 0;
-		int rs = st.Params != null && st.Params.Length > 3 ? st.Params[3] : 0;
-		string rmName = (rm >= 0 && rm < MakeNames.Length) ? MakeNames[rm] : rm.ToString();
-		string rsName = rs == 0 ? "交父" : ("存暂存器" + rs);
-		return rmName + " / " + rsName;
+		string cls = st.ClassName ?? "";
+		if (cls.Contains("查询")) return st.ActionName != null && st.ActionName.Contains("查询") ? "直送数据中心 上交给父步骤" : "";
+		if (cls.Contains("汇总")) return "取结果综合 上交给父步骤";
+		if (cls.Contains("数据中心")) return "取结果综合 上交给父步骤";
+		if (cls.Contains("循环")) return "上交给父步骤";
+		return "";
 	}
 
 	private static View F(string label, View control)
 	{
-		// 紧凑表单样式：小标签 + 无框控件 + 底部一条细线（照桌面版的观感）
-		control.BackgroundColor = Colors.Transparent;
-		if (control is VisualElement ve)
-		{
-			ve.HeightRequest = 30;
-		}
-		VerticalStackLayout v = new VerticalStackLayout { Spacing = 0 };
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 2 };
 		v.Children.Add(new Label { Text = label, FontSize = 11, TextColor = SubColor });
 		v.Children.Add(control);
-		v.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#DCE3EA") });
 		return v;
-	}
-
-	private static View FRow(params View[] cells)
-	{
-		Grid g = new Grid { ColumnSpacing = 10 };
-		foreach (View c in cells)
-		{
-			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		}
-		for (int i = 0; i < cells.Length; i++) g.Add(cells[i], i, 0);
-		return g;
 	}
 
 	private View BuildSwitcher(int cur)
