@@ -31,6 +31,18 @@ public static class DrawStore
 		}
 		string text = await DrawRepo.LoadAsync();
 		List<Draw> list = Parse(text);
+		// 显示期号对齐网站：源期号 + 该彩种的偏移
+		try
+		{
+			int off = DrawRepo.Cur != null ? DrawRepo.Cur.PeriodOffset : 0;
+			if (off != 0)
+			{
+				foreach (Draw d in list) d.Period += off;
+			}
+		}
+		catch
+		{
+		}
 		Rows.Clear();
 		Rows.AddRange(list);
 		return Rows;
