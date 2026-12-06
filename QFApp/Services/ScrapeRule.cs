@@ -126,6 +126,37 @@ public sealed class ScrapeRule
 			,
 			new ScrapeRule
 			{
+				Name = "五肖回溯（48zl）",
+				Url = "https://48zl.net/article/show.aspx?id=2147466718",
+				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
+				ItemPattern = "(\\d+)\\s*期[\\s\\S]{0,80}?[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?五肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{5})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ItemPattern2 = "[〖【\\[]?\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})\\s*[〗】\\]]?\\s*(?:参赛)?五肖\\s*[:：]?\\s*[〖【\\[]?\\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪]{5})(?![鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				StopKeyword = "轰动三省",
+				PeriodPattern = "(\\d+)\\s*期",
+				ValueLength = 5,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "五肖出场概率",
+				KeyByPeriod = true,
+				TheoryPct = 41.67,
+				TheoryLabel = "12选5"
+			},
+			new ScrapeRule
+			{
+				Name = "尾数连抓（多站）",
+				Url = "",
+				ListPattern = "",
+				ItemPattern = "(\\d+)\\s*期[\\s\\S]{0,60}?[〖【\\[]\\s*((?:\\d+尾[，,]?)+)\\s*[\\]】〗]",
+				ItemPattern2 = "(\\d+)\\s*期[\\s\\S]{0,60}?[〖【\\[]\\s*([\\d\\s，,.\\]]{2,20})",
+				StopKeyword = "",
+				PeriodPattern = "(\\d+)\\s*期",
+				ValueLength = 0,
+				Universe = "0123456789",
+				StatsTitle = "尾数热度统计",
+				TheoryPct = 0,
+				TheoryLabel = "按来源数"
+			},
+			new ScrapeRule
+			{
 				Name = "八肖收割机（48kj）",
 				Url = "https://48kj.vip/list.aspx?id=77",
 				ListPattern = "href=["']([^"']*(?:show|article)\\.aspx\\?id=\\d+)["']",
