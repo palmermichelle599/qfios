@@ -961,21 +961,17 @@ public class AiPage : ContentPage
 	{
 		try
 		{
-			FileResult fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择要发送的文件" });
-			if (fr == null) return;
-			byte[] bytes;
-			using (Stream s = await fr.OpenReadAsync())
-			{
-				using MemoryStream ms = new MemoryStream();
-				await s.CopyToAsync(ms);
-				bytes = ms.ToArray();
-			}
+			// 用 App 内置文件浏览器（XY 目录），不调 iOS 的文档选择器
+			string picked = await FilesPage.PickAsync(this, "选择要发送的文件", "");
+			if (string.IsNullOrEmpty(picked)) return;
+			byte[] bytes = System.IO.File.ReadAllBytes(picked);
+			string fileName = System.IO.Path.GetFileName(picked);
 			string text;
 			try { text = new UTF8Encoding(false, true).GetString(bytes); }
 			catch { try { Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); text = Encoding.GetEncoding(936).GetString(bytes); } catch { text = Encoding.Latin1.GetString(bytes); } }
 			if (text.Length > 20000) text = text.Substring(0, 20000) + "\n…（已截断）";
-			_input.Text = (string.IsNullOrEmpty(_input.Text) ? "" : _input.Text + "\n") + "【文件 " + fr.FileName + "】\n" + text;
-			AddBubble("assistant", "📎 已把「" + fr.FileName + "」（" + bytes.Length + " 字节）附到输入框，可编辑后再发送。");
+			_input.Text = (string.IsNullOrEmpty(_input.Text) ? "" : _input.Text + "\n") + "【文件 " + fileName + "】\n" + text;
+			AddBubble("assistant", "📎 已把「" + fileName + "」（" + bytes.Length + " 字节）附到输入框，可编辑后再发送。");
 		}
 		catch (Exception ex)
 		{

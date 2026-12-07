@@ -72,9 +72,9 @@ public class RandomPage : ContentPage
 		// 球序 / 方向 / 期次
 		Grid r1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 3; i++) r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		r1.Add(F("平码球序", _sort), 0, 0);
-		r1.Add(F("计算方向", _dir), 1, 0);
-		r1.Add(F("期次", _period), 2, 0);
+		r1.Add(F("平码球序", PickList.Attach(this, _sort, "平码球序")), 0, 0);
+		r1.Add(F("计算方向", PickList.Attach(this, _dir, "计算方向")), 1, 0);
+		r1.Add(F("期次", PickList.Attach(this, _period, "期次")), 2, 0);
 		root.Children.Add(r1);
 		_formRow = r1;
 
@@ -85,7 +85,7 @@ public class RandomPage : ContentPage
 		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r2.Add(Radio("直接生成", _direct), 0, 0);
 		r2.Add(Radio("混合属性", _mixed), 1, 0);
-		r2.Add(F("", _class), 2, 0);
+		r2.Add(F("", PickList.Attach(this, _class, "公式属性")), 2, 0);
 		root.Children.Add(r2);
 
 		// 项数 / 专用库
@@ -141,7 +141,7 @@ public class RandomPage : ContentPage
 		r8.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r8.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r8.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		r8.Add(F("公式类型", _type), 0, 0);
+		r8.Add(F("公式类型", PickList.Attach(this, _type, "公式类型")), 0, 0);
 		r8.Add(F("左界", _left), 1, 0);
 		r8.Add(F("右界", _right), 2, 0);
 		root.Children.Add(r8);
@@ -151,7 +151,7 @@ public class RandomPage : ContentPage
 		r9.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r9.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r9.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		r9.Add(F("功能选择", _func), 0, 0);
+		r9.Add(F("功能选择", PickList.Attach(this, _func, "功能选择")), 0, 0);
 		Button exec = new Button { Text = "执行", BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, CornerRadius = 10, HeightRequest = 38, WidthRequest = 84, VerticalOptions = LayoutOptions.End };
 		exec.Clicked += delegate { _ = ExecuteAsync(); };
 		r9.Add(exec, 1, 0);

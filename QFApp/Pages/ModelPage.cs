@@ -174,31 +174,17 @@ public class ModelPage : ContentPage
 		return card;
 	}
 
-	/// <summary>从「文件」里挑一个 .gguf 复制进模型目录（以后你存好的模型直接导入）。</summary>
+	/// <summary>从 App 内置文件浏览器的 XY 目录里挑一个 .gguf 复制进模型目录（不用 iOS 的文档选择器）。</summary>
 	private async Task ImportModelAsync()
 	{
 		try
 		{
-			FilePickerFileType gguf = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
-			{
-				{ DevicePlatform.iOS, new[] { "public.data" } },
-				{ DevicePlatform.Android, new[] { "*/*" } },
-				{ DevicePlatform.WinUI, new[] { ".gguf" } },
-				{ DevicePlatform.MacCatalyst, new[] { "public.data" } }
-			});
-			PickOptions opt = new PickOptions { PickerTitle = "选择模型文件（.gguf）", FileTypes = gguf };
-			IEnumerable<FileResult> files = await FilePicker.Default.PickMultipleAsync(opt);
-			if (files == null) return;
-			int n = 0;
-			foreach (FileResult f in files)
-			{
-				using Stream src = await f.OpenReadAsync();
-				string target = Path.Combine(LocalModelStore.Dir, f.FileName);
-				using FileStream dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-				await src.CopyToAsync(dst);
-				n++;
-			}
-			if (n > 0) _hint.Text = "已导入 " + n + " 个模型文件到：" + LocalModelStore.Dir;
+			string picked = await FilesPage.PickAsync(this, "选择模型文件（.gguf）", ".gguf");
+			if (string.IsNullOrEmpty(picked)) return;
+			string target = Path.Combine(LocalModelStore.Dir, Path.GetFileName(picked));
+			File.Copy(picked, target, true);
+			_hint.Text = "已导入：" + Path.GetFileName(picked)
+				+ "\n提示：外部文件先放进「文件」App 里的 XY 目录（或 AI 页的 Inbox），再从这里选。";
 			Refresh();
 		}
 		catch (Exception ex)

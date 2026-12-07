@@ -291,21 +291,11 @@ public class LocalCalcPage : ContentPage
 	{
 		try
 		{
-			FilePickerFileType ft = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
-			{
-				{ DevicePlatform.iOS, new[] { "public.plain-text", "public.text" } },
-				{ DevicePlatform.Android, new[] { "text/plain" } },
-			});
-			FileResult f = await FilePicker.Default.PickAsync(new PickOptions { FileTypes = ft });
-			if (f == null) return;
-			string tmp = System.IO.Path.Combine(FileSystem.CacheDirectory, "def.txt");
-			using (System.IO.Stream s = await f.OpenReadAsync())
-			using (System.IO.FileStream o = System.IO.File.Create(tmp))
-			{
-				await s.CopyToAsync(o);
-			}
-			bool ok = await CalcItemStore.LoadFromFileAsync(tmp);
-			await DisplayAlertAsync("计算项定义", ok ? ("已导入并生效：生肖表已按此文件计算\\n" + CalcItemStore.Source) : "解析失败：文件里找不到「自定义选项＝生肖」段", "好");
+			// 用 App 内置文件浏览器，不调 iOS 的文档选择器
+			string picked = await FilesPage.PickAsync(this, "选择计算项定义文件", ".txt|.xyk|.nq");
+			if (string.IsNullOrEmpty(picked)) return;
+			bool ok = await CalcItemStore.LoadFromFileAsync(picked);
+			await DisplayAlertAsync("计算项定义", ok ? ("已导入并生效：生肖表已按此文件计算\n" + CalcItemStore.Source) : "解析失败：文件里找不到「自定义选项＝生肖」段", "好");
 		}
 		catch (Exception ex)
 		{

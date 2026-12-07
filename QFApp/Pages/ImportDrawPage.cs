@@ -56,31 +56,22 @@ public class ImportDrawPage : ContentPage
 	{
 		try
 		{
-			FilePickerFileType type = new(new Dictionary<DevicePlatform, IEnumerable<string>>
-			{
-				{ DevicePlatform.iOS, new[] { "public.text", "public.data" } },
-				{ DevicePlatform.MacCatalyst, new[] { "public.text", "public.data" } },
-				{ DevicePlatform.Android, new[] { "*/*" } },
-				{ DevicePlatform.WinUI, new[] { "*" } },
-			});
-			FileResult fr = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "选择开奖数据文件", FileTypes = type });
-			if (fr == null) return;
+			// 用 App 内置的文件浏览器（XY 目录），不调 iOS 的文档选择器
+			string path = await FilesPage.PickAsync(this, "选择开奖数据文件", ".txt|.xyk|.csv|.nq");
+			if (string.IsNullOrEmpty(path)) return;
 
-			using Stream s = await fr.OpenReadAsync();
-			using MemoryStream ms = new();
-			await s.CopyToAsync(ms);
-			byte[] bytes = ms.ToArray();
+			byte[] bytes = File.ReadAllBytes(path);
 			_pickedText = XyFanText.DecodeText(bytes);
-			_pickedName = fr.FileName;
+			_pickedName = Path.GetFileName(path);
 
 			int lines = 0;
 			foreach (string raw in _pickedText.Split('\n'))
 				if (raw.Trim().Length > 10) lines++;
 
-			_info.Text = "已选择：" + fr.FileName + "\n有效行数：" + lines;
+			_info.Text = "已选择：" + _pickedName + "\n有效行数：" + lines;
 			_info.TextColor = Color.FromArgb("#34C759");
 			if (string.IsNullOrEmpty(_name.Text) || _name.Text.Length == 0)
-				_name.Text = Path.GetFileNameWithoutExtension(fr.FileName);
+				_name.Text = Path.GetFileNameWithoutExtension(_pickedName);
 		}
 		catch (Exception ex)
 		{
