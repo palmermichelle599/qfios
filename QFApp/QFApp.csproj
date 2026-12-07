@@ -34,6 +34,12 @@
     <DefineConstants>$(DefineConstants);QF_LOCAL_ENGINE</DefineConstants>
   </PropertyGroup>
 
+  <!-- 静态库用 NativeReference 链（比 MtouchExtraArgs 的 -L/-l 可靠）：
+       ios-local.yml 会把 llama/ggml/libqf 合成一个 libqf_all.a 再传进来。 -->
+  <ItemGroup Condition="'$(LocalEngine)' == 'true'">
+    <NativeReference Include="libs\ios\libqf_all.a" Kind="Static" Condition="Exists('libs\ios\libqf_all.a')" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
   </ItemGroup>

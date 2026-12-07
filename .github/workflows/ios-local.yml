@@ -1,9 +1,8 @@
 name: build-ios-local-engine
 
-# 本地推理引擎（llama.cpp）专用包：手动触发，失败不影响正常出包。
-# 库里那套 llama.cpp 的构建方式与 native.yml 完全一致（只编 llama/ggml 目标，
-# 不开 server/tools/app，所以不会再出现 llama-server-impl 链接缺失），
-# 再用 -p:LocalEngine=true 让 QFApp.csproj 定义 QF_LOCAL_ENGINE 并链 libqf。
+# Local inference engine build (llama.cpp). Manual only; never blocks normal packaging.
+# Same library recipe as native.yml (only llama / ggml targets, no app/tools/server),
+# then combine all static libs into one archive (libtool) and link it via NativeReference.
 on:
   workflow_dispatch:
 
@@ -55,6 +54,8 @@ jobs:
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" -O2 -c native/qf_llama.c \
             -I llama-src/include -I llama-src/ggml/include -o qf_llama.o 2>&1 | tee shim.log | tail -20
           ar rcs QFApp/libs/ios/libqf.a qf_llama.o
+          # one archive, so static link order is not an issue
+          libtool -static -o QFApp/libs/ios/libqf_all.a QFApp/libs/ios/*.a
           ls -lh QFApp/libs/ios
 
       - name: Restore
@@ -63,9 +64,7 @@ jobs:
       - name: Publish with local engine
         if: success()
         run: |
-          set -e
-          LIBS="$PWD/QFApp/libs/ios"
-          FLAGS="-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -framework Accelerate -lc++"
+          set -e -o pipefail
           dotnet publish QFApp/QFApp.csproj \
             -f net10.0-ios \
             -c Release \
@@ -76,17 +75,20 @@ jobs:
             -p:CodesignEntitlements="" \
             -p:EnableCodeSigning=false \
             -p:ArchiveOnBuild=false \
-            -p:MtouchExtraArgs="-gcc_flags \"$FLAGS\"" 2>&1 | tee publish.log | tail -40
+            -p:MtouchExtraArgs="-gcc_flags '-framework Accelerate -lc++'" 2>&1 | tee publish.log | tail -40
 
       - name: Pack IPA
         if: success()
         run: |
           set -e
           APP=$(find QFApp/bin/Release/net10.0-ios -name "*.app" -maxdepth 4 -type d | head -n 1)
+          echo "APP=$APP"
+          test -n "$APP"
           rm -rf Payload QFApp-local.ipa
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry QFApp-local.ipa Payload
+          ls -lh QFApp-local.ipa
 
       - name: Upload IPA (local engine)
         if: success()
