@@ -39,7 +39,7 @@ public class AiPage : ContentPage
 	private readonly Entry _vKey = new Entry { Placeholder = "视觉模型 Key（可选，如通义千问）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _vModel = new Entry { Text = "qwen-vl-max", FontSize = 12 };
 	private readonly Entry _vBase = new Entry { Text = "https://dashscope.aliyuncs.com/compatible-mode/v1", FontSize = 12 };
-	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我验证这 200 条公式最近 10 期命中如何", HeightRequest = 90, FontSize = 13, BackgroundColor = Colors.White };
+	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我验证这 200 条公式最近 10 期命中如何", HeightRequest = 76, FontSize = 13, BackgroundColor = Colors.White, AutoSize = EditorAutoSizeOption.Disabled };
 	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4) };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
@@ -237,7 +237,7 @@ public class AiPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(10)
 		};
-		logBox.Content = new ScrollView { Content = _log, HeightRequest = 340 };
+		logBox.Content = new ScrollView { Content = _log, HeightRequest = 240 };
 		root.Children.Add(logBox);
 
 		// 输入框 + 右侧「➤ 发送」按钮（原来发送按钮在最下面，要滑下去才够得着）
@@ -259,7 +259,15 @@ public class AiPage : ContentPage
 		sendInline.Clicked += delegate { _ = SendAsync(); };
 		inputRow.Add(_input, 0, 0);
 		inputRow.Add(sendInline, 1, 0);
-		root.Children.Add(inputRow);
+		// 固定底部：不放进 ScrollView，键盘弹出时输入框跟着上移，不会被遮
+		Border bottomBar = new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E8ECF1"),
+			StrokeThickness = 0,
+			Padding = new Thickness(12, 6, 12, 10)
+		};
+		bottomBar.Content = inputRow;
 
 		Grid attachRow = new Grid { ColumnSpacing = 8 };
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -293,7 +301,12 @@ public class AiPage : ContentPage
 		sendRow.Add(_busy, 2, 0);
 		root.Children.Add(sendRow);
 
-		Content = new ScrollView { Content = root };
+		Grid page = new Grid { RowSpacing = 0 };
+		page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+		page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		page.Add(new ScrollView { Content = root }, 0, 0);
+		page.Add(bottomBar, 1, 0);
+		Content = page;
 
 		try
 		{
