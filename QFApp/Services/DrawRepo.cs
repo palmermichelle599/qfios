@@ -40,35 +40,35 @@ public static class DrawRepo
 		{
 			Name = "新澳门私",
 			Asset = "qf/q00011.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00011.txt",
+			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00011.txt",
 			FetchUrl = DrawData.SourceXinAoMen,
 		},
 		new DrawType
 		{
 			Name = "香港官方",
 			Asset = "qf/q00012.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00012.txt",
+			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00012.txt",
 			FetchUrl = DrawData.SourceXiangGang,
 		},
 		new DrawType
 		{
 			Name = "福彩官方",
 			Asset = "qf/q00015.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00015.txt",
+			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00015.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBBJHK1.txt",
 		},
 		new DrawType
 		{
 			Name = "老澳门私",
 			Asset = "qf/q00014.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00014.txt",
+			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00014.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBAMHK1.txt",
 		},
 		new DrawType
 		{
 			Name = "CC天六私",
 			Asset = "qf/q00016.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00016.txt",
+			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00016.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBCC1DHK1.txt",
 			PeriodOffset = 866,
 		},
@@ -76,7 +76,7 @@ public static class DrawRepo
 		{
 			Name = "台湾官方",
 			Asset = "qf/q00018.txt",
-			Remote = "https://raw.githubusercontent.com/palmermichelle599/qfios-dl/main/q00018.txt",
+			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00018.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBTWHK1.txt",
 		},
 		new DrawType
