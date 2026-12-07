@@ -30,12 +30,15 @@ public class FilesPage : ContentPage
 	private readonly bool _picking;
 	private readonly System.Threading.Tasks.TaskCompletionSource<string> _pick;
 	private readonly string _filter;
+	/// <summary>true = 选目录模式（返回当前所在目录，而不是某个文件）。</summary>
+	private readonly bool _folderMode;
 
-	public FilesPage() : this(false, null, "") { }
+	public FilesPage() : this(false, null, "", false) { }
 
-	private FilesPage(bool picking, System.Threading.Tasks.TaskCompletionSource<string> pick, string filter)
+	private FilesPage(bool picking, System.Threading.Tasks.TaskCompletionSource<string> pick, string filter, bool folderMode)
 	{
 		_picking = picking;
+		_folderMode = folderMode;
 		_pick = pick;
 		_filter = filter ?? "";
 		Title = picking ? "选择文件" : "文件";
@@ -56,9 +59,15 @@ public class FilesPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
-		top.Add(new Label { Text = _picking ? "选择文件" : "文件", FontSize = 18, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		top.Add(new Label { Text = _picking ? (_folderMode ? "选择目录" : "选择文件") : "文件", FontSize = 18, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		if (_picking)
 		{
+			if (_folderMode)
+			{
+				Button useThis = new Button { Text = "选这个目录", FontSize = 12, WidthRequest = 92, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, CornerRadius = 8 };
+				useThis.Clicked += delegate { _ = CompleteAsync(CurrentDir()); };
+				top.Add(useThis, 1, 0);
+			}
 			Button cancel = new Button { Text = "取消", FontSize = 12, WidthRequest = 56, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor, CornerRadius = 8 };
 			cancel.Clicked += delegate { _ = CancelAsync(); };
 			top.Add(cancel, 4, 0);
@@ -286,7 +295,7 @@ public class FilesPage : ContentPage
 	{
 		if (host == null) return "";
 		System.Threading.Tasks.TaskCompletionSource<string> tcs = new System.Threading.Tasks.TaskCompletionSource<string>();
-		FilesPage page = new FilesPage(true, tcs, filter);
+		FilesPage page = new FilesPage(true, tcs, filter, false);
 		try
 		{
 			INavigation nav = host.Navigation;
@@ -336,6 +345,32 @@ public class FilesPage : ContentPage
 	{
 		try { await Navigation.PopAsync(); } catch { }
 		try { _pick?.TrySetResult(""); } catch { }
+	}
+
+	/// <summary>选一个目录（给方案的路径参数用）：返回绝对路径，取消返回空串。</summary>
+	public static async System.Threading.Tasks.Task<string> PickFolderAsync(Page host, string title)
+	{
+		if (host == null) return "";
+		System.Threading.Tasks.TaskCompletionSource<string> tcs = new System.Threading.Tasks.TaskCompletionSource<string>();
+		FilesPage page = new FilesPage(true, tcs, "", true);
+		try
+		{
+			INavigation nav = host.Navigation;
+			if (nav != null) await nav.PushAsync(page);
+			else await host.Navigation.PushModalAsync(new NavigationPage(page), false);
+		}
+		catch
+		{
+			return "";
+		}
+		return await tcs.Task;
+	}
+
+	/// <summary>当前所在目录的绝对路径。</summary>
+	private string CurrentDir()
+	{
+		string baseDir = BaseDir;
+		return string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
 	}
 
 	/// <summary>点 .fan：跳到「方案设计/运算」并载入这个方案。</summary>

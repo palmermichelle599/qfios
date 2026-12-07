@@ -46,6 +46,9 @@ public class PlanPage : ContentPage
 	private readonly Entry _dNum1 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
 	private readonly Entry _dNum2 = new Entry { Text = "0", Keyboard = Keyboard.Numeric };
 	private readonly Picker _dTiqu = new Picker { Title = "结果提取" };
+	// 步骤的文本参数（路径/目录）：桌面版「设置当前循环默认目录」这类就靠它
+	private readonly Entry _dText = new Entry { Placeholder = "这个步骤的文本参数（可选目录）", FontSize = 12 };
+	private string _dTextLoaded = "";
 	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
 	private string[] _makeNames = new string[0];
 	private byte[] _copiedStep;
@@ -530,6 +533,26 @@ public class PlanPage : ContentPage
 		};
 		addChild.Clicked += delegate { AddChildStep(); };
 		_design.Children.Add(addChild);
+		Grid textRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		textRow.Add(new Label { Text = "目录/文本参数", FontSize = 12, TextColor = Color.FromArgb("#8A97A5"), VerticalOptions = LayoutOptions.Center }, 0, 0);
+		textRow.Add(_dText, 1, 0);
+		Button pickDir = new Button { Text = "选择目录", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+		pickDir.Clicked += async delegate
+		{
+			// 走 App 内的文件管理器选目录（不用 iOS 文档选择器），选完直接回填
+			string dir = await Pages.FilesPage.PickFolderAsync(this, "选择步骤目录");
+			if (!string.IsNullOrEmpty(dir)) _dText.Text = dir;
+		};
+		textRow.Add(pickDir, 2, 0);
+		Button clearDir = new Button { Text = "清空", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+		clearDir.Clicked += delegate { _dText.Text = ""; };
+		textRow.Add(clearDir, 3, 0);
+		_design.Children.Add(textRow);
+
 		Button saveStep = new Button
 		{
 			Text = "保存修改",
@@ -612,6 +635,18 @@ public class PlanPage : ContentPage
 		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
 		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
 		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
+		// 回显这个步骤自己的文本参数（目录/路径），下次点进来还能看到上次设的目录
+		try
+		{
+			string cur = QFApp.Services.FanParamEdit.GetText(_current, st);
+			_dText.Text = cur;
+			_dTextLoaded = cur;
+		}
+		catch
+		{
+			_dText.Text = "";
+			_dTextLoaded = "";
+		}
 		HighlightFlow(index);
 	}
 
@@ -658,6 +693,22 @@ public class PlanPage : ContentPage
 		}
 		try
 		{
+			// 文本参数（目录/路径）改动也一起写回 .fan
+			try
+			{
+				if (_sel >= 0 && _sel < _current.Steps.Count)
+				{
+					string now = _dText.Text ?? "";
+					if (!string.Equals(now, _dTextLoaded, StringComparison.Ordinal))
+					{
+						if (QFApp.Services.FanParamEdit.SetText(_current, _current.Steps[_sel], now))
+							_dTextLoaded = now;
+					}
+				}
+			}
+			catch
+			{
+			}
 			File.WriteAllBytes(_currentPath, _current.Save());
 			_ = DisplayAlert("已保存", "改动已写回：" + System.IO.Path.GetFileName(_currentPath), "好");
 		}
