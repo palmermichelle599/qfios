@@ -548,9 +548,19 @@ public class PlanPage : ContentPage
 			if (!string.IsNullOrEmpty(dir)) _dText.Text = dir;
 		};
 		textRow.Add(pickDir, 2, 0);
+		Button pickFile = new Button { Text = "选择文件", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+		pickFile.Clicked += async delegate
+		{
+			// 有些步骤（如公式挑选）参数是一个 txt 公式文件
+			string file = await Pages.FilesPage.PickAsync(this, "选择步骤参数文件", ".txt|.xyk|.nq|.csv");
+			if (!string.IsNullOrEmpty(file)) _dText.Text = file;
+		};
+		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		textRow.Add(pickFile, 3, 0);
+		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		Button clearDir = new Button { Text = "清空", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
 		clearDir.Clicked += delegate { _dText.Text = ""; };
-		textRow.Add(clearDir, 3, 0);
+		textRow.Add(clearDir, 4, 0);
 		_design.Children.Add(textRow);
 
 		Button saveStep = new Button

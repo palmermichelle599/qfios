@@ -1289,6 +1289,7 @@ internal static class XyFanStepExec
 		}
 		c.Dir = XyW2Engine.NormDir(run.State.Dir);
 		c.Input = input == null ? "" : input;
+		try { c.TextParam = XyFanStepExec.ParamText(run, step); } catch { c.TextParam = ""; }
 		c.ClassIdx = ClassOf(run, step, sv);
 		c.Terms = TermsOf(run, step, sv);
 		c.ParamA = step.WorkHelp1;

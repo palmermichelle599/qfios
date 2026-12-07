@@ -11,6 +11,9 @@ public sealed class XyFuncContext
 	/// <summary>输入文本（公式行，或结果文本，看功能而定）。</summary>
 	public string Input = "";
 
+	/// <summary>步骤自带的文本参数（.fan 里的路径，可能指向 txt 公式文件）。</summary>
+	public string TextParam = "";
+
 	/// <summary>开奖数据，按期次升序。</summary>
 	public List<XyVerify.Row> Rows = new List<XyVerify.Row>();
 

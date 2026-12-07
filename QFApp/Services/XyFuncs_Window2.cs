@@ -511,10 +511,51 @@ internal static class XyW2Batch
 	}
 
 	/// <summary>解析 ctx.Input；没有类前缀的行套用界面选的公式类（与原版 ChangeXyTextToGongshi 一致）。</summary>
+	/// <summary>TextParam 可能是目录、也可能是 txt 文件；是文件就读它，是目录就用目录里第一个 txt。</summary>
+	internal static string FormulaFileOf(string textParam)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(textParam)) return "";
+			string p = textParam.Trim().Trim('"');
+			if (p.Length == 0) return "";
+			if (System.IO.File.Exists(p)) return p;
+			if (System.IO.Directory.Exists(p))
+			{
+				string[] fs = System.IO.Directory.GetFiles(p, "*.txt");
+				System.Array.Sort(fs, System.StringComparer.OrdinalIgnoreCase);
+				if (fs.Length > 0) return fs[0];
+			}
+		}
+		catch
+		{
+		}
+		return "";
+	}
+
 	public static List<FormulaParser.Formula> ParseFormulas(XyFuncContext ctx, out int bad)
 	{
 		bad = 0;
 		List<FormulaParser.Formula> list = FormulaParser.Parse(ctx.Input == null ? "" : ctx.Input, out bad);
+		// 公式挑选这类步骤，公式其实是放在「步骤参数里的 txt 文件」里（桌面版就是这么存的）。
+		// 输入框为空、或者一行都解析不出来时，去读那个文件。
+		if (list.Count == 0)
+		{
+			string fp = FormulaFileOf(ctx.TextParam);
+			if (fp.Length > 0)
+			{
+				try
+				{
+					string text = System.IO.File.ReadAllText(fp);
+					int b2;
+					List<FormulaParser.Formula> fromFile = FormulaParser.Parse(text, out b2);
+					if (fromFile.Count > 0) { list = fromFile; bad = b2; }
+				}
+				catch
+				{
+				}
+			}
+		}
 		int cls = (ctx.ClassIdx >= 0 && ctx.ClassIdx < XyClassValue.Count) ? ctx.ClassIdx : 0;
 		foreach (FormulaParser.Formula f in list)
 		{
