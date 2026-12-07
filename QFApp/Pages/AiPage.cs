@@ -227,7 +227,26 @@ public class AiPage : ContentPage
 		logBox.Content = new ScrollView { Content = _log, HeightRequest = 340 };
 		root.Children.Add(logBox);
 
-		root.Children.Add(_input);
+		// 输入框 + 右侧「➤ 发送」按钮（原来发送按钮在最下面，要滑下去才够得着）
+		Grid inputRow = new Grid { ColumnSpacing = 8 };
+		inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		Button sendInline = new Button
+		{
+			Text = "➤",
+			FontSize = 18,
+			WidthRequest = 52,
+			HeightRequest = 52,
+			CornerRadius = 12,
+			Padding = new Thickness(0),
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White,
+			VerticalOptions = LayoutOptions.End
+		};
+		sendInline.Clicked += delegate { _ = SendAsync(); };
+		inputRow.Add(_input, 0, 0);
+		inputRow.Add(sendInline, 1, 0);
+		root.Children.Add(inputRow);
 
 		Grid attachRow = new Grid { ColumnSpacing = 8 };
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -588,7 +607,17 @@ public class AiPage : ContentPage
 	/// <summary>系统提示词：告诉模型自己是谁、有哪些工具、nq 怎么写。缺了这段模型就会乱猜。</summary>
 	private static string SysPrompt()
 	{
+		string cur = "";
+		try
+		{
+			cur = "【当前彩种】" + (DrawRepo.Cur != null ? DrawRepo.Cur.Name : "未知")
+				+ "（本机开奖数据只有这一个彩种；用户问到别的彩种，先提醒他回首页切换，不要拿别的数据硬凑）\n";
+		}
+		catch
+		{
+		}
 		return "你是「数据大师」App 内置的彩析助手，能直接操作本机功能，也能联网。\n"
+			+ cur
 			+ "【可用工具】\n"
 			+ "1) draw_data：读本机开奖数据（参数 count）\n"
 			+ "2) refresh_draws：联网更新开奖数据到最新一期\n"
@@ -828,7 +857,8 @@ public class AiPage : ContentPage
 				int count = a?["count"]?.GetValue<int>() ?? 10;
 				if (count < 1) count = 1;
 				if (count > 50) count = 50;
-				await DrawStore.LoadAsync(false);
+				// 强制按当前彩种重载：LoadAsync(false) 会直接用上一次缓存的 Rows，切了彩种就会读到别人家数据
+				if (DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true); else await DrawStore.LoadAsync(false);
 				List<Draw> rows = DrawStore.Rows;
 				StringBuilder sb = new StringBuilder();
 				QFApp.Services.DrawType t = DrawRepo.Cur;
@@ -848,7 +878,8 @@ public class AiPage : ContentPage
 				int periods = a?["periods"]?.GetValue<int>() ?? 10;
 				if (periods < 1) periods = 1;
 				if (periods > 60) periods = 60;
-				await DrawStore.LoadAsync(false);
+				// 强制按当前彩种重载：LoadAsync(false) 会直接用上一次缓存的 Rows，切了彩种就会读到别人家数据
+				if (DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true); else await DrawStore.LoadAsync(false);
 				List<XyVerify.Row> rows = new List<XyVerify.Row>();
 				foreach (Draw d in DrawStore.Rows)
 				{
@@ -1298,6 +1329,14 @@ public class AiPage : ContentPage
 		string sys = "你是「数据大师」App 里的助手，运行在手机本地的轻量模型上。"
 			+ "回答用简洁的中文，先给结论，别啰嗦。只根据用户给出的话和 App 里的数据回答；"
 			+ "不确定就直说不知道，不要编造来历、数字或结论。";
+		try
+		{
+			sys += "【当前彩种】" + (DrawRepo.Cur != null ? DrawRepo.Cur.Name : "未知")
+				+ "（问到别的彩种就提醒用户回首页切换，不要拿当前数据硬套）。";
+		}
+		catch
+		{
+		}
 		StringBuilder sb = new StringBuilder();
 		int from = Math.Max(0, _history.Count - 6);
 		if (chatml)
