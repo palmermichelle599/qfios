@@ -19,6 +19,7 @@ public class BallHistoryPage : ContentPage
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
 
 	private readonly int _ball;
+	private int _cap = 60;   // 每次最多列多少期；点「显示完整历史」后放开
 
 	public BallHistoryPage(int ball)
 	{
@@ -81,6 +82,18 @@ public class BallHistoryPage : ContentPage
 		VerticalStackLayout list = new VerticalStackLayout { Spacing = 6 };
 		root.Children.Add(list);
 
+		// 列表底部：看完整历史（解除 60 期上限）
+		Button more = new Button
+		{
+			Text = "📜 显示完整历史（全部期）",
+			FontSize = 12,
+			HeightRequest = 36,
+			CornerRadius = 10,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor
+		};
+		root.Children.Add(more);
+
 		Action rebuild = null;
 		rebuild = delegate
 		{
@@ -101,8 +114,8 @@ public class BallHistoryPage : ContentPage
 					bool has = pos >= 0;
 					if (has && pos == 6) specialOnly = true;
 					if (!has && !showAll) continue;
-					if (showAll) { if (scanned >= 60) break; scanned++; }
-					else if (shown >= 60) break;
+					if (showAll) { if (scanned >= _cap) break; scanned++; }
+					else if (shown >= _cap) break;
 					list.Children.Add(BuildRow(d, d.Balls, has ? pos : -1, ball, typeName, has));
 					if (has) shown++;
 				}
@@ -117,6 +130,13 @@ public class BallHistoryPage : ContentPage
 			}
 		};
 		allSwitch.Toggled += delegate { rebuild(); };
+		more.Clicked += delegate
+		{
+			_cap = int.MaxValue;
+			more.Text = "已显示全部历史";
+			more.IsEnabled = false;
+			rebuild();
+		};
 		rebuild();
 
 		Content = new ScrollView { Content = root };
