@@ -1,12 +1,8 @@
 name: build-ios-ipa
 
+# 只在手动触发时跑：仓库平时是 private，push 触发的构建会因为「私有仓库没额度」
+# 2 秒就失败，白给你发一通失败邮件。要出包用 _fan/ci_build.py 手动派发。
 on:
-  push:
-    branches: [ main, master ]
-    paths-ignore:
-      - 'QFApp/Resources/Raw/qf/q00011.txt'
-      - '**.md'
-      - 'ci-error.txt'
   workflow_dispatch:
 
 permissions:

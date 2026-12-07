@@ -1259,7 +1259,8 @@ public class AiPage : ContentPage
 			string reply = await Task.Run(delegate { return NativeLlama.Generate(prompt, 256, null); });
 			if (string.IsNullOrWhiteSpace(reply))
 			{
-				SetBubble(view, "本地模型没有输出（可能上下文超限，或这个模型的提示词格式不兼容）。");
+				SetBubble(view, "本地模型没有出字：\n· " + NativeLlama.LastErrorText()
+					+ "\n\n如果是提示词太长，重启 App 再试；如果是模板不匹配，换 1.5B/3B 试试。");
 				return;
 			}
 			reply = reply.Trim();

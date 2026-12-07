@@ -93,12 +93,33 @@ int qf_generate(void* handle, const char* prompt, int max_tokens,
     c->used = 1;
     out[0] = 0;
 
-    llama_token* toks = (llama_token*)malloc(sizeof(llama_token) * c->n_ctx);
+    llama_token* toks = (llama_token*)malloc(sizeof(llama_token) * (size_t)c->n_ctx);
     int n = qf_tokenize(c->vocab, prompt, toks, c->n_ctx - 8);
+    if (n < 0) {
+        // 负数是「需要多少个 token」：说明提示词太长。截短一半再试一次，别直接报「没有输出」
+        int need = -n;
+        if (need > c->n_ctx - 8) {
+            size_t len = strlen(prompt);
+            size_t keep = len / 2;
+            char* cut = (char*)malloc(keep + 1);
+            memcpy(cut, prompt + (len - keep), keep);
+            cut[keep] = 0;
+            n = qf_tokenize(c->vocab, cut, toks, c->n_ctx - 8);
+            free(cut);
+        }
+    }
     if (n <= 0) { free(toks); return -2; }
 
-    // 1) 整段 prefill：模型必须看到完整提示词
-    if (llama_decode(c->lctx, llama_batch_get_one(toks, n)) != 0) { free(toks); return -4; }
+    // 1) 整段 prefill：模型必须看到完整提示词。
+    //    注意要按 n_batch 切块：一次塞超过 n_batch 的 token，llama_decode 会直接失败
+    //    （提示词一长就「没有输出」，4B + 数据上下文时必踩）。
+    int n_batch = (int)c->cp.n_batch;
+    if (n_batch <= 0) n_batch = 512;
+    for (int off = 0; off < n; off += n_batch) {
+        int cnt = n - off;
+        if (cnt > n_batch) cnt = n_batch;
+        if (llama_decode(c->lctx, llama_batch_get_one(toks + off, cnt)) != 0) { free(toks); return -4; }
+    }
 
     int written = 0;
     int produced = 0;

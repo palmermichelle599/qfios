@@ -102,15 +102,33 @@ public static class NativeLlama
 	{
 		lock (Gate)
 		{
-			if (_handle == IntPtr.Zero) return null;
+			if (_handle == IntPtr.Zero) { LastErrorCode = -1; return null; }
 			byte[] buf = new byte[64 * 1024];
 			int n = QfGenerate(_handle, prompt, maxTokens, buf, buf.Length, IntPtr.Zero, IntPtr.Zero);
-			if (n < 0) return null;
+			LastErrorCode = n;
+			if (n <= 0) return n == 0 ? "" : null;
 			int len = Array.IndexOf(buf, (byte)0);
 			if (len < 0) len = buf.Length;
 			string text = Encoding.UTF8.GetString(buf, 0, len);
 			onPiece?.Invoke(text);
 			return text;
+		}
+	}
+
+	/// <summary>最近一次 qf_generate 的返回码（&gt;0 生成字数，0 一个都没出，&lt;0 出错）。</summary>
+	public static int LastErrorCode = 0;
+
+	/// <summary>把错误码翻译成人话，界面直接显示，省得只会说「没有输出」。</summary>
+	public static string LastErrorText()
+	{
+		switch (LastErrorCode)
+		{
+			case 0: return "模型没吐出任何 token（可能是这个模型的对话模板不匹配，或返回了结束符）";
+			case -1: return "模型句柄无效（模型没加载成功）";
+			case -2: return "提示词无法切分成 token（提示词太长或含异常字符）";
+			case -3: return "推理上下文没建好（内存不足，换更小的模型试试）";
+			case -4: return "模型解码失败（提示词超出上下文长度）";
+			default: return "返回码 " + LastErrorCode;
 		}
 	}
 
@@ -134,6 +152,10 @@ public static class NativeLlama
 	public static bool EngineLinked => false;
 
 	public static bool IsAvailable => false;
+
+	public static int LastErrorCode = 0;
+
+	public static string LastErrorText() => "本地推理引擎没有编进这个包（普通包），请装「本地引擎」版";
 
 	public static string ModelPath() => "";
 
