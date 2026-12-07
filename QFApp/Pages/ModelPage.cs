@@ -22,6 +22,7 @@ public class ModelPage : ContentPage
 	private static readonly Color Accent = Color.FromArgb("#2F6BFF");
 
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 10 };
+	private readonly VerticalStackLayout _extra = new VerticalStackLayout { Spacing = 8 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Dictionary<string, (ProgressBar bar, Label txt, Button btn, Button use)> _rows = new();
 	private CancellationTokenSource _cts;
@@ -88,6 +89,8 @@ public class ModelPage : ContentPage
 
 		foreach (LocalModelStore.ModelInfo m in LocalModelStore.Builtin) root.Children.Add(BuildRow(m));
 		root.Children.Add(_list);
+		root.Children.Add(new Label { Text = "已导入的其它模型", FontSize = 12, TextColor = SubColor, Margin = new Thickness(0, 8, 0, 0) });
+		root.Children.Add(_extra);
 
 		Button refresh = new Button
 		{
@@ -258,6 +261,99 @@ public class ModelPage : ContentPage
 		}
 		List<string> installed = LocalModelStore.Installed();
 		_hint.Text = "模型目录：" + LocalModelStore.Dir + "\n已装 " + installed.Count + " 个模型文件。";
+		BuildExtraRows(installed);
+	}
+
+	/// <summary>列出所有不在内置列表里的 .gguf（自己导入的），每个都能「使用/删除」。</summary>
+	private void BuildExtraRows(List<string> installed)
+	{
+		_extra.Children.Clear();
+		string cur = "";
+		try { cur = Microsoft.Maui.Storage.Preferences.Get("local_model_file", ""); } catch { }
+		HashSet<string> builtin = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		foreach (LocalModelStore.ModelInfo m in LocalModelStore.Builtin) builtin.Add(m.FileName);
+
+		int n = 0;
+		foreach (string file in installed)
+		{
+			if (builtin.Contains(file)) continue;
+			string path = Path.Combine(LocalModelStore.Dir, file);
+			long mb = 0;
+			try { mb = new FileInfo(path).Length / 1048576; } catch { }
+			if (mb < 20) continue;   // 太小的不是模型
+
+			Border card = new Border
+			{
+				BackgroundColor = Colors.White,
+				Stroke = Color.FromArgb("#E3E9F2"),
+				StrokeThickness = 1,
+				StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+				Padding = new Thickness(10, 8)
+			};
+			VerticalStackLayout v = new VerticalStackLayout { Spacing = 6 };
+			v.Children.Add(new Label { Text = file, FontSize = 12, TextColor = TitleColor });
+			v.Children.Add(new Label { Text = "已导入 " + mb + " MB", FontSize = 11, TextColor = SubColor });
+
+			HorizontalStackLayout btns = new HorizontalStackLayout { Spacing = 8 };
+			Button use = new Button
+			{
+				Text = cur == file ? "✓ 当前" : "使用",
+				FontSize = 12,
+				HeightRequest = 30,
+				Padding = new Thickness(12, 0),
+				CornerRadius = 15,
+				BackgroundColor = cur == file ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#EEF2F6"),
+				TextColor = cur == file ? Colors.White : TitleColor
+			};
+			string captured = file;
+			use.Clicked += delegate
+			{
+				try
+				{
+					Microsoft.Maui.Storage.Preferences.Set("local_model_file", captured);
+					try { NativeLlama.Unload(); } catch { }
+					Refresh();
+				}
+				catch
+				{
+				}
+			};
+			Button del = new Button
+			{
+				Text = "删除",
+				FontSize = 12,
+				HeightRequest = 30,
+				Padding = new Thickness(12, 0),
+				CornerRadius = 15,
+				BackgroundColor = Color.FromArgb("#EEF2F6"),
+				TextColor = TitleColor
+			};
+			del.Clicked += async delegate
+			{
+				bool ok = await DisplayAlert("删除模型", "确定删除 " + captured + " ？", "删除", "取消");
+				if (!ok) return;
+				try { File.Delete(Path.Combine(LocalModelStore.Dir, captured)); } catch { }
+				try
+				{
+					if (Microsoft.Maui.Storage.Preferences.Get("local_model_file", "") == captured)
+						Microsoft.Maui.Storage.Preferences.Set("local_model_file", "");
+				}
+				catch
+				{
+				}
+				Refresh();
+			};
+			btns.Children.Add(use);
+			btns.Children.Add(del);
+			v.Children.Add(btns);
+			card.Content = v;
+			_extra.Children.Add(card);
+			n++;
+		}
+		if (n == 0)
+		{
+			_extra.Children.Add(new Label { Text = "（没有额外导入的模型）", FontSize = 11, TextColor = SubColor });
+		}
 	}
 
 	private async Task ToggleAsync(LocalModelStore.ModelInfo m)
