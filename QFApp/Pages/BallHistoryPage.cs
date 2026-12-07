@@ -66,42 +66,63 @@ public class BallHistoryPage : ContentPage
 		Label hint = new Label { FontSize = 11, TextColor = SubColor };
 		root.Children.Add(hint);
 
+		HorizontalStackLayout swRow = new HorizontalStackLayout { Spacing = 6 };
+		Switch allSwitch = new Switch { IsToggled = false, VerticalOptions = LayoutOptions.Center };
+		swRow.Children.Add(allSwitch);
+		swRow.Children.Add(new Label
+		{
+			Text = "列出全部期（没出过的也显示）",
+			FontSize = 11,
+			TextColor = TitleColor,
+			VerticalOptions = LayoutOptions.Center
+		});
+		root.Children.Add(swRow);
+
 		VerticalStackLayout list = new VerticalStackLayout { Spacing = 6 };
 		root.Children.Add(list);
 
-		try
+		Action rebuild = null;
+		rebuild = delegate
 		{
-			if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
-			List<Draw> rows = DrawStore.Rows;
-			int shown = 0;
-			bool specialOnly = false;
-			// 从最新往旧列，最多 60 期
-			for (int i = rows.Count - 1; i >= 0 && shown < 60; i--)
+			try
 			{
-				Draw d = rows[i];
-				int pos = Array.IndexOf(d.Balls, ball);
-				if (pos < 0) continue;
-				bool special = pos == 6;
-				if (special) specialOnly = true;
-				list.Children.Add(BuildRow(d, d.Balls, pos, ball, typeName));
-				shown++;
+				list.Children.Clear();
+				if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
+				List<Draw> rows = DrawStore.Rows;
+				bool showAll = allSwitch.IsToggled;
+				int shown = 0;
+				int scanned = 0;
+				bool specialOnly = false;
+				// 从最新往旧列：只看出现过的最多 60 次；全列模式则最多 60 期
+				for (int i = rows.Count - 1; i >= 0; i--)
+				{
+					Draw d = rows[i];
+					int pos = Array.IndexOf(d.Balls, ball);
+					bool has = pos >= 0;
+					if (has && pos == 6) specialOnly = true;
+					if (!has && !showAll) continue;
+					if (showAll) { if (scanned >= 60) break; scanned++; }
+					else if (shown >= 60) break;
+					list.Children.Add(BuildRow(d, d.Balls, has ? pos : -1, ball, typeName, has));
+					if (has) shown++;
+				}
+				if (shown == 0 && !showAll)
+					list.Children.Add(new Label { Text = "最近 60 期里没出过这个号码。", FontSize = 12, TextColor = SubColor });
+				hint.Text = typeName + " · 最近 " + (showAll ? scanned : 60) + " 期里出过 " + shown + " 次"
+					+ (specialOnly ? "（含特码）" : "") + " · 黄框 = 这个号码";
 			}
-			if (shown == 0)
+			catch (Exception ex)
 			{
-				list.Children.Add(new Label { Text = "最近 60 期里没出过这个号码。", FontSize = 12, TextColor = SubColor });
+				list.Children.Add(new Label { Text = "读取失败：" + ex.Message, FontSize = 12, TextColor = SubColor });
 			}
-			hint.Text = typeName + " · 最近 60 期里出过 " + shown + " 次" + (specialOnly ? "（含特码）" : "")
-				+ " · 黄框 = 这个号码";
-		}
-		catch (Exception ex)
-		{
-			list.Children.Add(new Label { Text = "读取失败：" + ex.Message, FontSize = 12, TextColor = SubColor });
-		}
+		};
+		allSwitch.Toggled += delegate { rebuild(); };
+		rebuild();
 
 		Content = new ScrollView { Content = root };
 	}
 
-	private View BuildRow(Draw d, int[] balls, int pos, int ball, string typeName)
+	private View BuildRow(Draw d, int[] balls, int pos, int ball, string typeName, bool has)
 	{
 		Border card = new Border
 		{
@@ -129,7 +150,7 @@ public class BallHistoryPage : ContentPage
 		head.Add(tag, 0, 0);
 		head.Add(new Label
 		{
-			Text = "第" + DrawText.Period(d) + "期" + (pos == 6 ? "（特码）" : ""),
+			Text = "第" + DrawText.Period(d) + "期" + (pos == 6 ? "（特码）" : (has ? "" : "（未出）")),
 			FontSize = 15,
 			FontAttributes = FontAttributes.Bold,
 			TextColor = TitleColor,
