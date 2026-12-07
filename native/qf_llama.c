@@ -32,7 +32,7 @@ static struct llama_sampler* qf_make_sampler(void) {
     struct llama_sampler* smpl = llama_sampler_chain_init(sp);
     llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.8f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.6f));   // 小模型别开太高，容易跑飞
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     return smpl;
 }
@@ -67,8 +67,10 @@ void* qf_load(const char* path, int n_ctx, int n_threads) {
     return c;
 }
 
+// parse_special 必须是 1：ChatML 里的 <|im_start|>/<|im_end|> 要当作「特殊 token」切，
+// 传 0 的话它们会被当普通文字拆碎，模型就不知道在对话，输出直接跑偏。
 static int qf_tokenize(const struct llama_vocab* v, const char* text, llama_token* out, int cap) {
-    return llama_tokenize(v, text, (int32_t)strlen(text), out, cap, 1, 0);
+    return llama_tokenize(v, text, (int32_t)strlen(text), out, cap, 1, 1);
 }
 
 static void qf_reset(qf_ctx* c) {
