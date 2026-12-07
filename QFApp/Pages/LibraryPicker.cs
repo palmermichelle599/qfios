@@ -137,7 +137,8 @@ internal static class LibraryPicker
 			catch
 			{
 			}
-			await page.DisplayAlert("已导入", name + "\n共 " + FormulaLibrary.CountLines(text) + " 条公式", "好");
+			// 成功提示不 await：先把文本交回调用方填进输入框，别让提示框卡住导入
+			_ = page.DisplayAlert("已导入", name + "\n共 " + FormulaLibrary.CountLines(text) + " 条公式", "好");
 			return text;
 		}
 		catch (Exception ex)

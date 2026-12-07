@@ -309,14 +309,20 @@ public class FilesPage : ContentPage
 
 	private void Complete(string path)
 	{
+		_ = CompleteAsync(path);
+	}
+
+	/// <summary>先退出选择页，再把结果交回调用方：否则调用方会在转场动画里弹提示框。</summary>
+	private async System.Threading.Tasks.Task CompleteAsync(string path)
+	{
+		try { await Navigation.PopAsync(); } catch { }
 		try { _pick?.TrySetResult(path ?? ""); } catch { }
-		try { _ = Navigation.PopAsync(); } catch { }
 	}
 
 	private async System.Threading.Tasks.Task CancelAsync()
 	{
-		try { _pick?.TrySetResult(""); } catch { }
 		try { await Navigation.PopAsync(); } catch { }
+		try { _pick?.TrySetResult(""); } catch { }
 	}
 
 	/// <summary>点 .fan：跳到「方案设计/运算」并载入这个方案。</summary>
