@@ -565,6 +565,16 @@ public class WorkbenchPage : ContentPage
 		{
 			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
 		}
+		// 末尾加「下一期」（最新已开奖 + 1），并默认选中它 = 预测期
+		try
+		{
+			Draw last = rows[rows.Count - 1];
+			string nextLabel = last.Date.Substring(0, 4) + "年" + (last.Period + 1).ToString("000") + "期（下一期）";
+			if (!_period.Items.Contains(nextLabel)) _period.Items.Add(nextLabel);
+		}
+		catch
+		{
+		}
 		_period.SelectedIndex = _period.Items.Count - 1;
 		UpdateParamButton();
 	}
