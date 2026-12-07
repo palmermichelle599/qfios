@@ -130,7 +130,20 @@ public class FilesPage : ContentPage
 		{
 		}
 #endif
+		// 兜底：万一被 iOS 的右滑手势弹出了导航栈，这里把页面压回去，
+		// 否则用户看到的是一张空白页（内容还在，只是不在栈上）
+		try
+		{
+			bool onStack = false;
+			foreach (Page p in Navigation.NavigationStack) if (ReferenceEquals(p, this)) { onStack = true; break; }
+			if (!onStack) _ = Navigation.PushAsync(this, false);
+		}
+		catch
+		{
+		}
 		Refresh();
+		if (_list.Children.Count == 0)
+			_list.Children.Add(new Label { Text = "（这个目录是空的）", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
 	}
 
 	private async System.Threading.Tasks.Task NewFolderAsync()

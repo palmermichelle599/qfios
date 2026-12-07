@@ -1199,7 +1199,16 @@ public class PlanPage : ContentPage
 				string note = StepNote(st);
 				int d0;
 				if (!dep.TryGetValue(i, out d0)) d0 = 0;
-				string line = new string(' ', d0 * 2) + (d0 == 0 ? "├ " : "└ ") + st.ClassName + "." + st.ActionName;
+				// 照桌面版画树：父步骤「└-●」，叶子步骤「--」，按层级缩进；
+				// 有参数取值的叶子后面标「(有详细参数)」
+				bool hasChild = false;
+				int dNext;
+				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext) && dNext > d0) hasChild = true;
+				bool hasParams = st.Params != null && st.Params.Length > 0 && st.Params[0] != 0;
+				string indent = new string(' ', d0 * 3);
+				string branch = hasChild ? "└-● " : "--";
+				string line = indent + branch + st.ClassName + "." + st.ActionName
+					+ (!hasChild && hasParams ? "(有详细参数)" : "");
 				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
 				Label lb = new Label
 				{
