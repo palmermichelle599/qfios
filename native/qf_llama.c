@@ -1,5 +1,9 @@
 // llama.cpp 的 C 封装：只暴露几个「参数全是基本类型/指针」的函数，
 // C# 侧就不用去匹配 llama_batch / llama_model_params 这些结构体布局。
+//
+// 2026-12-07 修：之前 qf_generate 每次只把「提示词最后一个 token」送进模型（prefill 缺失），
+// 模型等于没看到问题，输出的是胡话。现在改成「整段 prefill → 逐 token 解码」，
+// 并且每次生成前重建 KV（不重新加载模型），避免上一轮的上下文串味。
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,11 +18,23 @@ typedef struct qf_ctx {
     const struct llama_vocab* vocab;
     struct llama_context* lctx;
     struct llama_sampler* smpl;
+    struct llama_context_params cp;
     int n_ctx;
+    int used;          // 这一轮是否已经跑过（跑过就重建 KV）
 } qf_ctx;
 
 static void qf_log_cb(enum ggml_log_level level, const char* text, void* user_data) {
     (void)level; (void)text; (void)user_data;   // 手机端不刷日志
+}
+
+static struct llama_sampler* qf_make_sampler(void) {
+    struct llama_sampler_chain_params sp = llama_sampler_chain_default_params();
+    struct llama_sampler* smpl = llama_sampler_chain_init(sp);
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.8f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    return smpl;
 }
 
 void* qf_load(const char* path, int n_ctx, int n_threads) {
@@ -26,7 +42,7 @@ void* qf_load(const char* path, int n_ctx, int n_threads) {
     llama_backend_init();
 
     struct llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 99;          // Metal 全量卸载
+    mp.n_gpu_layers = 0;           // 现在这套静态库是 CPU 版（GGML_METAL=OFF）
 
     struct llama_model* model = llama_model_load_from_file(path, mp);
     if (!model) return NULL;
@@ -40,19 +56,14 @@ void* qf_load(const char* path, int n_ctx, int n_threads) {
     struct llama_context* lctx = llama_init_from_model(model, cp);
     if (!lctx) { llama_model_free(model); return NULL; }
 
-    struct llama_sampler_chain_params sp = llama_sampler_chain_default_params();
-    struct llama_sampler* smpl = llama_sampler_chain_init(sp);
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
-    llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-
     qf_ctx* c = (qf_ctx*)calloc(1, sizeof(qf_ctx));
     c->model = model;
     c->vocab = llama_model_get_vocab(model);
     c->lctx = lctx;
-    c->smpl = smpl;
+    c->smpl = qf_make_sampler();
+    c->cp = cp;
     c->n_ctx = cp.n_ctx;
+    c->used = 0;
     return c;
 }
 
@@ -60,31 +71,46 @@ static int qf_tokenize(const struct llama_vocab* v, const char* text, llama_toke
     return llama_tokenize(v, text, (int32_t)strlen(text), out, cap, 1, 0);
 }
 
+static void qf_reset(qf_ctx* c) {
+    if (c->smpl) { llama_sampler_free(c->smpl); c->smpl = NULL; }
+    if (c->lctx) { llama_free(c->lctx); c->lctx = NULL; }
+    c->lctx = llama_init_from_model(c->model, c->cp);
+    c->smpl = qf_make_sampler();
+    c->used = 0;
+}
+
 int qf_generate(void* handle, const char* prompt, int max_tokens,
                 char* out, int out_cap, qf_piece_cb cb, void* ud) {
     qf_ctx* c = (qf_ctx*)handle;
     if (!c || !prompt || !out) return -1;
+    if (!c->lctx || !c->smpl) return -3;
+    if (c->used) {
+        qf_reset(c);
+        if (!c->lctx || !c->smpl) return -3;
+    }
+    c->used = 1;
+    out[0] = 0;
 
     llama_token* toks = (llama_token*)malloc(sizeof(llama_token) * c->n_ctx);
     int n = qf_tokenize(c->vocab, prompt, toks, c->n_ctx - 8);
     if (n <= 0) { free(toks); return -2; }
 
+    // 1) 整段 prefill：模型必须看到完整提示词
+    if (llama_decode(c->lctx, llama_batch_get_one(toks, n)) != 0) { free(toks); return -4; }
+
     int written = 0;
     int produced = 0;
     if (max_tokens <= 0) max_tokens = 256;
 
+    // 2) 逐 token 采样 + 单 token 解码
     for (int i = 0; i < max_tokens; i++) {
         if (n + 1 >= c->n_ctx) break;
-        struct llama_batch batch = llama_batch_get_one(toks + (n - 1), 1);
-        if (llama_decode(c->lctx, batch) != 0) break;
-
         llama_token id = llama_sampler_sample(c->smpl, c->lctx, -1);
         llama_sampler_accept(c->smpl, id);
-
         if (llama_vocab_is_eog(c->vocab, id)) break;
 
         char piece[256];
-        int np = llama_token_to_piece(c->vocab, id, piece, (int)sizeof(piece), 0, 1);
+        int np = llama_token_to_piece(c->vocab, id, piece, (int)sizeof(piece) - 1, 0, 1);
         if (np > 0) {
             piece[np] = 0;
             if (cb) cb(piece, ud);
@@ -96,6 +122,7 @@ int qf_generate(void* handle, const char* prompt, int max_tokens,
         }
         toks[n++] = id;
         produced++;
+        if (llama_decode(c->lctx, llama_batch_get_one(&toks[n - 1], 1)) != 0) break;
     }
 
     free(toks);

@@ -1278,17 +1278,42 @@ public class AiPage : ContentPage
 	/// <summary>本地模型没工具调用能力，用一段紧凑的对话提示词。</summary>
 	private string BuildLocalPrompt(string userText)
 	{
+		string model = "";
+		try { model = System.IO.Path.GetFileName(NativeLlama.ModelPath() ?? "").ToLowerInvariant(); } catch { }
+		// Qwen2.5 用 ChatML；不用模板直接「用户：/助手：」的话，小模型会把这当成普通文本续写，
+		// 输出代码或胡话（实测 1.5B 就是这样）
+		bool chatml = model.Contains("qwen") || model.Contains("chatml") || model.Contains("internlm") || model.Contains("yi-");
+		string sys = "你是「数据大师」App 内置的彩析助手，回答用中文，先给结论再给依据，别啰嗦。";
 		StringBuilder sb = new StringBuilder();
-		sb.Append("你是「数据大师」App 内置的彩析助手，回答用中文，先给结论再给依据，别啰嗦。\n");
 		int from = Math.Max(0, _history.Count - 6);
-		for (int i = from; i < _history.Count; i++)
+		if (chatml)
 		{
-			if (_history[i] == null || _history[i].Length < 2) continue;
-			sb.Append(_history[i][0] == "user" ? "用户" : "助手").Append("：").Append(_history[i][1]).Append('\n');
+			sb.Append("<|im_start|>system\n").Append(sys).Append("<|im_end|>\n");
+			for (int i = from; i < _history.Count; i++)
+			{
+				if (_history[i] == null || _history[i].Length < 2) continue;
+				sb.Append("<|im_start|>").Append(_history[i][0] == "user" ? "user" : "assistant").Append('\n')
+				  .Append(_history[i][1]).Append("<|im_end|>\n");
+			}
+			sb.Append("<|im_start|>user\n").Append(userText).Append("<|im_end|>\n");
+			sb.Append("<|im_start|>assistant\n");
 		}
-		sb.Append("用户：").Append(userText).Append('\n');
-		sb.Append("助手：");
-		return sb.ToString();
+		else
+		{
+			sb.Append(sys).Append("\n");
+			for (int i = from; i < _history.Count; i++)
+			{
+				if (_history[i] == null || _history[i].Length < 2) continue;
+				sb.Append(_history[i][0] == "user" ? "用户：" : "助手：").Append(_history[i][1]).Append('\n');
+			}
+			sb.Append("用户：").Append(userText).Append('\n');
+			sb.Append("助手：");
+		}
+		string prompt = sb.ToString();
+		// 2048 上下文放不下太长的历史：留头部系统提示 + 尾部最近的对话
+		if (prompt.Length > 3500)
+			prompt = prompt.Substring(0, 300) + "\n…\n" + prompt.Substring(prompt.Length - 3000);
+		return prompt;
 	}
 
 	private string LocalStateText()
