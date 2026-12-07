@@ -348,17 +348,9 @@ public class Zodiac345Page : ContentPage
 				return;
 			}
 
-			// 明细 + 统计
+			// 只出统计结果，不列明细（用户要求：三肖/四肖/五肖统计出来时不要明细）
 			List<string> all = new();
 			foreach (int cnt in new[] { 3, 4, 5 }) all.Add(StatText(cnt));
-			foreach (int cnt in new[] { 3, 4, 5 })
-			{
-				List<(int idx, string name, string z)> recs = Visible(cnt);
-				if (recs.Count == 0) continue;
-				string cn = cnt == 3 ? "三" : cnt == 4 ? "四" : "五";
-				all.Add("【" + _ql + " " + cn + "肖明细 " + recs.Count + "人】\n"
-					+ string.Join("\n", recs.Select(r => "[" + r.name + "] " + r.z)));
-			}
 			string final = string.Join("\n\n", all);
 			_out.Text = final;
 			try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(final); } catch { }
