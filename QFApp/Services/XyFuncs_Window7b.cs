@@ -1232,6 +1232,19 @@ internal static class XyFanStepExec
 	/// <summary>读输入框；为空时退回最近一次步骤输出（原版靠基本操作类步骤搬框）。</summary>
 	public static string InputOf(XyFanRun run, int window, string what)
 	{
+		// 分组功能（窗口6）读的是「查询结果」，不是自己上一次的输出：
+		// 方案的 5 个「分组提取(定位=N)」都吃同一份查询结果，
+		// 如果让它读窗口6自己的输出框，第一个提取写进去之后，第二个开始就拿到结果文本 →
+		// 报「输入框里没有可用的公式」。
+		if (what != null && what.IndexOf("分组", StringComparison.Ordinal) >= 0)
+		{
+			int qbox = OutBox(1);
+			if (qbox > 0)
+			{
+				string q = run.State.Get(qbox);
+				if (q.Length > 0) return q;
+			}
+		}
 		int box = InBox(window);
 		if (box > 0)
 		{
@@ -1319,6 +1332,16 @@ internal static class XyFanStepExec
 		XyZhu sv = Settings(run, step);
 		XyFuncContext c = MakeCtx(run, step, sv, input, paramText);
 		string result = XyFuncRegistry.Run(name, c);
+		// 每一步的「输入字数 → 输出字数」都记一笔：手机端某个方案在中间某步断了，
+		// 详细内容里一眼就能看出是哪一步把数据丢了（电脑端能算、手机算不了时特别有用）
+		try
+		{
+			run.Trace.Add(string.Format("{0}：输入 {1} 字 → 输出 {2} 字",
+				Desc(step), (input ?? "").Length, (result ?? "").Length));
+		}
+		catch
+		{
+		}
 		if (result == null)
 		{
 			run.Gaps.Add(Desc(step) + "：动作码 0x" + step.WorkType.ToString("X")
@@ -1567,12 +1590,24 @@ internal static class XyFanStepExec
 	public static bool Store(XyFanRun run, XyFanStep step, string text, XyZhu z)
 	{
 		int box = OutBox(step.Window);
-		if (box > 0)
+		// 「分组提取」不覆盖自己窗口的输出框：它下一步还要读同一份查询结果
+		bool isFenzuTiqu = (step.ActionName ?? "").StartsWith("分组提取", StringComparison.Ordinal);
+		if (box > 0 && !isFenzuTiqu)
 		{
 			run.State.Set(box, text ?? "");
 			run.State.LastBox = box;
 		}
-		if (!string.IsNullOrEmpty(text)) run.State.LastText = text;
+		if (!string.IsNullOrEmpty(text))
+		{
+			// 「窗口设置 / 选择参数 / 分析期数增减」这类是配置步骤，输出的是状态话术，
+			// 不能当成「最近一次数据输出」——否则下一步取输入时会拿到一句「窗口6设置已载入…」，
+			// 分组提取就会报「输入框里没有可用的公式」。
+			string an = step.ActionName ?? "";
+			bool isSetup = an.IndexOf("设置", StringComparison.Ordinal) >= 0
+				|| an.IndexOf("选择公式查询参数", StringComparison.Ordinal) >= 0
+				|| an.IndexOf("期数增", StringComparison.Ordinal) >= 0;
+			if (!isSetup) run.State.LastText = text;
+		}
 
 		if (z == null || z.F[XyZhu.FieldType] < 0) return true;   // 纯文本步骤（验证/查询/统计的文本）
 		if (!XyFanText.ValidClass((int)z.F[XyZhu.FieldType])) return true;
