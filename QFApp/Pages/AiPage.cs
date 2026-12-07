@@ -305,7 +305,7 @@ public class AiPage : ContentPage
 		page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
 		page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		page.Add(new ScrollView { Content = root }, 0, 0);
-		page.Add(bottomBar, 1, 0);
+		page.Add(bottomBar, 0, 1);   // 参数是 (列, 行)：写成 (1,0) 会跑到右边那一列去
 		Content = page;
 
 		try
