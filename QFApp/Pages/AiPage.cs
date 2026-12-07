@@ -1337,6 +1337,9 @@ public class AiPage : ContentPage
 		catch
 		{
 		}
+		// 本地模型没有工具调用，把「最近 N 期 + 能算的先算好」直接塞进系统提示
+		string dataCtx = BuildLocalDataContext(userText);
+		if (dataCtx.Length > 0) sys += "\n" + dataCtx;
 		StringBuilder sb = new StringBuilder();
 		int from = Math.Max(0, _history.Count - 6);
 		if (chatml)
@@ -1420,6 +1423,82 @@ public class AiPage : ContentPage
 			BarTextColor = Color.FromArgb("#1F2A36")
 		};
 		return np;
+	}
+
+	/// <summary>
+	/// 本地模型没有工具调用能力，所以这里把「当前彩种最近 N 期」直接拼进提示词，
+	/// 并且对「连肖/连码」这类有明显算法的问法先在本机算好，再让模型解释。
+	/// </summary>
+	private string BuildLocalDataContext(string question)
+	{
+		try
+		{
+			if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
+			List<Draw> rows = DrawStore.Rows;
+			if (rows.Count == 0) return "";
+			int n = 20;
+			System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(question ?? "", @"(\d{1,2})\s*期");
+			if (m.Success) { int v; if (int.TryParse(m.Groups[1].Value, out v) && v >= 3 && v <= 50) n = v; }
+			if (n > rows.Count) n = rows.Count;
+
+			StringBuilder sb = new StringBuilder();
+			sb.Append("【本机数据】彩种：").Append(DrawRepo.Cur != null ? DrawRepo.Cur.Name : "")
+			  .Append("，共 ").Append(rows.Count).Append(" 期。下面是最近 ").Append(n).Append(" 期（期号 生肖(按开奖顺序)）：\n");
+			for (int i = rows.Count - n; i < rows.Count; i++)
+			{
+				Draw d = rows[i];
+				sb.Append(DrawText.Period(d)).Append("  ");
+				for (int k = 0; k < 7 && k < d.Balls.Length; k++)
+				{
+					if (k > 0) sb.Append(' ');
+					int z = XyWindow4Core.ValueOf(3, d.Balls[k], ParseYear(d.Date));
+					sb.Append(XyClassValue.AnimalName(z));
+				}
+				sb.Append('\n');
+			}
+
+			// 连肖：最近 n 期里每期都出现过的生肖
+			bool aboutLian = (question ?? "").IndexOf("连肖", StringComparison.Ordinal) >= 0
+				|| (question ?? "").IndexOf("连续", StringComparison.Ordinal) >= 0;
+			if (aboutLian)
+			{
+				List<HashSet<string>> per = new List<HashSet<string>>();
+				for (int i = rows.Count - n; i < rows.Count; i++)
+				{
+					HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
+					for (int k = 0; k < 7 && k < rows[i].Balls.Length; k++)
+					{
+						int z = XyWindow4Core.ValueOf(3, rows[i].Balls[k], ParseYear(rows[i].Date));
+						set.Add(XyClassValue.AnimalName(z));
+					}
+					per.Add(set);
+				}
+				List<string> common = new List<string>();
+				for (int v = 1; v <= 12; v++)
+				{
+					string a = XyClassValue.AnimalName(v);
+					bool all = true;
+					foreach (HashSet<string> s in per) if (!s.Contains(a)) { all = false; break; }
+					if (all) common.Add(a);
+				}
+				sb.Append("【本机已算】最近 ").Append(n).Append(" 期每期都出现的生肖（连肖）：")
+				  .Append(common.Count == 0 ? "没有（没有哪个生肖能连着每期都出）" : string.Join("、", common))
+				  .Append("\n");
+			}
+			sb.Append("回答时直接用这些数据，不要说「无法获取数据」；算法和口径要讲清楚。\n");
+			return sb.ToString();
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	private static int ParseYear(string date)
+	{
+		int y;
+		if (!string.IsNullOrEmpty(date) && date.Length >= 4 && int.TryParse(date.Substring(0, 4), out y)) return y;
+		return DateTime.Now.Year;
 	}
 
 	/// <summary>「你是谁 / 介绍一下自己 / 什么模型」这类问题：固定回答，别让小模型编。</summary>
