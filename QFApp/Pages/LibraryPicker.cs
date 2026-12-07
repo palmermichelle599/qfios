@@ -106,56 +106,38 @@ internal static class LibraryPicker
 		return true;
 	}
 
-	/// <summary>走系统文件选择器（「文件」App / Filza 的文件提供者），复制进公式库并返回文本。</summary>
+	/// <summary>
+	/// 「导入」按钮：直接用 App 自己的文件列表（FilesPage 选择模式）挑文件，不弹 iOS 文件选择器。
+	/// 选中的文件如果不在公式库里，顺手复制一份进公式库，别的窗口也能选到。
+	/// </summary>
 	public static async Task<string> PickSystemTextAsync(Page page, string title)
 	{
 		try
 		{
-			FilePickerFileType type = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
-			{
-				{ DevicePlatform.iOS, new[] { "public.data", "public.item", "public.text" } },
-				{ DevicePlatform.MacCatalyst, new[] { "public.data", "public.item", "public.text" } },
-				{ DevicePlatform.Android, new[] { "*/*" } },
-				{ DevicePlatform.WinUI, new[] { "*" } },
-			});
-			FileResult fr = await FilePicker.Default.PickAsync(new PickOptions
-			{
-				PickerTitle = title ?? "选择公式库文件",
-				FileTypes = type
-			});
-			if (fr == null) return "";
-
-			byte[] bytes;
-			using (Stream s = await fr.OpenReadAsync())
-			{
-				using MemoryStream ms = new MemoryStream();
-				await s.CopyToAsync(ms);
-				bytes = ms.ToArray();
-			}
-			if (bytes == null || bytes.Length == 0)
-			{
-				await page.DisplayAlert("导入失败", "文件是空的。", "好");
-				return "";
-			}
-
-			string name = FormulaLibrary.Normalize(fr.FileName);
-			string path = Path.Combine(FormulaLibrary.Dir, name);
-			if (File.Exists(path))
-			{
-				string stem = Path.GetFileNameWithoutExtension(name);
-				string ext = Path.GetExtension(name);
-				path = Path.Combine(FormulaLibrary.Dir, stem + "_" + DateTime.Now.ToString("HHmmss") + ext);
-			}
-			File.WriteAllBytes(path, bytes);
+			string path = await FilesPage.PickAsync(page, title ?? "选择文件", ".txt|.xyk|.fan|.csv|.nq|.dat");
+			if (string.IsNullOrEmpty(path)) return "";
 
 			int bad;
 			string text = FormulaLibrary.LoadText(path, out bad);
 			if (string.IsNullOrWhiteSpace(text))
 			{
-				await page.DisplayAlert("导入失败", "这个文件里没有可读的公式：" + fr.FileName, "好");
+				await page.DisplayAlert("导入失败", "这个文件里没有可读的公式：" + Path.GetFileName(path), "好");
 				return "";
 			}
-			await page.DisplayAlert("已导入", fr.FileName + "\n共 " + FormulaLibrary.CountLines(text) + " 条公式\n（已复制到公式库，其它窗口也能选）", "好");
+			string name = Path.GetFileName(path);
+			try
+			{
+				string libDir = Path.GetFullPath(FormulaLibrary.Dir);
+				if (!Path.GetFullPath(path).StartsWith(libDir, StringComparison.OrdinalIgnoreCase))
+				{
+					FormulaLibrary.Save(name, text, false);
+					name += "（已存入公式库）";
+				}
+			}
+			catch
+			{
+			}
+			await page.DisplayAlert("已导入", name + "\n共 " + FormulaLibrary.CountLines(text) + " 条公式", "好");
 			return text;
 		}
 		catch (Exception ex)

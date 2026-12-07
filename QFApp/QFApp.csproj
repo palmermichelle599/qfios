@@ -18,14 +18,20 @@
 
     <ApplicationTitle>数据大师</ApplicationTitle>
     <ApplicationId>com.palmermichelle599.qf</ApplicationId>
-    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
-    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.17</ApplicationDisplayVersion>
+    <ApplicationVersion>17</ApplicationVersion>
     <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net10.0-ios'">15.0</SupportedOSPlatformVersion>
 
     <!-- CI 的 Xcode 小版本经常和 .NET iOS SDK 对不上，跳过精确校验 -->
     <ValidateXcodeVersion>false</ValidateXcodeVersion>
     <MtouchLink Condition="'$(LocalCheck)' != 'true'">SdkOnly</MtouchLink>
     <NoWarn>$(NoWarn);CS0067;CS0169;CS0414;CS0649;CS1998;CS8618;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <!-- 本地推理专用构建（ios-local.yml 传 -p:LocalEngine=true）：
+       打开 QF_LOCAL_ENGINE，NativeLlama 才会用 P/Invoke 去调链接进来的 libqf。 -->
+  <PropertyGroup Condition="'$(LocalEngine)' == 'true'">
+    <DefineConstants>$(DefineConstants);QF_LOCAL_ENGINE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

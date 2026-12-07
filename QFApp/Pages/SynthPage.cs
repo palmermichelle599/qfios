@@ -342,9 +342,9 @@ public class SynthPage : ContentPage
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
 		string pick = await DisplayActionSheet("综合输入框", "取消", null,
-			"从文件 App 选文件", "导入（文件夹）", "粘贴", "清空");
+			"从 App 文件列表选文件", "导入（文件夹）", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "从文件 App 选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（结果综合）");
+		else if (pick == "从 App 文件列表选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（结果综合）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（结果综合）");
 		else if (pick == "用 Filza 打开公式库") await LibraryPicker.OpenFilzaAsync(this, _input);
 		else if (pick == "粘贴")

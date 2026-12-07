@@ -26,9 +26,19 @@ public class FilesPage : ContentPage
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 0 };
 	private string _rel = "";
 
-	public FilesPage()
+	/// <summary>选择模式：给「导入」按钮当文件选择器用，点文件就返回路径（不跳方案页）。</summary>
+	private readonly bool _picking;
+	private readonly System.Threading.Tasks.TaskCompletionSource<string> _pick;
+	private readonly string _filter;
+
+	public FilesPage() : this(false, null, "") { }
+
+	private FilesPage(bool picking, System.Threading.Tasks.TaskCompletionSource<string> pick, string filter)
 	{
-		Title = "文件";
+		_picking = picking;
+		_pick = pick;
+		_filter = filter ?? "";
+		Title = picking ? "选择文件" : "文件";
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 0 };
@@ -46,7 +56,15 @@ public class FilesPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
-		top.Add(new Label { Text = "文件", FontSize = 18, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		top.Add(new Label { Text = _picking ? "选择文件" : "文件", FontSize = 18, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		if (_picking)
+		{
+			Button cancel = new Button { Text = "取消", FontSize = 12, WidthRequest = 56, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor, CornerRadius = 8 };
+			cancel.Clicked += delegate { _ = CancelAsync(); };
+			top.Add(cancel, 4, 0);
+		}
+		else
+		{
 		Button addDir = new Button { Text = "📁＋", FontSize = 13, WidthRequest = 46, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		addDir.Clicked += delegate { _ = NewFolderAsync(); };
 		top.Add(addDir, 1, 0);
@@ -67,6 +85,7 @@ public class FilesPage : ContentPage
 		Button filza = new Button { Text = "Filza", FontSize = 12, WidthRequest = 52, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
 		filza.Clicked += delegate { _ = OpenFilzaAsync(); };
 		top.Add(filza, 4, 0);
+		}
 		root.Children.Add(top);
 
 		Grid crumbBar = new Grid
@@ -210,7 +229,20 @@ public class FilesPage : ContentPage
 			string size = fi.Length >= 1024 ? (fi.Length / 1024.0).ToString("0.0") + " KB" : fi.Length + " B";
 			string file = f;
 			Action tap = null;
-			if (file.EndsWith(".fan", StringComparison.OrdinalIgnoreCase))
+			if (_picking)
+			{
+				string nf = file;
+				if (MatchFilter(nf))
+				{
+					tap = delegate { Complete(nf); };
+				}
+				else
+				{
+					string hint = _filter.Length > 0 ? ("这里只收 " + _filter.Replace("|", " ") + " 文件") : "这个文件不能导入";
+					tap = delegate { _ = DisplayAlert(System.IO.Path.GetFileName(nf), hint, "好"); };
+				}
+			}
+			else if (file.EndsWith(".fan", StringComparison.OrdinalIgnoreCase))
 			{
 				tap = delegate { _ = OpenPlanAsync(file); };
 			}
@@ -231,6 +263,60 @@ public class FilesPage : ContentPage
 		{
 			_list.Children.Add(new Label { Text = "这个目录是空的。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
 		}
+	}
+
+	/// <summary>
+	/// App 内文件选择器：推一页本页面的「选择模式」，用户点中文件就返回它的绝对路径；
+	/// 取消/返回返回空串。各窗口的「📥导入」都走这里，不再弹 iOS 文件选择器。
+	/// </summary>
+	public static async System.Threading.Tasks.Task<string> PickAsync(Page host, string title, string filter)
+	{
+		if (host == null) return "";
+		System.Threading.Tasks.TaskCompletionSource<string> tcs = new System.Threading.Tasks.TaskCompletionSource<string>();
+		FilesPage page = new FilesPage(true, tcs, filter);
+		try
+		{
+			INavigation nav = host.Navigation;
+			if (nav != null)
+			{
+				await nav.PushAsync(page);
+			}
+			else
+			{
+				await host.Navigation.PushModalAsync(new NavigationPage(page), false);
+			}
+		}
+		catch
+		{
+			return "";
+		}
+		return await tcs.Task;
+	}
+
+	/// <summary>扩展名过滤：filter 形如 ".txt|.xyk"，空表示全收。</summary>
+	private bool MatchFilter(string path)
+	{
+		if (_filter.Length == 0) return true;
+		foreach (string ext in _filter.Split('|'))
+		{
+			string e = ext.Trim();
+			if (e.Length == 0) continue;
+			if (!e.StartsWith(".", StringComparison.Ordinal)) e = "." + e;
+			if (path.EndsWith(e, StringComparison.OrdinalIgnoreCase)) return true;
+		}
+		return false;
+	}
+
+	private void Complete(string path)
+	{
+		try { _pick?.TrySetResult(path ?? ""); } catch { }
+		try { _ = Navigation.PopAsync(); } catch { }
+	}
+
+	private async System.Threading.Tasks.Task CancelAsync()
+	{
+		try { _pick?.TrySetResult(""); } catch { }
+		try { await Navigation.PopAsync(); } catch { }
 	}
 
 	/// <summary>点 .fan：跳到「方案设计/运算」并载入这个方案。</summary>

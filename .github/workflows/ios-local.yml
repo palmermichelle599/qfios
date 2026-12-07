@@ -1,6 +1,9 @@
 name: build-ios-local-engine
 
-# 本地推理引擎（llama.cpp）专用构建：手动触发，失败不影响正常出包。
+# 本地推理引擎（llama.cpp）专用包：手动触发，失败不影响正常出包。
+# 库里那套 llama.cpp 的构建方式与 native.yml 完全一致（只编 llama/ggml 目标，
+# 不开 server/tools/app，所以不会再出现 llama-server-impl 链接缺失），
+# 再用 -p:LocalEngine=true 让 QFApp.csproj 定义 QF_LOCAL_ENGINE 并链 libqf。
 on:
   workflow_dispatch:
 
@@ -29,20 +32,27 @@ jobs:
           set -e
           git clone --depth 1 https://github.com/ggml-org/llama.cpp.git llama-src
           cmake -B llama-build -S llama-src \
-            -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=OFF \
+            -DGGML_ACCELERATE=ON \
+            -DGGML_BLAS=OFF \
+            -DGGML_OPENMP=OFF \
+            -DLLAMA_CURL=OFF \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
-            -DGGML_METAL=ON 2>&1 | tee cmake.log | tail -20
-          cmake --build llama-build --config Release -- -sdk iphoneos -arch arm64 2>&1 | tee llama-build.log | tail -40
+            -DLLAMA_BUILD_APP=OFF 2>&1 | tee cmake.log | tail -20
+          cmake --build llama-build --config Release --target llama ggml ggml-base ggml-cpu -j 4 2>&1 | tee llama-build.log | tail -40
           mkdir -p QFApp/libs/ios
-          find llama-build -name "*.a" -path "*Release-iphoneos*" -exec cp {} QFApp/libs/ios/ \;
+          find llama-build -name "*.a" -exec cp -v {} QFApp/libs/ios/ \;
           SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" -O2 -c native/qf_llama.c \
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" -O2 -c native/qf_llama.c \
             -I llama-src/include -I llama-src/ggml/include -o qf_llama.o 2>&1 | tee shim.log | tail -20
           ar rcs QFApp/libs/ios/libqf.a qf_llama.o
           ls -lh QFApp/libs/ios
@@ -55,11 +65,12 @@ jobs:
         run: |
           set -e
           LIBS="$PWD/QFApp/libs/ios"
-          FLAGS="-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -lggml-metal -framework Accelerate -framework Metal -framework MetalKit -framework Foundation -framework CoreML -lc++"
+          FLAGS="-L$LIBS -lqf -lllama -lggml -lggml-base -lggml-cpu -framework Accelerate -lc++"
           dotnet publish QFApp/QFApp.csproj \
             -f net10.0-ios \
             -c Release \
             -p:RuntimeIdentifier=ios-arm64 \
+            -p:LocalEngine=true \
             -p:CodesignKey="" \
             -p:CodesignProvision="" \
             -p:CodesignEntitlements="" \

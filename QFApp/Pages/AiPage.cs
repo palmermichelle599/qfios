@@ -152,12 +152,6 @@ public class AiPage : ContentPage
 		});
 		form.Children.Add(docs);
 
-		Button models = Btn("📦 模型", false, delegate
-		{
-			_ = Navigation.PushModalAsync(new ModelPage());
-		});
-		form.Children.Add(models);
-
 		Button web = Btn("🌐 网页版", false, delegate
 		{
 			_ = Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com"));
@@ -174,8 +168,24 @@ public class AiPage : ContentPage
 			card.IsVisible = false;
 			toggle.Text = "⚙️ AI 设置（已填写）";
 		}
-		root.Children.Add(toggle);
 		root.Children.Add(card);
+
+		// 「模型」入口放在最上面一行（原来折叠在设置里，收起后找不到）：
+		// 左边显眼的蓝色「📦 模型」，右边是设置开关。
+		Grid modelRow = new Grid { ColumnSpacing = 8 };
+		modelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		modelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button models = Btn("📦 模型", true, delegate
+		{
+			_ = Navigation.PushModalAsync(new ModelPage());
+		});
+		models.WidthRequest = 104;
+		models.FontSize = 13;
+		models.VerticalOptions = LayoutOptions.Center;
+		toggle.VerticalOptions = LayoutOptions.Center;
+		modelRow.Add(models, 0, 0);
+		modelRow.Add(toggle, 1, 0);
+		root.Children.Insert(2, modelRow);
 
 		Border logBox = new Border
 		{

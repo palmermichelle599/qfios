@@ -378,9 +378,9 @@ public class VerifyPage : ContentPage
 	private async System.Threading.Tasks.Task ShowMenu()
 	{
 		string pick = await DisplayActionSheet("输入框", "取消", null,
-			"从文件 App 选文件", "导入（文件夹）", "从公式库选文件", "用 Filza 打开公式库", "粘贴", "清空");
+			"从 App 文件列表选文件", "导入（文件夹）", "从公式库选文件", "用 Filza 打开公式库", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "从文件 App 选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（公式验证）");
+		else if (pick == "从 App 文件列表选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（公式验证）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（公式验证）");
 		else if (pick == "从公式库选文件") await LibraryPicker.PickFileAsync(this, _input, "从文件 App / Filza 导入（公式验证）");
 		else if (pick == "用 Filza 打开公式库") await LibraryPicker.OpenFilzaAsync(this, _input);

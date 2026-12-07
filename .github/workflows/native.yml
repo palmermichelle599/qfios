@@ -1,10 +1,16 @@
 name: build-llama-ios
 
+# 本地推理引擎（llama.cpp）静态库流水线。
+# 首次构建失败的原因（2026-12-06，run 47680236187）：
+#   -DLLAMA_BUILD_SERVER=OFF 之后，llama.cpp 顶层 app/ 的 llama 可执行文件
+#   仍然要链接 llama-server-impl，于是 `ld: library 'llama-server-impl' not found`。
+# 现在改成「只构建我们要用的库目标」，不再编译 tools/examples/app，第二次不会再撞这个坑。
 on:
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/native.yml'
+      - 'native/**'
 
 jobs:
   llama:
@@ -16,33 +22,52 @@ jobs:
 
       - name: Fetch llama.cpp
         run: |
-          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama
-          cd /tmp/llama
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git llama-src
+          cd llama-src
           echo "LLAMA_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
 
-      - name: Build static libs (ios arm64, no metal)
+      - name: Configure (iOS arm64, static, CPU + Accelerate)
         run: |
-          cd /tmp/llama
-          cmake -B build-ios \
+          cmake -B build-ios -S llama-src \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DGGML_METAL=OFF \
             -DGGML_ACCELERATE=ON \
             -DGGML_BLAS=OFF \
+            -DGGML_OPENMP=OFF \
+            -DLLAMA_CURL=OFF \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
-            -DLLAMA_CURL=OFF
-          cmake --build build-ios --config Release -j 4
-          ls -la build-ios/bin || true
-          find build-ios -name '*.a' | head -20
+            -DLLAMA_BUILD_APP=OFF 2>&1 | tee cmake.log | tail -25
+
+      - name: Build static libs (only llama / ggml)
+        run: |
+          set -o pipefail
+          cmake --build build-ios --config Release --target llama ggml ggml-base ggml-cpu -j 4 2>&1 | tee build.log | tail -40
+          find build-ios -name '*.a' | sort
+
+      - name: Build C shim (libqf.a)
+        run: |
+          set -e
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$SDK" -O2 \
+            -c native/qf_llama.c \
+            -I llama-src/include -I llama-src/ggml/include \
+            -o qf_llama.o 2>&1 | tee shim.log | tail -20
+          mkdir -p out
+          ar rcs out/libqf.a qf_llama.o
+          ls -lh out/libqf.a
 
       - name: Collect libs
         run: |
           mkdir -p out
-          find /tmp/llama/build-ios -name '*.a' -exec cp {} out/ \;
+          find build-ios -name '*.a' -exec cp -v {} out/ \;
           ls -la out
           du -sh out
 
@@ -52,3 +77,20 @@ jobs:
           name: llama-ios-libs
           path: out/*.a
           if-no-files-found: error
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p diag
+          cp -f cmake.log build.log shim.log diag/ 2>/dev/null || true
+          echo "LLAMA_SHA=$LLAMA_SHA" > diag/llama-sha.txt
+          find build-ios -name '*.a' > diag/libs-found.txt 2>/dev/null || true
+          ls -la out > diag/out.txt 2>/dev/null || true
+
+      - name: Upload diag
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-diag
+          path: diag
+          if-no-files-found: ignore

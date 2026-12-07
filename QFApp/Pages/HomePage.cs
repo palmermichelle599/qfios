@@ -445,6 +445,12 @@ public class HomePage : ContentPage
 		_drawSlots.Children.Add(hs);
 		_drawTitle.Text = string.Format("{0} · 最新 {1} · 总分 {2}",
 			DrawRepo.Cur.Name, d1.Label, d1.Total);
+		// CC 源（澳5/天六）把官网原始期号也亮出来：
+		// 官网 202612070116 = 12-07 第 116 场 = 我们显示的 1207116，一眼能看出是「进位」还是「日期取错」。
+		if (DrawRepo.Cur.IsCcPw && DrawData.LastCcSourceIssue.Length > 0)
+		{
+			_drawTitle.Text += " · 源 " + DrawData.LastCcSourceIssue;
+		}
 	}
 
 	/// <summary>大号号码球：球体 + 下方生肖。</summary>

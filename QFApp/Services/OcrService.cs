@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+
+// iOS 专有框架只在 iOS 目标下引用：Windows 本地编译校验（-p:LocalCheck=true）是 net10.0，
+// 没有 Foundation/UIKit，不加这层 #if 会直接报 CS0246。
+#if IOS
 using Foundation;
 using UIKit;
-
-#if IOS
 using Vision;
 #endif
 

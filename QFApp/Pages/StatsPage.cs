@@ -175,7 +175,38 @@ public class StatsPage : ContentPage
 		_func.SelectedIndex = 0;
 	}
 
+	/// <summary>
+	/// 属性手工选择：上半是原版那套「25 个类 → 属性值名 → 点一下追加到属性输入框」的选择器；
+	/// 下半把 81 个基础参数名（原来的那些按钮）收进一个可展开的抽屉，老用法不受影响。
+	/// </summary>
 	private View BuildPickBody()
+	{
+		VerticalStackLayout v = new VerticalStackLayout { Spacing = 8 };
+		v.Children.Add(AttrPickerView.Build(_input, 0));
+
+		View paramBody = BuildParamBody();
+		paramBody.IsVisible = false;
+		Button paramToggle = new Button
+		{
+			Text = "＋ 基础参数名（81 项）",
+			FontSize = 12,
+			HeightRequest = 32,
+			HorizontalOptions = LayoutOptions.Fill,
+			BackgroundColor = Colors.Transparent,
+			TextColor = SubColor
+		};
+		paramToggle.Clicked += delegate
+		{
+			paramBody.IsVisible = !paramBody.IsVisible;
+			paramToggle.Text = paramBody.IsVisible ? "－ 基础参数名（81 项）" : "＋ 基础参数名（81 项）";
+		};
+		v.Children.Add(paramToggle);
+		v.Children.Add(paramBody);
+		return v;
+	}
+
+	/// <summary>81 个基础参数名（平码一…期数合），点击同样追加到输入框。</summary>
+	private View BuildParamBody()
 	{
 		VerticalStackLayout v = new VerticalStackLayout { Spacing = 4 };
 		HorizontalStackLayout row = new HorizontalStackLayout { Spacing = 4 };
@@ -385,9 +416,9 @@ public class StatsPage : ContentPage
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
 		string pick = await DisplayActionSheet("属性输入框", "取消", null,
-			"从文件 App 选文件", "导入（文件夹）", "粘贴", "清空");
+			"从 App 文件列表选文件", "导入（文件夹）", "粘贴", "清空");
 		if (pick == "清空") _input.Text = "";
-		else if (pick == "从文件 App 选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（号码统计）");
+		else if (pick == "从 App 文件列表选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（号码统计）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（号码统计）");
 		else if (pick == "用 Filza 打开公式库") await LibraryPicker.OpenFilzaAsync(this, _input);
 		else if (pick == "粘贴")

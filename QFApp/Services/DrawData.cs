@@ -122,8 +122,15 @@ public static class DrawData
 	///   输出：YYYY-MM-DD 期号(3位) 号1..号7（两位、空格分隔）
 	/// 与 update-draw.yml 的转换逻辑一致。
 	/// </summary>
+	/// <summary>最近一次 CC 接口给的最新「官网期号」，例如 202612070116（= 12-07 第 116 场）。
+	/// 只用于界面核对，不写进数据文件（写进去会破坏 9 列的记录格式）。</summary>
+	public static string LastCcSourceIssue = "";
+
 	/// <summary>把 CC彩票网 /api/result 的 JSON 转成「日期 期号 7个号码」。
-	/// 期号 = (年-2000)*10000+月*100+日 再拼序号，例如 2026-12-07 第12场 → 26120712。</summary>
+	/// 期号 = 月日 + 场次：12-07 第 114 场 → 1207114（(mo*100+dd)*1000+sub）。
+	/// 2026-12-07 实测 1 天 288 期、场次 0001..0288 每天 00:00 归 1，
+	/// 接口字段 issue.issue（20261207）与 createtime 的日期完全一致，
+	/// 所以这里优先用 issue.issue 定日期，createtime 只当后备，避免格式变化时取错日期。</summary>
 	public static string ConvertCcCpw(string json)
 	{
 		try
@@ -132,20 +139,45 @@ public static class DrawData
 			if (!doc.RootElement.TryGetProperty("body", out System.Text.Json.JsonElement body)) return "";
 			if (!body.TryGetProperty("issuelist", out System.Text.Json.JsonElement list)) return "";
 			System.Text.StringBuilder sb = new();
+			string newest = "";
 			foreach (System.Text.Json.JsonElement it in list.EnumerateArray())
 			{
 				try
 				{
 					System.Text.Json.JsonElement iss = it.GetProperty("issue");
 					System.Text.Json.JsonElement res = it.GetProperty("result");
-					string ct = iss.TryGetProperty("createtime", out var c) ? c.GetString() : "";
+					string oi = iss.TryGetProperty("officialissue", out var o) ? (o.GetString() ?? "") : "";
 					int sub = iss.TryGetProperty("subissue", out var sb2) ? sb2.GetInt32() : 0;
-					if (ct == null || ct.Length < 10 || sub <= 0) continue;
-					string day = ct.Substring(0, 10);
-					if (!int.TryParse(day.Substring(0, 4), out int yr)) continue;
-					if (!int.TryParse(day.Substring(5, 2), out int mo)) continue;
-					if (!int.TryParse(day.Substring(8, 2), out int dd)) continue;
-					// 期号不带年份：月日 + 场次，例如 12 月 07 日第 104 场 → 1207104
+					if (sub <= 0 || sub > 999) continue;
+					// 日期：优先 officialissue/issue 的 YYYYMMDD（8 位），拿不到再退回 createtime
+					int ymd = 0;
+					string head = "";
+					if (iss.TryGetProperty("issue", out var isv))
+					{
+						if (isv.ValueKind == System.Text.Json.JsonValueKind.Number) ymd = isv.GetInt32();
+						else head = isv.GetString() ?? "";
+					}
+					if (ymd <= 0 && oi.Length >= 8 && int.TryParse(oi.Substring(0, 8), out int ymd2)) ymd = ymd2;
+					if (ymd <= 0 && head.Length >= 8 && int.TryParse(head.Substring(0, 8), out int ymd3)) ymd = ymd3;
+					string day;
+					int mo, dd;
+					if (ymd > 20000101)
+					{
+						mo = ymd / 100 % 100;
+						dd = ymd % 100;
+						day = (ymd / 10000).ToString("0000") + "-" + mo.ToString("00") + "-" + dd.ToString("00");
+					}
+					else
+					{
+						string ct = iss.TryGetProperty("createtime", out var c) ? (c.GetString() ?? "") : "";
+						if (ct.Length < 10) continue;
+						day = ct.Substring(0, 10);
+						if (!int.TryParse(day.Substring(5, 2), out mo)) continue;
+						if (!int.TryParse(day.Substring(8, 2), out dd)) continue;
+					}
+					if (mo < 1 || mo > 12 || dd < 1 || dd > 31) continue;
+					if (string.CompareOrdinal(oi, newest) > 0) newest = oi;
+					// 期号不带年份：月日 + 场次，例如 12 月 07 日第 114 场 → 1207114
 					long period = (mo * 100 + dd) * 1000L + sub;
 					System.Text.StringBuilder nums = new();
 					bool ok = true;
@@ -163,6 +195,7 @@ public static class DrawData
 				{
 				}
 			}
+			if (newest.Length > 0) LastCcSourceIssue = newest;
 			return sb.ToString();
 		}
 		catch
