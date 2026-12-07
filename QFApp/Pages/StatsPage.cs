@@ -182,7 +182,7 @@ public class StatsPage : ContentPage
 	private View BuildPickBody()
 	{
 		VerticalStackLayout v = new VerticalStackLayout { Spacing = 8 };
-		v.Children.Add(AttrPickerView.Build(_input, 0));
+		v.Children.Add(AttrPickerView.Build(this, _input, 0));
 
 		View paramBody = BuildParamBody();
 		paramBody.IsVisible = false;

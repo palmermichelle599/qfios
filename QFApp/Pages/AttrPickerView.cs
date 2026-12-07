@@ -27,8 +27,8 @@ internal static class AttrPickerView
 	private static readonly Color BlueBall = Color.FromArgb("#2F6BFF");
 	private static readonly Color GreenBall = Color.FromArgb("#1F9D55");
 
-	/// <summary>造一个完整的选择器：类下拉 + 值按钮网格 + 已追加提示。</summary>
-	public static View Build(Editor target, int initialClass = 0)
+	/// <summary>造一个完整的选择器：类按钮（点开列表）+ 值按钮网格 + 已追加提示。</summary>
+	public static View Build(Page page, Editor target, int initialClass = 0)
 	{
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 6 };
 
@@ -39,11 +39,17 @@ internal static class AttrPickerView
 			TextColor = SubColor
 		};
 
-		Picker cls = new Picker { Title = "属性类", FontSize = 12, WidthRequest = 150 };
-		for (int c = 0; c < XyClassValue.Count; c++)
+		Button cls = new Button
 		{
-			cls.Items.Add(XyClassValue.NameOf(c) + " [" + XyClassValue.ModOf(c) + "]");
-		}
+			Text = ClassLabel(initialClass) + "  ▾",
+			FontSize = 12,
+			HeightRequest = 34,
+			Padding = new Thickness(10, 0),
+			CornerRadius = 8,
+			BackgroundColor = ChipBg,
+			TextColor = TitleColor,
+			HorizontalOptions = LayoutOptions.Start
+		};
 
 		FlexLayout grid = new FlexLayout
 		{
@@ -66,6 +72,18 @@ internal static class AttrPickerView
 		root.Children.Add(grid);
 
 		Action<int> fill = null;
+		cls.Clicked += async delegate
+		{
+			string[] items = new string[XyClassValue.Count];
+			for (int c = 0; c < XyClassValue.Count; c++) items[c] = ClassLabel(c);
+			string pick = await page.DisplayActionSheet("属性类型（照桌面版写法）", "取消", null, items);
+			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+			int sel = Array.IndexOf(items, pick);
+			if (sel < 0) return;
+			cls.Text = ClassLabel(sel) + "  ▾";
+			fill(sel);
+		};
+
 		fill = delegate (int c)
 		{
 			if (c < 0 || c >= XyClassValue.Count) c = 0;
@@ -86,14 +104,17 @@ internal static class AttrPickerView
 			hint.Text = XyClassValue.NameOf(c) + "：共 " + mod + " 个属性值，点名字追加";
 		};
 
-		cls.SelectedIndexChanged += delegate
-		{
-			if (cls.SelectedIndex >= 0) fill(cls.SelectedIndex);
-		};
-		cls.SelectedIndex = Math.Max(0, Math.Min(initialClass, XyClassValue.Count - 1));
-		fill(cls.SelectedIndex);
+		int start = Math.Max(0, Math.Min(initialClass, XyClassValue.Count - 1));
+		cls.Text = ClassLabel(start) + "  ▾";
+		fill(start);
 
 		return root;
+	}
+
+	/// <summary>桌面版写法：单特类公式[模49] -- 0（模数两位补零，后面是类索引）。</summary>
+	private static string ClassLabel(int c)
+	{
+		return XyClassValue.NameOf(c) + "公式[模" + XyClassValue.ModOf(c).ToString("00") + "] -- " + c;
 	}
 
 	/// <summary>把名字追加到输入框：空则直接写，否则用「, 」分隔；已存在就不重复加。</summary>
