@@ -42,7 +42,7 @@ void* qf_load(const char* path, int n_ctx, int n_threads) {
     llama_backend_init();
 
     struct llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;           // 现在这套静态库是 CPU 版（GGML_METAL=OFF）
+    mp.n_gpu_layers = 99;          // 走 Metal（GPU）；没有 Metal 时 llama.cpp 会自动退回 CPU
 
     struct llama_model* model = llama_model_load_from_file(path, mp);
     if (!model) return NULL;

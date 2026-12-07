@@ -55,10 +55,23 @@ public static class NativeLlama
 	{
 		try
 		{
+			// 用户选过的优先（模型页「使用」按钮）
+			string want = "";
+			try { want = Microsoft.Maui.Storage.Preferences.Get("local_model_file", ""); } catch { }
+			if (!string.IsNullOrEmpty(want))
+			{
+				string p = Path.Combine(LocalModelStore.Dir, want);
+				if (File.Exists(p) && new FileInfo(p).Length > 20L * 1024 * 1024) return p;
+			}
+			// 没选过就挑最大的那个（3B 优先于 1.5B，别默默用小的）
+			string best = "";
+			long bestLen = 0;
 			foreach (string f in Directory.GetFiles(LocalModelStore.Dir, "*.gguf"))
 			{
-				if (new FileInfo(f).Length > 50L * 1024 * 1024) return f;
+				long len = new FileInfo(f).Length;
+				if (len > 20L * 1024 * 1024 && len > bestLen) { best = f; bestLen = len; }
 			}
+			return best;
 		}
 		catch
 		{

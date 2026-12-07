@@ -80,6 +80,22 @@ public static class LocalModelStore
 			SizeHint = 1_300_000_000,
 			Note = "精度更高，约 1.3 GB，8G 内存的机器才建议",
 			Urls = Mirrors("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q5_k_m.gguf")
+		},
+		new ModelInfo
+		{
+			Name = "Qwen2.5-3B-Instruct Q3_K_M",
+			FileName = "qwen2.5-3b-instruct-q3_k_m.gguf",
+			SizeHint = 1_724_000_000,
+			Note = "比 1.5B 聪明一截，约 1.7 GB；6G 内存机型可用",
+			Urls = Mirrors("Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q3_k_m.gguf")
+		},
+		new ModelInfo
+		{
+			Name = "Qwen2.5-3B-Instruct Q2_K",
+			FileName = "qwen2.5-3b-instruct-q2_k.gguf",
+			SizeHint = 1_377_000_000,
+			Note = "3B 里最小，约 1.4 GB；质量略降，内存紧就用它",
+			Urls = Mirrors("Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q2_k.gguf")
 		}
 	};
 

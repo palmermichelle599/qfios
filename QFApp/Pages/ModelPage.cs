@@ -23,7 +23,7 @@ public class ModelPage : ContentPage
 
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 10 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
-	private readonly Dictionary<string, (ProgressBar bar, Label txt, Button btn)> _rows = new();
+	private readonly Dictionary<string, (ProgressBar bar, Label txt, Button btn, Button use)> _rows = new();
 	private CancellationTokenSource _cts;
 
 	public ModelPage()
@@ -136,11 +136,38 @@ public class ModelPage : ContentPage
 		};
 		btn.Clicked += async delegate { await ToggleAsync(m); };
 
+		Button use = new Button
+		{
+			Text = "使用",
+			FontSize = 12,
+			HeightRequest = 30,
+			Padding = new Thickness(12, 0),
+			CornerRadius = 15,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor,
+			HorizontalOptions = LayoutOptions.Start
+		};
+		use.Clicked += delegate
+		{
+			try
+			{
+				Microsoft.Maui.Storage.Preferences.Set("local_model_file", m.FileName);
+				try { NativeLlama.Unload(); } catch { }
+				Refresh();
+			}
+			catch
+			{
+			}
+		};
+
+		HorizontalStackLayout btnRow = new HorizontalStackLayout { Spacing = 8 };
+		btnRow.Children.Add(btn);
+		btnRow.Children.Add(use);
 		v.Children.Add(bar);
 		v.Children.Add(txt);
-		v.Children.Add(btn);
+		v.Children.Add(btnRow);
 		card.Content = v;
-		_rows[m.FileName] = (bar, txt, btn);
+		_rows[m.FileName] = (bar, txt, btn, use);
 		return card;
 	}
 
@@ -190,11 +217,39 @@ public class ModelPage : ContentPage
 				r.btn.BackgroundColor = Color.FromArgb("#EEF2F6");
 				r.btn.TextColor = TitleColor;
 				r.bar.IsVisible = false;
+				string curSel = "";
+				try { curSel = Microsoft.Maui.Storage.Preferences.Get("local_model_file", ""); } catch { }
+				if (string.IsNullOrEmpty(curSel))
+				{
+					string biggest = "";
+					long bl = 0;
+					foreach (LocalModelStore.ModelInfo mm in LocalModelStore.Builtin)
+					{
+						if (!LocalModelStore.IsDownloaded(mm)) continue;
+						long len = LocalModelStore.DownloadedBytes(mm);
+						if (len > bl) { bl = len; biggest = mm.FileName; }
+					}
+					curSel = biggest;
+				}
+				r.use.IsVisible = true;
+				if (curSel == m.FileName)
+				{
+					r.use.Text = "✓ 当前";
+					r.use.BackgroundColor = Color.FromArgb("#2F6BFF");
+					r.use.TextColor = Colors.White;
+				}
+				else
+				{
+					r.use.Text = "使用";
+					r.use.BackgroundColor = Color.FromArgb("#EEF2F6");
+					r.use.TextColor = TitleColor;
+				}
 			}
 			else
 			{
 				long have = LocalModelStore.DownloadedBytes(m);
 				r.txt.Text = have > 0 ? ("已下 " + (have / 1048576) + " MB，可继续") : "未下载";
+				r.use.IsVisible = false;
 				r.btn.Text = have > 0 ? "继续下载" : "下载";
 				r.btn.BackgroundColor = Accent;
 				r.btn.TextColor = Colors.White;
