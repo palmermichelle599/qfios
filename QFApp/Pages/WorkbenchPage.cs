@@ -200,7 +200,7 @@ public class WorkbenchPage : ContentPage
 		Grid r1 = ThreeCol();
 		r1.Add(Field("号码球序", _sort), 0, 0);
 		r1.Add(Field("计算方向", _dir), 1, 0);
-		r1.Add(Field("属性类型", _class), 2, 0);
+		r1.Add(Field("属性类型", PickList.Attach(this, _class, "属性类型")), 2, 0);
 		form.Children.Add(r1);
 
 		// ② 公式级别
@@ -208,14 +208,14 @@ public class WorkbenchPage : ContentPage
 		lv.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		lv.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		lv.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		lv.Add(Field("公式级别", _level), 0, 0);
+		lv.Add(Field("公式级别", PickList.Attach(this, _level, "公式级别")), 0, 0);
 		lv.Add(Field("阶段", _stage), 1, 0);
 		lv.Add(Field("期数", _stageN), 2, 0);
 		form.Children.Add(lv);
 
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
-		r3.Add(Field("查询期", _period), 0, 0);
+		r3.Add(Field("查询期", PickList.Attach(this, _period, "查询期")), 0, 0);
 		r3.Add(Field("参数", _pickParams), 1, 0);
 		r3.Add(Field("项数", _terms), 2, 0);
 		form.Children.Add(r3);
@@ -288,7 +288,7 @@ public class WorkbenchPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
-		r7.Add(Field("功能选择", _func), 0, 0);
+		r7.Add(Field("功能选择", PickList.Attach(this, _func, "功能选择")), 0, 0);
 		Button run = new Button
 		{
 			Text = "🔍 处理选定功能",
