@@ -153,6 +153,7 @@ public class AiPage : ContentPage
 			BackgroundColor = Color.FromArgb("#EEF2F8"),
 			TextColor = TitleColor
 		};
+		card.IsVisible = false;   // 默认收起：一打开满屏输入框太乱
 		toggle.Clicked += delegate
 		{
 			card.IsVisible = !card.IsVisible;
@@ -275,14 +276,14 @@ public class AiPage : ContentPage
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.Add(Btn("📎 文件", false, delegate { _ = AttachFileAsync(); }), 0, 0);
 		attachRow.Add(Btn("🖼 图片", false, delegate { _ = PickImageAsync(); }), 1, 0);
-		attachRow.Add(Btn("📤 分享回复", false, delegate { _ = ShareLastAsync(); }), 2, 0);
+		attachRow.Add(Btn("📤 分享", false, delegate { _ = ShareLastAsync(); }), 2, 0);
 		root.Children.Add(attachRow);
 
 		Grid scriptRow = new Grid { ColumnSpacing = 8 };
 		scriptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		scriptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		scriptRow.Add(Btn("💾 存为脚本", false, delegate { _ = SaveLastScriptAsync(); }), 0, 0);
-		scriptRow.Add(Btn("🐍 在 Pythonista 打开", false, delegate { _ = OpenLastScriptAsync(); }), 1, 0);
+		scriptRow.Add(Btn("💾 存脚本", false, delegate { _ = SaveLastScriptAsync(); }), 0, 0);
+		scriptRow.Add(Btn("🐍 Pythonista", false, delegate { _ = OpenLastScriptAsync(); }), 1, 0);
 		root.Children.Add(scriptRow);
 
 		Grid sendRow = new Grid { ColumnSpacing = 8 };
@@ -466,8 +467,8 @@ public class AiPage : ContentPage
 	{
 		get
 		{
-			string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-			string dir = System.IO.Path.Combine(docs, "nq指令");
+			// nq 指令目录按用户要求放在 XY 里（和开奖数据、方案同处一级）
+			string dir = System.IO.Path.Combine(Services.XyDirs.Root, "nq指令");
 			try { System.IO.Directory.CreateDirectory(dir); } catch { }
 			return dir;
 		}

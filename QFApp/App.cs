@@ -10,6 +10,18 @@ public class App : Application
 {
 	protected override Window CreateWindow(IActivationState activationState)
 	{
+		// 先恢复「上次选的彩种 / 用户自定义彩种」，再建界面。
+		// 之前是建完窗口才恢复，导致首次打开首页显示的彩种名和实际数据不一致，
+		// 必须手动切换一次才对得上。
+		try
+		{
+			DrawRepo.LoadCustom();
+			DrawRepo.RestoreCurrent();
+		}
+		catch
+		{
+		}
+
 		// 直接进主界面（去掉启动画面）
 		Window w = new Window(new MainTabs());
 		_ = StartupAsync();
@@ -71,13 +83,30 @@ public class App : Application
 		}
 	}
 
-	/// <summary>「文件」App 里可见的 nq 指令目录。</summary>
+	/// <summary>「文件」App 里可见的 nq 指令目录。按用户要求放进 XY 里。</summary>
 	private static void EnsureNqDir()
 	{
 		try
 		{
-			string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-			System.IO.Directory.CreateDirectory(System.IO.Path.Combine(docs, "nq指令"));
+			Services.XyDirs.Ensure();
+			System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Services.XyDirs.Root, "nq指令"));
+			// 旧位置（Documents/nq指令）里如果有脚本，搬过来
+			string oldDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "nq指令");
+			if (System.IO.Directory.Exists(oldDir))
+			{
+				string newDir = System.IO.Path.Combine(Services.XyDirs.Root, "nq指令");
+				foreach (string f in System.IO.Directory.GetFiles(oldDir, "*.nq"))
+				{
+					try
+					{
+						string dst = System.IO.Path.Combine(newDir, System.IO.Path.GetFileName(f));
+						if (!System.IO.File.Exists(dst)) System.IO.File.Copy(f, dst);
+					}
+					catch
+					{
+					}
+				}
+			}
 		}
 		catch
 		{

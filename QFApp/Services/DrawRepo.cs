@@ -79,15 +79,8 @@ public static class DrawRepo
 			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00018.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBTWHK1.txt",
 		},
-		new DrawType
-		{
-			Name = "CC澳5",
-			Asset = "qf/q00019.txt",
-			Remote = "",
-			FetchUrl = "https://cccpw.cc/api/result?cbid=CBMO5HK&page=1",
-			IsCcPw = true,
-			AutoRefreshSeconds = 60,
-		},
+		// CC澳5 已按用户要求下线（2026-12-07）：数据源是 5 分钟一期的快盘，期号口径和别的彩种不同，
+		// 且用户不再需要。代码里的 IsCcPw 分支保留，将来要恢复只需把这段加回来。
 	};
 
 	private static string CustomFile
