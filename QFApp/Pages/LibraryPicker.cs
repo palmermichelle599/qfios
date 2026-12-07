@@ -114,7 +114,8 @@ internal static class LibraryPicker
 	{
 		try
 		{
-			string path = await FilesPage.PickAsync(page, title ?? "选择文件", ".txt|.xyk|.fan|.csv|.nq|.dat");
+			// 只列文本类公式库文件：.fan 是二进制方案文件，误点会把乱码填进输入框
+			string path = await FilesPage.PickAsync(page, title ?? "选择文件", ".txt|.xyk|.csv|.nq");
 			if (string.IsNullOrEmpty(path)) return "";
 
 			int bad;
