@@ -477,6 +477,11 @@ public class HomePage : ContentPage
 			VerticalOptions = LayoutOptions.Center
 		};
 		box.Children.Add(b);
+		// 点号码球 → 看这个号的历史（每期都按波色上色）
+		TapGestureRecognizer tapBall = new TapGestureRecognizer();
+		tapBall.Tapped += delegate { _ = Navigation.PushAsync(new BallHistoryPage(n)); };
+		b.GestureRecognizers.Add(tapBall);
+		box.GestureRecognizers.Add(tapBall);
 
 		string z = "";
 		try
