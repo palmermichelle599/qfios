@@ -354,7 +354,7 @@ public class PlanPage : ContentPage
 			int from = Math.Max(0, rows.Count - 60);
 			for (int i = from; i < rows.Count; i++)
 			{
-				_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
+				_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 			}
 			// 默认选「下一期」（最新已开奖+1）= 预测期，和电脑/安卓一致
 			if (_opPeriod.Items.Count > 0)

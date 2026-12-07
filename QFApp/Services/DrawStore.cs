@@ -18,6 +18,67 @@ public class Draw
 	}
 }
 
+/// <summary>
+/// 期号的「显示写法」：5 分钟一期的彩种（CC澳5）照网站写全 = 年(4) + 月日(4) + 场次(4)，
+/// 例如 2026-12-07 第 148 场 → 202612070148。库里仍存 1207148（int），只在显示时拼年份。
+/// </summary>
+public static class DrawText
+{
+	public static string Period(Draw d)
+	{
+		if (d == null) return "";
+		try
+		{
+			if (DrawRepo.Cur != null && DrawRepo.Cur.IsCcPw)
+			{
+				string date = d.Date ?? "";
+				if (date.Length >= 10)
+				{
+					int sub = d.Period % 1000;
+					return date.Substring(0, 4) + date.Substring(5, 2) + date.Substring(8, 2) + sub.ToString("0000");
+				}
+			}
+		}
+		catch
+		{
+		}
+		return d.Period.ToString("000");
+	}
+
+	/// <summary>下一期（同上口径；跨天则进位到次日第 1 场）。</summary>
+	public static string NextPeriod(Draw d)
+	{
+		if (d == null) return "";
+		try
+		{
+			if (DrawRepo.Cur != null && DrawRepo.Cur.IsCcPw)
+			{
+				string date = d.Date ?? "";
+				if (date.Length >= 10)
+				{
+					int sub = d.Period % 1000 + 1;
+					string ymd = date.Substring(0, 4) + date.Substring(5, 2) + date.Substring(8, 2);
+					if (sub > 999)
+					{
+						DateTime dt;
+						if (DateTime.TryParse(date, out dt))
+						{
+							dt = dt.AddDays(1);
+							ymd = dt.ToString("yyyyMMdd");
+						}
+						sub = 1;
+					}
+					return ymd + sub.ToString("0000");
+				}
+			}
+		}
+		catch
+		{
+		}
+		return (d.Period + 1).ToString("000");
+	}
+}
+
 /// <summary>开奖记录仓库：全 App 共用一份。</summary>
 public static class DrawStore
 {

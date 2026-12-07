@@ -563,13 +563,13 @@ public class WorkbenchPage : ContentPage
 		int from = Math.Max(0, rows.Count - 60);
 		for (int i = from; i < rows.Count; i++)
 		{
-			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
+			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 		}
 		// 末尾加「下一期」（最新已开奖 + 1），并默认选中它 = 预测期
 		try
 		{
 			Draw last = rows[rows.Count - 1];
-			string nextLabel = last.Date.Substring(0, 4) + "年" + (last.Period + 1).ToString("000") + "期（下一期）";
+			string nextLabel = last.Date.Substring(0, 4) + "年" + DrawText.NextPeriod(last) + "期（下一期）";
 			if (!_period.Items.Contains(nextLabel)) _period.Items.Add(nextLabel);
 		}
 		catch

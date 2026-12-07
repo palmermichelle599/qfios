@@ -347,7 +347,7 @@ public class HomePage : ContentPage
 			if (DrawStore.Rows.Count > 0)
 			{
 				Draw d = DrawStore.Rows[DrawStore.Rows.Count - 1];
-				last = "最新 " + d.Date + " 第" + d.Period.ToString("000") + "期";
+				last = "最新 " + d.Date + " 第" + DrawText.Period(d) + "期";
 			}
 		}
 		catch
@@ -417,7 +417,7 @@ public class HomePage : ContentPage
 		HorizontalStackLayout line = new HorizontalStackLayout { Spacing = 2 };
 		line.Children.Add(new Label
 		{
-			Text = d1.Period.ToString("000") + "期",
+			Text = DrawText.Period(d1) + "期",
 			FontSize = 11,
 			TextColor = Color.FromArgb("#CFE7DE"),
 			WidthRequest = 50,

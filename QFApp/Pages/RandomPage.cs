@@ -284,7 +284,7 @@ public class RandomPage : ContentPage
 			int from = Math.Max(0, rows.Count - 60);
 			for (int i = from; i < rows.Count; i++)
 			{
-				_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
+				_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}

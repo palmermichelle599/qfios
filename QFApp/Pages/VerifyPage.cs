@@ -258,7 +258,7 @@ public class VerifyPage : ContentPage
 		int from = Math.Max(0, rows.Count - 60);
 		for (int i = from; i < rows.Count; i++)
 		{
-			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + rows[i].Period.ToString("000") + "期");
+			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 		}
 		// 末尾加「下一期」并默认选中（= 最新已开奖 + 1，和电脑版一致）
 		if (_period.Items.Count > 0)
