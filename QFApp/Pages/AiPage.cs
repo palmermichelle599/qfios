@@ -506,6 +506,18 @@ public class AiPage : ContentPage
 		// 勾了「本地模型」：完全离线推理，不走联网 API
 		if (_localCheck != null && _localCheck.IsChecked == true)
 		{
+			// 「你是谁」这类问题不让小模型自己编：直接给固定答案（1.5B 只会照着语料瞎认爹）
+			if (IsIdentityQuestion(text))
+			{
+				string canned = "我是「数据大师」App 里的助手，跑在你手机本地的轻量模型上，"
+					+ "能陪你聊、也能结合 App 里的开奖数据和公式结果做统计解释。\n"
+					+ "离线可用，不联网也能答；复杂的公式运算请用上面的「验证 / 计算」功能。";
+				AddBubble("user", text);
+				AddBubble("assistant", canned);
+				AddHistory("user", text);
+				AddHistory("assistant", canned);
+				return;
+			}
 			if (!NativeLlama.IsAvailable)
 			{
 				AddBubble("assistant", "本地模型还没就绪：" + LocalStateText()
@@ -1283,9 +1295,9 @@ public class AiPage : ContentPage
 		// Qwen2.5 用 ChatML；不用模板直接「用户：/助手：」的话，小模型会把这当成普通文本续写，
 		// 输出代码或胡话（实测 1.5B 就是这样）
 		bool chatml = model.Contains("qwen") || model.Contains("chatml") || model.Contains("internlm") || model.Contains("yi-");
-		string sys = "你是「数据大师」App 里的助手，由本 App 内置的本地小模型驱动，不是阿里云、通义或任何公司的产品。"
+		string sys = "你是「数据大师」App 里的助手，运行在手机本地的轻量模型上。"
 			+ "回答用简洁的中文，先给结论，别啰嗦。只根据用户给出的话和 App 里的数据回答；"
-			+ "不确定就直说不知道，绝对不要编造来历、数字或结论。";
+			+ "不确定就直说不知道，不要编造来历、数字或结论。";
 		StringBuilder sb = new StringBuilder();
 		int from = Math.Max(0, _history.Count - 6);
 		if (chatml)
@@ -1369,6 +1381,18 @@ public class AiPage : ContentPage
 			BarTextColor = Color.FromArgb("#1F2A36")
 		};
 		return np;
+	}
+
+	/// <summary>「你是谁 / 介绍一下自己 / 什么模型」这类问题：固定回答，别让小模型编。</summary>
+	private static bool IsIdentityQuestion(string text)
+	{
+		string t = (text ?? "").Trim();
+		if (t.Length == 0 || t.Length > 40) return false;
+		string[] keys = { "你是谁", "你是什么", "自我介绍", "介绍下你", "介绍介绍你",
+			"什么模型", "哪个模型", "谁做的", "谁开发", "哪家公司", "你是ai", "你是AI", "你是人工智能" };
+		foreach (string k in keys)
+			if (t.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+		return false;
 	}
 
 	private static string Trunc(string s, int n)
