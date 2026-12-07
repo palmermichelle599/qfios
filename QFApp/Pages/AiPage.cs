@@ -120,6 +120,19 @@ public class AiPage : ContentPage
 			_ = DisplayAlert("本地模型", LocalStateText(), "好");
 		};
 		localRow.Children.Add(reloadLocal);
+		// 模型切换：不用跑去模型页，这里直接选（列出 models 目录里所有 .gguf）
+		Button pickModel = new Button
+		{
+			Text = "模型 ▾",
+			FontSize = 11,
+			HeightRequest = 26,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#E8F0FF"),
+			TextColor = Color.FromArgb("#2F6BFF")
+		};
+		pickModel.Clicked += async delegate { await PickLocalModelAsync(); };
+		localRow.Children.Add(pickModel);
 		root.Children.Add(localRow);
 		RefreshLocalState();
 
@@ -1500,6 +1513,55 @@ public class AiPage : ContentPage
 		int y;
 		if (!string.IsNullOrEmpty(date) && date.Length >= 4 && int.TryParse(date.Substring(0, 4), out y)) return y;
 		return DateTime.Now.Year;
+	}
+
+	/// <summary>AI 页里直接切换本地模型（不需要跑去模型页）。</summary>
+	private async Task PickLocalModelAsync()
+	{
+		try
+		{
+			string dir = LocalModelStore.Dir;
+			System.IO.Directory.CreateDirectory(dir);
+			string[] files = System.IO.Directory.GetFiles(dir, "*.gguf");
+			List<string> items = new List<string>();
+			List<string> names = new List<string>();
+			foreach (string f in files)
+			{
+				long mb = 0;
+				try { mb = new System.IO.FileInfo(f).Length / 1048576; } catch { }
+				if (mb < 20) continue;
+				names.Add(System.IO.Path.GetFileName(f));
+				items.Add(System.IO.Path.GetFileName(f) + "  (" + mb + " MB)");
+			}
+			if (items.Count == 0)
+			{
+				await DisplayAlert("还没有模型", "先去「📦 模型」下载或导入一个 .gguf（20 MB 以上才会被认）。", "好");
+				return;
+			}
+			items.Add("⟳ 重新加载当前模型");
+			string pick = await DisplayActionSheet("选一个本地模型", "取消", null, items.ToArray());
+			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+			if (pick.StartsWith("⟳"))
+			{
+				NativeLlama.Unload();
+				await NativeLlama.EnsureLoadedAsync(2048);
+				RefreshLocalState();
+				await DisplayAlert("已重新加载", LocalStateText(), "好");
+				return;
+			}
+			int idx = items.IndexOf(pick);
+			if (idx < 0 || idx >= names.Count) return;
+			Microsoft.Maui.Storage.Preferences.Set("local_model_file", names[idx]);
+			NativeLlama.Unload();
+			bool ok = await NativeLlama.EnsureLoadedAsync(2048);
+			RefreshLocalState();
+			await DisplayAlert(ok ? "已切换" : "切换失败",
+				names[idx] + "\n" + LocalStateText(), "好");
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("切换失败", ex.Message, "好");
+		}
 	}
 
 	/// <summary>「你是谁 / 介绍一下自己 / 什么模型」这类问题：固定回答，别让小模型编。</summary>
