@@ -145,7 +145,8 @@ public static class DrawData
 					if (!int.TryParse(day.Substring(0, 4), out int yr)) continue;
 					if (!int.TryParse(day.Substring(5, 2), out int mo)) continue;
 					if (!int.TryParse(day.Substring(8, 2), out int dd)) continue;
-					long period = ((long)(yr - 2000) * 10000 + mo * 100 + dd) * 100 + sub;
+					// 期号不带年份：月日 + 场次，例如 12 月 07 日第 104 场 → 1207104
+					long period = (mo * 100 + dd) * 1000L + sub;
 					System.Text.StringBuilder nums = new();
 					bool ok = true;
 					for (int i = 1; i <= 7; i++)
