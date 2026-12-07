@@ -6,16 +6,15 @@ using Microsoft.Maui.Graphics;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 把「选项很多」的 Picker 换成弹窗列表（照桌面版的做法：点一下弹出整列，不再用滚轮）。
-/// Picker 仍然作为数据源保留（SelectedIndex / Items 照旧），只是不再显示，
-/// 屏幕上显示的是一个按钮，点开是 ActionSheet 列表。
+/// 把「选项很多」的 Picker 换成弹窗列表（PickListSheet：行高 40、自动定位到当前项/最新一期）。
+/// Picker 仍然作为数据源保留（SelectedIndex / Items 照旧），只是不再显示。
 /// </summary>
 internal static class PickList
 {
 	private static readonly Color Bg = Color.FromArgb("#EEF2F6");
 	private static readonly Color Fg = Color.FromArgb("#1F2A36");
 
-	public static View Attach(Page page, Picker picker, string title, int maxShow = 200)
+	public static View Attach(Page page, Picker picker, string title, int maxShow = 400)
 	{
 		Button btn = new Button
 		{
@@ -41,12 +40,18 @@ internal static class PickList
 			{
 				int n = Math.Min(picker.Items.Count, maxShow);
 				if (n == 0) { await page.DisplayAlert(title, "这里还没有可选项。", "好"); return; }
-				string[] items = new string[n];
-				for (int i = 0; i < n; i++) items[i] = picker.Items[i];
-				string pick = await page.DisplayActionSheet(title, "取消", null, items);
-				if (string.IsNullOrEmpty(pick) || pick == "取消") return;
-				int idx = Array.IndexOf(items, pick);
-				if (idx >= 0) picker.SelectedIndex = idx;
+				System.Collections.Generic.List<string> items = new System.Collections.Generic.List<string>(n);
+				for (int i = 0; i < n; i++) items.Add(picker.Items[i]);
+				int sel = picker.SelectedIndex;
+				// 期次类下拉：最后一条就是最新一期，默认落到底部
+				bool toEnd = title.IndexOf("期", StringComparison.Ordinal) >= 0;
+				PickListSheet sheet = new PickListSheet(title, items, sel, idx => picker.SelectedIndex = idx, toEnd);
+				NavigationPage np = new NavigationPage(sheet)
+				{
+					BarBackgroundColor = Color.FromArgb("#F5F6F8"),
+					BarTextColor = Fg
+				};
+				await page.Navigation.PushModalAsync(np);
 			}
 			catch
 			{

@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Graphics;
+
+namespace QFApp.Pages
+{
+	/// <summary>
+	/// 紧凑的「列表选择」弹窗——替代 iOS 原生 ActionSheet（原生那个每行太高、也不能自动定位）。
+	/// 行高压到 40，打开时自动滚到当前项；期次这类列表最后一条就是最新一期，所以默认落到底部。
+	/// </summary>
+	public class PickListSheet : ContentPage
+	{
+		private static readonly Color PageColor = Color.FromArgb("#F5F6F8");
+		private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
+		private static readonly Color SubColor = Color.FromArgb("#8A97A5");
+
+		private readonly List<string> _items;
+		private readonly CollectionView _list;
+		private readonly Action<int> _onPick;
+
+		public PickListSheet(string title, IList<string> items, int selected, Action<int> onPick, bool scrollToEnd = false)
+		{
+			_items = new List<string>();
+			if (items != null) foreach (string s in items) _items.Add(s ?? "");
+			_onPick = onPick;
+			Title = title;
+			BackgroundColor = PageColor;
+
+			Grid root = new Grid { RowSpacing = 0 };
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+			Grid head = new Grid { ColumnSpacing = 8, Padding = new Thickness(12, 10, 12, 6) };
+			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			head.Add(new Label
+			{
+				Text = title,
+				FontSize = 14,
+				FontAttributes = FontAttributes.Bold,
+				TextColor = TitleColor,
+				VerticalOptions = LayoutOptions.Center
+			}, 0, 0);
+			Button cancelTop = new Button
+			{
+				Text = "取消",
+				FontSize = 13,
+				HeightRequest = 30,
+				Padding = new Thickness(10, 0),
+				CornerRadius = 8,
+				BackgroundColor = Color.FromArgb("#EEF2F6"),
+				TextColor = TitleColor
+			};
+			cancelTop.Clicked += async delegate { await Navigation.PopModalAsync(); };
+			head.Add(cancelTop, 1, 0);
+			root.Add(head, 0, 0);
+
+			_list = new CollectionView
+			{
+				ItemsSource = _items,
+				ItemSizingStrategy = ItemSizingStrategy.MeasureFirstItem,
+				SelectionMode = SelectionMode.None,
+				Margin = new Thickness(8, 0, 8, 0)
+			};
+			_list.ItemTemplate = new DataTemplate(() =>
+			{
+				Border card = new Border
+				{
+					BackgroundColor = Colors.White,
+					StrokeThickness = 0,
+					StrokeShape = new RoundRectangle { CornerRadius = 6 },
+					Margin = new Thickness(0, 2),
+					Padding = new Thickness(12, 0),
+					HeightRequest = 40
+				};
+				Label text = new Label { FontSize = 13, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
+				text.SetBinding(Label.TextProperty, new Binding("."));
+				card.Content = text;
+				TapGestureRecognizer tap = new TapGestureRecognizer();
+				tap.Tapped += async delegate
+				{
+					int idx = _items.IndexOf(text.Text ?? "");
+					if (idx < 0) return;
+					try { _onPick?.Invoke(idx); } catch { }
+					try { await Navigation.PopModalAsync(); } catch { }
+				};
+				card.GestureRecognizers.Add(tap);
+				return new Grid { Children = { card } };
+			});
+			root.Add(_list, 0, 1);
+
+			Button cancel = new Button
+			{
+				Text = "取消",
+				FontSize = 14,
+				HeightRequest = 40,
+				Margin = new Thickness(12, 6, 12, 12),
+				CornerRadius = 10,
+				BackgroundColor = Color.FromArgb("#EEF2F6"),
+				TextColor = TitleColor
+			};
+			cancel.Clicked += async delegate { await Navigation.PopModalAsync(); };
+			root.Add(cancel, 0, 2);
+
+			Content = root;
+
+			// 自动定位：有当前项就滚到当前项；否则滚到末尾（期次最后一条 = 最新一期）
+			int target = (selected >= 0 && selected < _items.Count) ? selected : (scrollToEnd && _items.Count > 0 ? _items.Count - 1 : 0);
+			Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(150), () =>
+			{
+				try
+				{
+					if (target >= 0 && target < _items.Count)
+						_list.ScrollTo(target, position: ScrollToPosition.Center, animate: false);
+				}
+				catch
+				{
+				}
+			});
+		}
+	}
+}
