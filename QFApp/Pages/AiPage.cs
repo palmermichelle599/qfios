@@ -177,7 +177,7 @@ public class AiPage : ContentPage
 		});
 		Button docs = Btn("📚 资料", false, delegate
 		{
-			_ = Navigation.PushModalAsync(new DocPage());
+			_ = Navigation.PushModalAsync(Modal(new DocPage()));
 		});
 		form.Children.Add(docs);
 
@@ -206,7 +206,7 @@ public class AiPage : ContentPage
 		modelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		Button models = Btn("📦 模型", true, delegate
 		{
-			_ = Navigation.PushModalAsync(new ModelPage());
+			_ = Navigation.PushModalAsync(Modal(new ModelPage()));
 		});
 		models.WidthRequest = 104;
 		models.FontSize = 13;
@@ -1328,6 +1328,20 @@ public class AiPage : ContentPage
 	{
 		base.OnAppearing();
 		RefreshLocalState();
+	}
+
+	/// <summary>
+	/// 弹窗页要包一层 NavigationPage：直接 PushModalAsync(页面) 的话没有导航栏，
+	/// 页面上的「返回」ToolbarItem 根本不显示（模型页/资料页就出现过「没有返回」）。
+	/// </summary>
+	private static Page Modal(Page inner)
+	{
+		NavigationPage np = new NavigationPage(inner)
+		{
+			BarBackgroundColor = Colors.White,
+			BarTextColor = Color.FromArgb("#1F2A36")
+		};
+		return np;
 	}
 
 	private static string Trunc(string s, int n)

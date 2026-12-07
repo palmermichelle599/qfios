@@ -211,6 +211,16 @@ public static class LocalModelStore
 		_ = Task.Run(async delegate
 		{
 			Progress<double> p = new Progress<double>(v => job.Pct = v);
+#if IOS
+			// iOS 切到后台会把 App 挂起，这里申请一段后台执行时间，
+			// 让下载在切出去后还能继续跑（系统给的额度有限，回前台会自动接着下）
+			UIKit.UIApplication app = UIKit.UIApplication.SharedApplication;
+			var bg = app.BeginBackgroundTask("model-download", delegate
+			{
+				job.State = "error";
+				job.Error = "后台时间用完，已暂停；回 App 点「继续下载」接着下";
+				try { job.Cts.Cancel(); } catch { }
+			});
 			try
 			{
 				await DownloadAsync(m, p, job.Cts.Token).ConfigureAwait(false);
@@ -226,6 +236,27 @@ public static class LocalModelStore
 				job.State = "error";
 				job.Error = ex.Message;
 			}
+			finally
+			{
+				try { app.EndBackgroundTask(bg); } catch { }
+			}
+#else
+			try
+			{
+				await DownloadAsync(m, p, job.Cts.Token).ConfigureAwait(false);
+				job.Pct = 1.0;
+				job.State = "done";
+			}
+			catch (OperationCanceledException)
+			{
+				job.State = "cancel";
+			}
+			catch (Exception ex)
+			{
+				job.State = "error";
+				job.Error = ex.Message;
+			}
+#endif
 		});
 		return true;
 	}

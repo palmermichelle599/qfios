@@ -39,13 +39,37 @@ public class ModelPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(14) };
-		root.Children.Add(new Label
+		Grid head = new Grid { ColumnSpacing = 8 };
+		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		head.Add(new Label
 		{
 			Text = "本地模型",
 			FontSize = 16,
 			FontAttributes = FontAttributes.Bold,
+			TextColor = TitleColor,
+			VerticalOptions = LayoutOptions.Center
+		}, 0, 0);
+		Button back = new Button
+		{
+			Text = "← 返回",
+			FontSize = 13,
+			HeightRequest = 32,
+			Padding = new Thickness(10, 0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
 			TextColor = TitleColor
-		});
+		};
+		back.Clicked += async delegate
+		{
+			try { await Navigation.PopModalAsync(); }
+			catch
+			{
+				try { await Navigation.PopAsync(); } catch { }
+			}
+		};
+		head.Add(back, 1, 0);
+		root.Children.Add(head);
 		Button importBtn = new Button
 		{
 			Text = "📥 导入模型文件（.gguf）",
