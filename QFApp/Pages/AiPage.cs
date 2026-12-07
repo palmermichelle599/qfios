@@ -29,6 +29,8 @@ public class AiPage : ContentPage
 
 	private Button savedToggle;
 	private Border savedCard;
+	private CheckBox _localCheck;
+	private Label _localState;
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
@@ -93,6 +95,33 @@ public class AiPage : ContentPage
 			FontSize = 11,
 			TextColor = SubColor
 		});
+
+		// 本地模型（离线推理）：只有「本地引擎包」链接了 libqf，并且 models 目录里有 >50MB 的 .gguf 才可用
+		_localCheck = new CheckBox { IsChecked = false };
+		_localState = new Label { FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
+		HorizontalStackLayout localRow = new HorizontalStackLayout { Spacing = 6 };
+		localRow.Children.Add(_localCheck);
+		localRow.Children.Add(new Label { Text = "🧠 本地模型（离线）", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
+		localRow.Children.Add(_localState);
+		Button reloadLocal = new Button
+		{
+			Text = "重载",
+			FontSize = 11,
+			HeightRequest = 26,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor
+		};
+		reloadLocal.Clicked += delegate
+		{
+			try { NativeLlama.Unload(); } catch { }
+			RefreshLocalState();
+			_ = DisplayAlert("本地模型", LocalStateText(), "好");
+		};
+		localRow.Children.Add(reloadLocal);
+		root.Children.Add(localRow);
+		RefreshLocalState();
 
 		Border card = new Border
 		{
@@ -471,6 +500,20 @@ public class AiPage : ContentPage
 				_busy.IsRunning = false;
 				_busy.IsVisible = false;
 			}
+			return;
+		}
+
+		// 勾了「本地模型」：完全离线推理，不走联网 API
+		if (_localCheck != null && _localCheck.IsChecked == true)
+		{
+			if (!NativeLlama.IsAvailable)
+			{
+				AddBubble("assistant", "本地模型还没就绪：" + LocalStateText()
+					+ "\n\n· 现在装的是普通包（没链推理引擎）→ 需要「本地引擎包」\n"
+					+ "· 引擎已就绪的话，去「📦 模型」下载或导入一个 >50MB 的 .gguf");
+				return;
+			}
+			await RunLocalAsync(text);
 			return;
 		}
 
@@ -1151,6 +1194,140 @@ public class AiPage : ContentPage
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 		}
+	}
+
+	/// <summary>本地推理（离线）：加载 gguf → 生成 → 气泡显示。失败自动给出原因，不影响联网那条路。</summary>
+	private async Task RunLocalAsync(string text)
+	{
+		string model = "";
+		try { model = System.IO.Path.GetFileName(NativeLlama.ModelPath()); } catch { }
+		Editor view = AddBubbleOnly("assistant", "🧠 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
+		_busy.IsVisible = true;
+		_busy.IsRunning = true;
+		try
+		{
+			bool ok = await NativeLlama.EnsureLoadedAsync(2048);
+			if (!ok)
+			{
+				SetBubble(view, "本地模型加载失败：文件可能不是 .gguf，或模型太大内存不够。");
+				return;
+			}
+			string prompt = BuildLocalPrompt(text);
+			string reply = await Task.Run(delegate { return NativeLlama.Generate(prompt, 256, null); });
+			if (string.IsNullOrWhiteSpace(reply))
+			{
+				SetBubble(view, "本地模型没有输出（可能上下文超限，或这个模型的提示词格式不兼容）。");
+				return;
+			}
+			reply = reply.Trim();
+			SetBubble(view, reply);
+			AddHistory("assistant", reply);
+			_lastReply = reply;
+		}
+		catch (Exception ex)
+		{
+			SetBubble(view, "本地推理出错：" + ex.Message);
+		}
+		finally
+		{
+			_busy.IsRunning = false;
+			_busy.IsVisible = false;
+		}
+	}
+
+	/// <summary>只画气泡、返回可改写的 Editor（生成过程中要原地更新）。</summary>
+	private Editor AddBubbleOnly(string role, string text)
+	{
+		bool user = role == "user";
+		Border b = new Border
+		{
+			BackgroundColor = user ? Color.FromArgb("#E8F0FF") : Color.FromArgb("#F7F9FC"),
+			Stroke = Color.FromArgb("#E3E9F2"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = new Thickness(10, 8),
+			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
+		};
+		Editor ed = new Editor
+		{
+			Text = text ?? "",
+			FontSize = 13,
+			TextColor = TitleColor,
+			IsReadOnly = true,
+			BackgroundColor = Colors.Transparent,
+			AutoSize = EditorAutoSizeOption.TextChanges,
+			HorizontalOptions = LayoutOptions.Fill
+		};
+		b.Content = ed;
+		_log.Children.Add(b);
+		return ed;
+	}
+
+	private static void SetBubble(Editor ed, string text)
+	{
+		if (ed == null) return;
+		try { ed.Text = text ?? ""; } catch { }
+	}
+
+	private void AddHistory(string role, string text)
+	{
+		_history.Add(new[] { role, text ?? "" });
+		SaveHistory();
+	}
+
+	/// <summary>本地模型没工具调用能力，用一段紧凑的对话提示词。</summary>
+	private string BuildLocalPrompt(string userText)
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.Append("你是「数据大师」App 内置的彩析助手，回答用中文，先给结论再给依据，别啰嗦。\n");
+		int from = Math.Max(0, _history.Count - 6);
+		for (int i = from; i < _history.Count; i++)
+		{
+			if (_history[i] == null || _history[i].Length < 2) continue;
+			sb.Append(_history[i][0] == "user" ? "用户" : "助手").Append("：").Append(_history[i][1]).Append('\n');
+		}
+		sb.Append("用户：").Append(userText).Append('\n');
+		sb.Append("助手：");
+		return sb.ToString();
+	}
+
+	private string LocalStateText()
+	{
+		try
+		{
+			if (!NativeLlama.EngineLinked) return "引擎未编入本包（需本地引擎包）";
+			string path = NativeLlama.ModelPath();
+			if (string.IsNullOrEmpty(path)) return "引擎已链接，但没有 >50MB 的 .gguf";
+			return "就绪：" + System.IO.Path.GetFileName(path);
+		}
+		catch
+		{
+			return "状态未知";
+		}
+	}
+
+	private void RefreshLocalState()
+	{
+		try
+		{
+			if (_localState == null) return;
+			_localState.Text = LocalStateText();
+			_localState.TextColor = NativeLlama.IsAvailable ? Color.FromArgb("#1F9D55") : SubColor;
+			if (_localCheck != null)
+			{
+				_localCheck.IsEnabled = NativeLlama.IsAvailable;
+				_localCheck.IsChecked = NativeLlama.IsAvailable;
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		RefreshLocalState();
 	}
 
 	private static string Trunc(string s, int n)
