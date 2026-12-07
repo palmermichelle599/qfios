@@ -1283,7 +1283,9 @@ public class AiPage : ContentPage
 		// Qwen2.5 用 ChatML；不用模板直接「用户：/助手：」的话，小模型会把这当成普通文本续写，
 		// 输出代码或胡话（实测 1.5B 就是这样）
 		bool chatml = model.Contains("qwen") || model.Contains("chatml") || model.Contains("internlm") || model.Contains("yi-");
-		string sys = "你是「数据大师」App 内置的彩析助手，回答用中文，先给结论再给依据，别啰嗦。";
+		string sys = "你是「数据大师」App 里的助手，由本 App 内置的本地小模型驱动，不是阿里云、通义或任何公司的产品。"
+			+ "回答用简洁的中文，先给结论，别啰嗦。只根据用户给出的话和 App 里的数据回答；"
+			+ "不确定就直说不知道，绝对不要编造来历、数字或结论。";
 		StringBuilder sb = new StringBuilder();
 		int from = Math.Max(0, _history.Count - 6);
 		if (chatml)
