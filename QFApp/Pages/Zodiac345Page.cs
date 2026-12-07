@@ -96,6 +96,18 @@ public class Zodiac345Page : ContentPage
 		bar.Add(copy, 1, 0);
 		root.Children.Add(bar);
 
+		// 历史统计（含开奖特肖对照）
+		Button hist = new() { Text = "📜 历史统计（看特肖有没有中）", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+		hist.Clicked += async delegate
+		{
+			try { await Navigation.PushAsync(new Zodiac345HistoryPage()); }
+			catch
+			{
+				try { await Navigation.PushModalAsync(new NavigationPage(new Zodiac345HistoryPage())); } catch { }
+			}
+		};
+		root.Children.Add(hist);
+
 		Grid del = new() { ColumnSpacing = 6 };
 		del.ColumnDefinitions.Add(new ColumnDefinition { Width = 90 });
 		del.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -355,7 +367,11 @@ public class Zodiac345Page : ContentPage
 			_out.Text = final;
 			try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(final); } catch { }
 
+			// 按用户要求：统计结果存起来，等开出后对照特肖（历史页里会标 ★）
+			string saved = QFApp.Services.Zodiac345Store.Save(_ql, final);
+
 			_status.Text = "✓ " + _ql + " 三" + _data[3].Count + "/四" + _data[4].Count + "/五" + _data[5].Count + " 已复制";
+			if (!string.IsNullOrEmpty(saved)) _status.Text += "　已存档";
 			_status.TextColor = Color.FromArgb("#34C759");
 		}
 		catch (OperationCanceledException)
