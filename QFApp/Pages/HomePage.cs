@@ -238,7 +238,6 @@ public class HomePage : ContentPage
 		};
 		root.Children.Add(DrawCard());
 
-		root.Children.Add(AiCard());
 
 		root.Children.Add(Section("计算"));
 		root.Children.Add(Row("🐲", "三/四/五肖统计", "抓网页统计三肖四肖五肖（可删编号、带校验）", delegate
