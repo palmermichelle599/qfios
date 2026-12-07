@@ -30,6 +30,11 @@ public class AiPage : ContentPage
 	private Button savedToggle;
 	private Border savedCard;
 	private CheckBox _localCheck;
+	private Border _bottomBar;
+#if IOS
+	private IDisposable _kbShow;
+	private IDisposable _kbHide;
+#endif
 	private Label _localState;
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
@@ -269,6 +274,7 @@ public class AiPage : ContentPage
 			Padding = new Thickness(12, 6, 12, 10)
 		};
 		bottomBar.Content = inputRow;
+		_bottomBar = bottomBar;
 
 		Grid attachRow = new Grid { ColumnSpacing = 8 };
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -1278,7 +1284,9 @@ public class AiPage : ContentPage
 				SetBubble(view, "本地模型加载失败：文件可能不是 .gguf，或模型太大内存不够。");
 				return;
 			}
-			string prompt = BuildLocalPrompt(text);
+			// 数据上下文必须异步取：在 UI 线程上同步等 LoadAsync 会死锁（iOS 直接杀进程）
+			string dataCtx = await BuildLocalDataContextAsync(text);
+			string prompt = BuildLocalPrompt(text, dataCtx);
 			string reply = await Task.Run(delegate { return NativeLlama.Generate(prompt, 256, null); });
 			if (string.IsNullOrWhiteSpace(reply))
 			{
@@ -1343,7 +1351,7 @@ public class AiPage : ContentPage
 	}
 
 	/// <summary>本地模型没工具调用能力，用一段紧凑的对话提示词。</summary>
-	private string BuildLocalPrompt(string userText)
+	private string BuildLocalPrompt(string userText, string dataCtx)
 	{
 		string model = "";
 		try { model = System.IO.Path.GetFileName(NativeLlama.ModelPath() ?? "").ToLowerInvariant(); } catch { }
@@ -1362,8 +1370,7 @@ public class AiPage : ContentPage
 		{
 		}
 		// 本地模型没有工具调用，把「最近 N 期 + 能算的先算好」直接塞进系统提示
-		string dataCtx = BuildLocalDataContext(userText);
-		if (dataCtx.Length > 0) sys += "\n" + dataCtx;
+		if (!string.IsNullOrEmpty(dataCtx)) sys += "\n" + dataCtx;
 		StringBuilder sb = new StringBuilder();
 		int from = Math.Max(0, _history.Count - 6);
 		if (chatml)
@@ -1433,6 +1440,43 @@ public class AiPage : ContentPage
 	{
 		base.OnAppearing();
 		RefreshLocalState();
+#if IOS
+		// iOS 键盘是浮层：不自己抬，输入栏就会被压在键盘底下（发送键看不见）。
+		try
+		{
+			if (_kbShow == null)
+			{
+				_kbShow = UIKit.UIKeyboard.Notifications.ObserveWillShow(delegate (object s2, UIKit.UIKeyboardEventArgs e)
+				{
+					LiftBottomBar(e.FrameEnd.Height);
+				});
+				_kbHide = UIKit.UIKeyboard.Notifications.ObserveWillHide(delegate (object s2, UIKit.UIKeyboardEventArgs e)
+				{
+					LiftBottomBar(0);
+				});
+			}
+		}
+		catch
+		{
+		}
+#endif
+	}
+
+	/// <summary>把底部输入栏抬到键盘上方。</summary>
+	private void LiftBottomBar(double keyboardHeight)
+	{
+		try
+		{
+			Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(delegate
+			{
+				if (_bottomBar == null) return;
+				double lift = keyboardHeight > 0 ? Math.Max(0, keyboardHeight - 18) : 0;
+				_bottomBar.Margin = new Thickness(0, 0, 0, lift);
+			});
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>
@@ -1453,11 +1497,11 @@ public class AiPage : ContentPage
 	/// 本地模型没有工具调用能力，所以这里把「当前彩种最近 N 期」直接拼进提示词，
 	/// 并且对「连肖/连码」这类有明显算法的问法先在本机算好，再让模型解释。
 	/// </summary>
-	private string BuildLocalDataContext(string question)
+	private async System.Threading.Tasks.Task<string> BuildLocalDataContextAsync(string question)
 	{
 		try
 		{
-			if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
+			if (DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 			List<Draw> rows = DrawStore.Rows;
 			if (rows.Count == 0) return "";
 			int n = 20;

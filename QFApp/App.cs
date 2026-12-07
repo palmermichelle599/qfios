@@ -10,6 +10,23 @@ public class App : Application
 {
 	protected override Window CreateWindow(IActivationState activationState)
 	{
+		// 闪退留证据：全局异常写进 XY\崩溃日志.txt（手机端崩了也能看到原因）
+		try
+		{
+			AppDomain.CurrentDomain.UnhandledException += delegate (object s, UnhandledExceptionEventArgs e)
+			{
+				LogCrash(e.ExceptionObject as Exception);
+			};
+			System.Threading.Tasks.TaskScheduler.UnobservedTaskException += delegate (object s, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
+			{
+				LogCrash(e.Exception);
+				e.SetObserved();
+			};
+		}
+		catch
+		{
+		}
+
 		// 先恢复「上次选的彩种 / 用户自定义彩种」，再建界面。
 		// 之前是建完窗口才恢复，导致首次打开首页显示的彩种名和实际数据不一致，
 		// 必须手动切换一次才对得上。
@@ -77,6 +94,22 @@ public class App : Application
 				{
 				}
 			}
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>把未处理异常写到 XY\崩溃日志.txt，方便闪退后回查。</summary>
+	internal static void LogCrash(Exception ex)
+	{
+		try
+		{
+			if (ex == null) return;
+			Services.XyDirs.Ensure();
+			string path = System.IO.Path.Combine(Services.XyDirs.Root, "崩溃日志.txt");
+			string text = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + ex + "\r\n\r\n";
+			System.IO.File.AppendAllText(path, text);
 		}
 		catch
 		{
