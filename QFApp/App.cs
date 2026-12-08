@@ -10,6 +10,8 @@ public class App : Application
 {
 	protected override Window CreateWindow(IActivationState activationState)
 	{
+		// 三肖统计：到点自动补星（后台每分钟检查，过了开奖时间就拉数据）
+		try { Services.StarKeeper.Start(); } catch { }
 		// 闪退留证据：全局异常写进 XY\崩溃日志.txt（手机端崩了也能看到原因）
 		try
 		{

@@ -16,6 +16,10 @@ public sealed class DrawType
 	public bool IsCcPw;                // CC彩票网 JSON 接口
 	/// <summary>自动更新间隔（秒），0 = 不自动。5 分钟一期的彩种填 60。</summary>
 	public int AutoRefreshSeconds;
+
+	/// <summary>本彩种开奖时间（补星/自动更新用）：默认 21:36</summary>
+	public int StarHour = 21;
+	public int StarMinute = 36;
 	public bool IsKl8;                // 快乐8：官方接口返回 JSON
 	public bool IsCustom;              // 用户导入的彩种（Asset 是绝对路径）
 	/// <summary>期号偏移：显示期号 = 源期号 + 偏移（对齐网站上的期号）。</summary>
@@ -71,6 +75,8 @@ public static class DrawRepo
 			Remote = "https://raw.githubusercontent.com/xiaobosjds/qfios-dl/main/q00016.txt",
 			FetchUrl = "https://wuweicb9.com/kj/CBCC1DHK1.txt",
 			PeriodOffset = 866,
+			StarHour = 22,
+			StarMinute = 5,
 		},
 		new DrawType
 		{
