@@ -55,11 +55,9 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<!-- 冷启动画面：白底 + 三色球（和 App 图标同风格），避免启动黑屏 -->
+	<!-- 按用户要求：不要启动界面（白底空白启动页，直接进主页） -->
 	<key>UILaunchScreen</key>
-	<dict>
-		<key>UIImageName</key>
-		<string>splash_ball.png</string>
-	</dict>
+	<dict/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<!-- 自定义 URL scheme：在 Filza/浏览器里打开 xiaobo:// 能跳回本 App -->
