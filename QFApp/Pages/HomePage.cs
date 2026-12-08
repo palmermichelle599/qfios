@@ -366,7 +366,7 @@ public class HomePage : ContentPage
 		}
 		bool hasKey = Microsoft.Maui.Storage.Preferences.Get("ai_key", "").Length > 0;
 
-		Label t = new Label { Text = "🤖 AI 助手", FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B") };
+		Label t = new Label { Text = "🧠 AI 助手", FontSize = 15, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B") };
 		Label sub2 = new Label
 		{
 			Text = last + " · " + (hasKey ? "已配置 Key" : "未配置 Key（可在 AI 页填）"),

@@ -93,7 +93,7 @@ public class AiPage : ContentPage
 		}
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		root.Children.Add(new Label { Text = "🧠 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
 		root.Children.Add(new Label
 		{
 			Text = "接入 DeepSeek 后可对话；它能调用本机的「验证公式 / 开奖数据」自己算，再回答你",
