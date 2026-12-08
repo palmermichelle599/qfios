@@ -1210,6 +1210,33 @@ public class PlanPage : ContentPage
 		AppendTreeText(sb, s.RChild, d, dep);
 	}
 
+	private bool _flowHasInvalid;
+
+	/// <summary>数一数这一步的 1024 字节参数表里勾了多少项；没有参数表返回 -1。</summary>
+	private int CountPickedParams(FanFile.Step st)
+	{
+		try
+		{
+			byte[] raw = _current != null ? _current.Data : null;
+			if (raw == null || st.Offset < 0 || st.Offset + 100 > raw.Length) return -1;
+			int tbl = BitConverter.ToUInt16(raw, st.Offset + 96);
+			if (tbl <= 0) return -1;
+			// 参数表区：+24 份数, +28 偏移
+			int cnt = BitConverter.ToInt32(raw, 24);
+			int off = BitConverter.ToInt32(raw, 28);
+			if (tbl > cnt) return -1;
+			int start = off + (tbl - 1) * 1024;
+			if (start < 0 || start + 1024 > raw.Length) return -1;
+			int n = 0;
+			for (int i = 0; i < 1024; i++) if (raw[start + i] > 0) n++;
+			return n;
+		}
+		catch
+		{
+			return -1;
+		}
+	}
+
 	private void LoadPlan(string path)
 	{
 		try
@@ -1243,6 +1270,7 @@ public class PlanPage : ContentPage
 			_flow.VerticalOptions = LayoutOptions.Start;
 			_flow.HorizontalTextAlignment = TextAlignment.Start;
 
+			_flowHasInvalid = false;
 			// 流程表：每行可点，点了就在「设计」页显示并改这一步骤
 			_flowList.Children.Clear();
 			_flowRows.Clear();
@@ -1251,7 +1279,8 @@ public class PlanPage : ContentPage
 			_sel = -1;
 			_flowList.Children.Add(new Label
 			{
-				Text = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path),
+				Text = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path)
+					+ (_flowHasInvalid ? "（无效）" : ""),
 				FontSize = 14,
 				TextColor = TitleColor,
 				FontAttributes = FontAttributes.Bold,
@@ -1261,6 +1290,11 @@ public class PlanPage : ContentPage
 			{
 				FanFile.Step st = steps[i];
 				int captured = i;
+				// 照逍遥：这一步的参数表勾了几个（选择公式查询参数 共0个 就是无效）
+				int pickCount = -1;
+				try { pickCount = CountPickedParams(st); } catch { }
+				bool stepInvalid = pickCount == 0;
+				if (stepInvalid) _flowHasInvalid = true;
 				string note = StepNote(st);
 				int d0;
 				if (!dep.TryGetValue(i, out d0)) d0 = 0;
@@ -1296,8 +1330,9 @@ public class PlanPage : ContentPage
 				{
 				}
 				string pa = (p1 != 0 || p2 != 0) ? "(" + p1 + ".. " + p2 + "..)" : "";
-				string line = indent + branch + st.ClassName + "." + st.ActionName + pa
-					+ (!hasChild && hasParams ? "(有详细参数)" : "");
+				string pcount = pickCount > 0 ? (" 共" + pickCount + "个") : (pickCount == 0 ? " 共0个" : "");
+				string line = indent + (stepInvalid ? "✗ " : branch) + st.ClassName + "." + st.ActionName + pa + pcount
+					+ (!hasChild && hasParams ? " (有详细参数)" : "");
 				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
 				Label lb = new Label
 				{
