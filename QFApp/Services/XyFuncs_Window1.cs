@@ -137,9 +137,31 @@ internal sealed class W1P
 		string text = (ctx.ParamAText == null ? "" : ctx.ParamAText).Trim();
 		bool any = ctx.ParamA > 0 || ctx.ParamB > 0 || text.Length > 0;
 
-		p.Level = any ? Clamp(ctx.ParamB, 0, 22) : 22;
-		int thr = ctx.ParamA > 0 ? ctx.ParamA : 1;
-		for (int i = 1; i <= 12; i++) p.Thr[i] = thr;
+		// 源码 CalXy1DataNew: nJibie = m_anXy1Second[2]（窗口设置表下标 2），
+		// 不是步骤参数B。设置表里没有才退回参数B（并保持可追溯）。
+		p.Level = 22;
+		if (ctx.Setting != null && ctx.Setting.Length > 2)
+			p.Level = Clamp((int)ctx.Setting[2], 0, 22);
+		else if (any)
+			p.Level = Clamp(ctx.ParamB, 0, 22);
+		// 阈值 = 第 N 级期数，源码存在设置表 [41 + N - 1]
+		int thr = 1;
+		bool thrFromSetting = false;
+		if (ctx.Setting != null && ctx.Setting.Length >= 53)
+		{
+			for (int i = 1; i <= 12; i++)
+			{
+				int v = (int)ctx.Setting[41 + i - 1];
+				if (v > 0) { p.Thr[i] = v; thrFromSetting = true; }
+				else p.Thr[i] = 0;
+			}
+			if (thrFromSetting) thr = p.Thr[1] > 0 ? p.Thr[1] : 1;
+		}
+		if (!thrFromSetting)
+		{
+			thr = ctx.ParamA > 0 ? ctx.ParamA : 1;
+			for (int i = 1; i <= 12; i++) p.Thr[i] = thr;
+		}
 		p.Left = ctx.Left < 0 ? 0 : ctx.Left;
 		p.Right = ctx.Right < 0 ? 0 : ctx.Right;
 		p.History = ctx.Terms > 0 ? ctx.Terms : 1;
@@ -1304,6 +1326,10 @@ internal static class W1Engine
 		if (p.Level >= 22) return true;
 		if (p.Level < 0) return true;
 		int[] dd = p.Segments(pos);
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try { Console.Error.WriteLine("[seg] pos=" + pos + " 起=" + dd[0] + " 止=" + dd[1]); } catch { }
+		}
 		if (dd[0] < 0) return false;
 
 		switch (p.Level)
@@ -1440,60 +1466,6 @@ internal static class W1Run
 		XyProgress.Begin();
 		try
 		{
-			// 历史分析的每一期是独立的一次查询（同一步 237 秒就是这么来的）。
-			// 先并行算好每段，再按顺序拼接——语义与串行一致，速度按核数提升。
-			int span = Math.Min(end - from + 1, 60);
-			// 默认关闭：并行跑历史分析时发现过「同一方案、同一期，两次结果不一样」，
-			// 说明底层还有共享状态不是线程安全的。等把共享状态清干净再默认开。
-			bool parallel = span > 1
-				&& Environment.GetEnvironmentVariable("QFAPP_PARALLEL") == "1";
-			if (parallel)
-			{
-				string[] parts = new string[span];
-				try
-				{
-					System.Threading.Tasks.Parallel.For(0, span, delegate (int i)
-					{
-						int p = from + i;
-						XyFuncContext sub2 = new XyFuncContext
-						{
-							Input = ctx.Input,
-							Rows = ctx.Rows,
-							EndIndex = p,
-							Terms = terms,
-							ClassIdx = ctx.ClassIdx,
-							Dir = ctx.Dir,
-							ParamA = ctx.ParamA,
-							ParamB = ctx.ParamB,
-							ParamAText = ctx.ParamAText,
-							ParamBText = ctx.ParamBText,
-							Left = ctx.Left,
-							Right = ctx.Right,
-							SizeOrder = ctx.SizeOrder,
-							Note = ctx.Note
-						};
-						parts[i] = ChaXun(sub2, mode);
-					});
-					for (int i = 0; i < span; i++)
-					{
-						if (i > 0) sb.Append("\r\n");
-						sb.Append(parts[i] ?? "");
-						blocks++;
-						if (sb.Length > 120000)
-						{
-							sb.Append("\r\n……（历史分析段落太多，后面 ").Append(span - i - 1).Append(" 段已省略，把「历史分析」期数调小可看全）\r\n");
-							break;
-						}
-					}
-					return sb.ToString();
-				}
-				catch
-				{
-					// 并行里出任何问题都回退串行，保证结果正确
-					sb.Clear();
-					blocks = 0;
-				}
-			}
 			for (int p = from; p <= end && blocks < 60; p++)
 			{
 			XyFuncContext sub = new XyFuncContext
@@ -1504,6 +1476,9 @@ internal static class W1Run
 				Terms = terms,
 				ClassIdx = ctx.ClassIdx,
 				Dir = ctx.Dir,
+				// 设置表必须一起带过去：级别[2]、分析期数[12]、阈值[41..] 全在里面
+				Setting = ctx.Setting,
+				TextParam = ctx.TextParam,
 				ParamA = ctx.ParamA,
 				ParamB = ctx.ParamB,
 				ParamAText = ctx.ParamAText,
@@ -1536,6 +1511,27 @@ internal static class W1Run
 	/// <summary>单期查询内核（MakeXy1ChaXun / M49 / 区域共用）。</summary>
 	public static string ChaXun(XyFuncContext ctx, int mode)
 	{
+		try
+		{
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				W1D dx = W1D.Build(ctx, false);
+				System.Text.StringBuilder sb2 = new System.Text.StringBuilder();
+				for (int i = 0; i < dx.P.Thr.Length; i++) sb2.Append(dx.P.Thr[i]).Append(',');
+				Console.Error.WriteLine("[qp] mode=" + mode + " 级别=" + dx.P.Level + " 阈值=[" + sb2 + "]"
+					+ " 期数=" + dx.P.TermTotal + " 项数=" + dx.P.Terms + " 类=" + dx.P.Type
+					+ " 模=" + dx.Mod + " 左=" + dx.P.Left + " 右=" + dx.P.Right
+					+ " pos=" + dx.P.Pos + " 排重=" + (dx.P.ExcludeSame ? 1 : 0)
+					+ " 上限=" + dx.P.MaxValid + " 球序=" + dx.P.Sort
+					+ " | ctx期数=" + ctx.Terms
+					+ " 设置[2]=" + (ctx.Setting != null && ctx.Setting.Length > 2 ? ctx.Setting[2] : -999)
+					+ " 设置[12]=" + (ctx.Setting != null && ctx.Setting.Length > 12 ? ctx.Setting[12] : -999));
+			}
+		}
+		catch (Exception exq)
+		{
+			try { Console.Error.WriteLine("[qp] 异常 " + exq.Message); } catch { }
+		}
 		W1D d = W1D.Build(ctx, true);
 		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
 		if (d.Rows.Count < 3) return "开奖数据不足 3 期，无法进行查询。";
@@ -1567,8 +1563,34 @@ internal static class W1Run
 		HashSet<string> same = new HashSet<string>();
 		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 120000;
 
+		int __cand = 0, __pass = 0, __shown = 0;
 		foreach (W1F f in W1Kit.Formulas(d))
 		{
+			__cand++;
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1" && __cand <= 5)
+			{
+				try
+				{
+					bool __p = W1Engine.Judge(d, f, d.P.Pos, mode);
+					System.Text.StringBuilder __it = new System.Text.StringBuilder();
+					int[] __attrs = d.Attrs(d.P.Pos, f.Sort);
+					int __sum = f.Number;
+					for (int __k = 0; __k < f.Items.Length; __k++)
+					{
+						int __id = f.Items[__k];
+						int __v = (__id >= 0 && __id < __attrs.Length) ? __attrs[__id] : 0;
+						__sum += __v;
+						__it.Append(MxyEngine.Names[__id]).Append("(").Append(__v).Append(")+");
+					}
+					Console.Error.WriteLine("[qz] 候选#" + __cand + " 类=" + f.Type + " 项数=" + f.Items.Length
+						+ " 常数=" + f.Number + " 判定=" + (__p ? 1 : 0) + " 值=" + d.Value(f, d.P.Pos, mode)
+						+ " | 各项=" + __it + " 合计=" + __sum);
+				}
+				catch (Exception __e)
+				{
+					Console.Error.WriteLine("[qz] 候选#" + __cand + " 异常 " + __e.Message);
+				}
+			}
 			if (valid >= cap) break;
 			bool pass = W1Engine.Judge(d, f, d.P.Pos, mode);
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG2") == "1")
@@ -1690,6 +1712,10 @@ internal static class W1Run
 		string yearQi = d.NianQi(d.P.Pos);
 		if (mode == DAI)
 		{
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				try { Console.Error.WriteLine("[qz] 枚举=" + __cand + " 通过=" + valid); } catch { }
+			}
 			sb.Append(yearQi).Append(",共找到符合条件的公式").Append(valid).Append("条,");
 			if (chuma.Length > 0) sb.Append("出码位置(").Append(chuma).Append(" )");
 			sb.Append("\r\n\r\n");

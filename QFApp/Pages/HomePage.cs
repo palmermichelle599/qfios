@@ -249,7 +249,9 @@ public class HomePage : ContentPage
 
 
 		root.Children.Add(Section("计算"));
-		root.Children.Add(Row("🐲", "三/四/五肖统计", "抓网页统计三肖四肖五肖（可删编号、带校验）", delegate
+		string zxIcon = "🐲";
+		try { zxIcon = QFApp.Services.ZodiacIcon.EmojiOf(QFApp.Services.ZodiacIcon.CurrentYear()); } catch { }
+		root.Children.Add(Row(zxIcon, "三/四/五肖统计", "抓网页统计三肖四肖五肖（可删编号、带校验）", delegate
 		{
 			_ = Navigation.PushAsync(new Zodiac345Page());
 		}));

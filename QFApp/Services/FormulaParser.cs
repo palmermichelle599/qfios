@@ -47,6 +47,19 @@ public static class FormulaParser
 		foreach (string raw in text.Split('\n'))
 		{
 			string line = raw.Trim();
+			// 兼容查询输出格式：属性名后面带 (三位数值) 注记，末尾有 =生肖/号码 的结果注记
+			if (line.Length > 3 && line.IndexOf('(') >= 0)
+			{
+				line = System.Text.RegularExpressions.Regex.Replace(line, @"\(\d+\)", "");
+			}
+			int eqPos = line.LastIndexOf('=');
+			if (eqPos > 0 && line.IndexOf('+') >= 0)
+			{
+				// 末尾 "=猴," 这类结果注记去掉（保留中间的加减号表达式）
+				string tail = line.Substring(eqPos + 1).Trim().TrimEnd(',', ';', ' ');
+				if (tail.Length > 0 && tail.IndexOf('+') < 0 && tail.IndexOf('-') < 0)
+					line = line.Substring(0, eqPos).TrimEnd(',', ';', ' ');
+			}
 			if (line.Length == 0) continue;
 			if (line.StartsWith("#") || line.StartsWith("方案")) continue;
 			// 允许行尾的中文句号/逗号（有些网站复制出来会带）

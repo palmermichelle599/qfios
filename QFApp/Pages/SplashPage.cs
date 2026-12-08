@@ -74,7 +74,8 @@ public class SplashPage : ContentPage
 			VerticalOptions = LayoutOptions.Center,
 			HorizontalOptions = LayoutOptions.Center
 		};
-		root.Children.Add(_logo);
+		// 按用户要求：启动画面去掉中间图标，只留转圈和名字
+		// root.Children.Add(_logo);
 		root.Children.Add(_ring);
 		root.Children.Add(_name);
 
@@ -92,8 +93,9 @@ public class SplashPage : ContentPage
 		_ = Spin();
 		try
 		{
-			await _logo.FadeTo(1, 420, Easing.CubicOut);
-			await _logo.ScaleTo(1.0, 260, Easing.CubicOut);
+			// 图标已移除，不再对它做淡入
+			// await _logo.FadeTo(1, 420, Easing.CubicOut);
+			// await _logo.ScaleTo(1.0, 260, Easing.CubicOut);
 			await Task.WhenAll(_ring.FadeTo(0.9, 260), _name.FadeTo(1, 260));
 			await Task.Delay(900);
 		}

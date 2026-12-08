@@ -496,6 +496,27 @@ internal sealed class XyFanRun
 		Space[0] = baseZhu;
 
 		bool ok = ComputeStep(Scheme.Root, null);
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				XyZhu z0 = Space[0];
+				long sum = 0; long mx = 0; int at = 0;
+				if (z0 != null)
+				{
+					for (int i = 1; i <= 49; i++)
+					{
+						sum += z0.F[i];
+						if (z0.F[i] > mx) { mx = z0.F[i]; at = i; }
+					}
+				}
+				Console.Error.WriteLine("[root] 根槽0 列和=" + sum + " 最大=" + mx + "@" + at
+					+ " 类型=" + (z0 == null ? "-" : z0.F[XyZhu.FieldType].ToString()));
+			}
+			catch
+			{
+			}
+		}
 		if (!ok) return null;
 		return Space[0];
 	}
@@ -553,7 +574,23 @@ internal sealed class XyFanRun
 			return false;
 		}
 		// QinglingDataspace 1763：m_iDataSpace > 0 才清零
-		if (step.DataSpace > 0) SpaceSet(step.DataSpace, XyFanText.Empty());
+		if (step.DataSpace > 0)
+		{
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				try
+				{
+					XyZhu old = SpaceGet(step.DataSpace);
+					long sum = 0;
+					if (old != null) for (int i = 1; i < 55; i++) sum += old.F[i];
+					Console.Error.WriteLine("[clear] 步骤" + step.Index + " 清槽" + step.DataSpace + " 清前合计=" + sum);
+				}
+				catch
+				{
+				}
+			}
+			SpaceSet(step.DataSpace, XyFanText.Empty());
+		}
 
 		// 分窗口处理（ChuliFanganWindow0..9 都在 XyFanStepExec 里）
 		bool ok = XyFanStepExec.RunStep(this, step);
@@ -585,6 +622,23 @@ internal sealed class XyFanRun
 		if (child == null || child.F[XyZhu.FieldType] < 0) return;
 
 		int saveTo = step.ResultSaveTo;
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				long sum = 0;
+				for (int i = 1; i < 55; i++) sum += child.F[i];
+				Console.Error.WriteLine("[store] " + step.Index + " " + step.ActionName
+					+ " make=" + step.ResultMake + " saveTo=" + saveTo
+					+ " cls=" + child.F[XyZhu.FieldType] + " 计数合计=" + sum
+					+ " | 本步槽=" + step.DataSpace
+					+ " 父步=" + (parentTrue == null ? "null" : parentTrue.Index.ToString())
+					+ " 父槽=" + (parentTrue == null ? "-" : parentTrue.DataSpace.ToString()));
+			}
+			catch
+			{
+			}
+		}
 		if (saveTo == 0)
 		{
 			int nPosParent = parentTrue == null ? 0 : parentTrue.DataSpace;
@@ -630,6 +684,19 @@ internal sealed class XyFanRun
 	{
 		if (dst == null || src == null) return;
 		int st = (int)src.F[XyZhu.FieldType];
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				long s1 = 0, s2 = 0;
+				for (int i = 1; i < 55; i++) { s1 += dst.F[i]; s2 += src.F[i]; }
+				Console.Error.WriteLine("[merge] dstType=" + dst.F[XyZhu.FieldType] + " srcType=" + st
+					+ " dst合计=" + s1 + " src合计=" + s2);
+			}
+			catch
+			{
+			}
+		}
 		if (!XyFanText.ValidClass(st)) return;
 		int dt = (int)dst.F[XyZhu.FieldType];
 		if (!XyFanText.ValidClass(dt))
@@ -641,7 +708,15 @@ internal sealed class XyFanRun
 		if (dt == st)
 		{
 			int mod = XyClassTables.Mods[st];
-			for (int i = 1; i <= mod && i < 55; i++) dst.F[i] += src.F[i];
+			long added = 0;
+			for (int i = 1; i <= mod && i < 55; i++) { dst.F[i] += src.F[i]; added += src.F[i]; }
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				try { Console.Error.WriteLine("[add] cls=" + st + " mod=" + mod + " 本次累加=" + added); }
+				catch
+				{
+				}
+			}
 			return;
 		}
 		// 跨类：两边都折算成号码

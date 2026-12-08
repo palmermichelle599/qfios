@@ -1046,6 +1046,22 @@ internal sealed class Xy6FenzuEngine
 			rec.Drawn = Xy56.Drawn(row, rec.Cls, Ctx.Dir);
 			list.Add(rec);
 		}
+		try
+		{
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				for (int i = 0; i < list.Count; i++)
+				{
+					long sum = 0;
+					for (int v = 1; v <= 49 && v < 50; v++) sum += list[i].Count[v];
+					Console.Error.WriteLine("[group] 第" + (i + 1) + "期 cls=" + list[i].Cls
+						+ " mod=" + list[i].Mod + " 1..49列合计=" + sum);
+				}
+			}
+		}
+		catch
+		{
+		}
 		return list;
 	}
 
@@ -1336,8 +1352,17 @@ internal static class Xy6Common
 		}
 		else
 		{
+			// 原版：组数取窗口6 设置表 m_anXy6Second[2]（方案里存的就是 40 组）
 			fenpei = false;
 			groupArg = 8;
+			try
+			{
+				if (ctx.Setting != null && ctx.Setting.Length > 2 && ctx.Setting[2] > 0)
+					groupArg = (int)ctx.Setting[2];
+			}
+			catch
+			{
+			}
 		}
 		showRoot = a.IndexOf("原始数据", StringComparison.Ordinal) >= 0;
 		showTiqu = !(a.IndexOf("不显示提取", StringComparison.Ordinal) >= 0);
@@ -1397,6 +1422,17 @@ public class Xy6FenzuTiqu : IXyFunc
 			return sb.ToString();
 		}
 		sb.AppendLine(eng.ShezhiText());
+		// 明确写出这些参数来自「方案设置」，不是界面默认值
+		try
+		{
+			bool fromScheme = ctx.Setting != null && ctx.Setting.Length > 2 && ctx.Setting[2] > 0;
+			sb.AppendLine(string.Format("参数来源：{0}；方向={1} 属性类={2} 分析期数={3} 组数={4}",
+				fromScheme ? "方案设置表" : "步骤参数", XyW2Engine.DirName(ctx.Dir), ctx.ClassIdx,
+				eng.Periods, eng.MaxGroup));
+		}
+		catch
+		{
+		}
 		if (bad > 0) sb.AppendLine("（跳过 " + bad + " 行无法解析的公式）");
 		sb.Append(eng.RunGroups(formulas, srcName, showTiqu));
 		sb.Append(eng.ResultText(srcName, Xy6Common.ModeText(mode)));

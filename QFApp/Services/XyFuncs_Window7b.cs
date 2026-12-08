@@ -1269,10 +1269,6 @@ internal static class XyFanStepExec
 		// 曾经为了绕开 ChaXunMulti 的尾部截断在这里 +1，截断修好后必须退回 0：
 		// +1 会让最后两块落到同一行，338/339 两期就永远对不上。
 		int bump = 0;
-		{
-			int b2;
-			if (int.TryParse(Environment.GetEnvironmentVariable("QFAPP_BUMP"), out b2) && b2 >= -6 && b2 <= 6) bump = b2;
-		}
 		if (run.Rows != null && run.Rows.Count > 0)
 			end = Math.Min(Math.Max(0, run.State.Pos + bump), run.Rows.Count - 1);
 		c.EndIndex = end;
@@ -1290,6 +1286,7 @@ internal static class XyFanStepExec
 		c.Dir = XyW2Engine.NormDir(run.State.Dir);
 		c.Input = input == null ? "" : input;
 		try { c.TextParam = XyFanStepExec.ParamText(run, step); } catch { c.TextParam = ""; }
+		try { c.Setting = sv == null ? null : sv.F; } catch { c.Setting = null; }
 		c.ClassIdx = ClassOf(run, step, sv);
 		c.Terms = TermsOf(run, step, sv);
 		c.ParamA = step.WorkHelp1;
@@ -1351,6 +1348,22 @@ internal static class XyFanStepExec
 		{
 			run.Trace.Add(string.Format("{0}：输入 {1} 字 → 输出 {2} 字，用时 {3} ms",
 				Desc(step), (input ?? "").Length, (result ?? "").Length, swCall.ElapsedMilliseconds));
+			// 逐步对比：把每一步的原始输出落盘，和原版逍遥逐步核对用
+			string dumpDir = Environment.GetEnvironmentVariable("QFAPP_DUMPDIR");
+			if (!string.IsNullOrEmpty(dumpDir))
+			{
+				try
+				{
+					if (!System.IO.Directory.Exists(dumpDir)) System.IO.Directory.CreateDirectory(dumpDir);
+					string fn = System.IO.Path.Combine(dumpDir,
+						string.Format("步骤{0:00}-{1}-期{2}.txt", step.Index + 1,
+							(string.IsNullOrEmpty(name) ? "func" : name), step.Index + 1));
+					System.IO.File.WriteAllText(fn, (result ?? ""), new System.Text.UTF8Encoding(false));
+				}
+				catch
+				{
+				}
+			}
 		}
 		catch
 		{
@@ -1608,6 +1621,50 @@ internal static class XyFanStepExec
 	/// 源码里提取由各窗口函数内部做（如 TiquTiaojianData 19455 / 28234），
 	/// 本版统一放在步骤结束时做一次，效果一致。
 	/// </summary>
+	/// <summary>
+	/// 把「〖N次〗:值,值,」形式的统计文本解析成 XyZhu 计数表（值可以是号码或生肖名）。
+	/// 公式挑选/验证类步骤只产出文本，原版是先有 XIAZHU 再显示，这里补回结构化数据。
+	/// </summary>
+	internal static XyZhu ZhuFromTongji(string text, int cls, int year)
+	{
+		XyZhu z = XyFanText.Empty();
+		if (string.IsNullOrEmpty(text) || !XyFanText.ValidClass(cls)) return z;
+		int mod = XyClassTables.Mods[cls];
+		if (mod <= 0) return z;
+		foreach (string raw in text.Replace("\r", "").Split('\n'))
+		{
+			string line = raw.Trim();
+			int a = line.IndexOf('〖');
+			int b = line.IndexOf("〗", StringComparison.Ordinal);
+			if (a < 0 || b <= a) continue;
+			string mid = line.Substring(a + 1, b - a - 1).Replace("次", "").Trim();
+			int cnt;
+			if (!int.TryParse(mid, out cnt) || cnt < 0) continue;
+			int colon = line.IndexOf(':', b);
+			if (colon < 0) colon = line.IndexOf('：', b);
+			if (colon < 0) continue;
+			string body = line.Substring(colon + 1).Trim();
+			foreach (string part in body.Split(','))
+			{
+				string v = part.Replace("★", "").Replace("☆", "").Trim();
+				if (v.Length == 0) continue;
+				if (v.IndexOf('码') >= 0) continue;      // "(7码)" 这类注记
+				int idx;
+				if (int.TryParse(v, out idx))
+				{
+					if (idx >= 1 && idx <= mod) z.F[idx] += cnt;
+				}
+				else
+				{
+					int vv = XyFanText.ValueOf(v, cls, year);
+					if (vv >= 1 && vv <= mod) z.F[vv] += cnt;
+				}
+			}
+			z.F[XyZhu.FieldType] = cls;
+		}
+		return z;
+	}
+
 	public static bool Store(XyFanRun run, XyFanStep step, string text, XyZhu z)
 	{
 		int box = OutBox(step.Window);
@@ -2384,7 +2441,22 @@ internal static class XyFanStepExec
 		switch (step.WorkType)
 		{
 			case 1:
-				return LoadSettings(run, step);
+			{
+				bool okSet = LoadSettings(run, step);
+				try
+				{
+					if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+					{
+						XyZhu sv2 = Settings(run, step);
+						Console.Error.WriteLine("[set6] 组数=" + sv2.F[2] + " 分析期数=" + sv2.F[12]
+							+ " 期次=" + sv2.F[10] + " 方向=" + sv2.F[1] + " 属性=" + sv2.F[3]);
+					}
+				}
+				catch
+				{
+				}
+				return okSet;
+			}
 			case 8:   // 设置新查询期数
 			{
 				XyZhu sv = Settings(run, step);
@@ -2424,7 +2496,28 @@ internal static class XyFanStepExec
 			case 15:
 			case 16:
 			case 17:
-				return Func(run, step, "公式挑选", InputOf(run, 2, "公式挑选"), param);
+			{
+				bool okPick = Func(run, step, "公式挑选", InputOf(run, 2, "公式挑选"), param);
+				try
+				{
+					if (okPick && step.DataSpace > 0)
+					{
+						int pcls = ClassOf(run, step, Settings(run, step));
+						string ptext = run.State.Get(OutBox(2));
+						XyZhu pz = ZhuFromTongji(ptext, pcls, Year(run));
+						if (pz != null && pz.F[XyZhu.FieldType] >= 0)
+						{
+							pz.F[XyZhu.FieldPos] = run.State.Pos;
+							pz.F[XyZhu.FieldDir] = run.State.Dir;
+							run.SpaceSet(step.DataSpace, pz);
+						}
+					}
+				}
+				catch
+				{
+				}
+				return okPick;
+			}
 			case 18:
 			case 19:
 			case 20:
