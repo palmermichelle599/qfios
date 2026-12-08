@@ -1132,7 +1132,10 @@ public class PlanPage : ContentPage
 		for (int i = 0; i < _current.Steps.Count; i++)
 		{
 			FanFile.Step s = _current.Steps[i];
-			if (s.Sub != sub || s.Act != act) continue;
+			// 源码 XiaoYaoDlg.cpp: 修改步骤只比较窗口号 m_bWindow，
+			// 同窗口可以换成别的动作，跨窗口一律「步骤类型不同,不能修改」。
+			if (s.Sub != cur.Sub) continue;
+			int _unused_act = act;
 			_current.SetParam(i, 0, h1);
 			_current.SetParam(i, 1, h2);
 			_current.SetParam(i, 2, rm);
