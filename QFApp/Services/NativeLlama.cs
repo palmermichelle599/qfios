@@ -180,6 +180,10 @@ public static class NativeLlama
 
 	public static int LastErrorCode = 0;
 
+	/// <summary>普通包里没有本地引擎，保留同名字段，便于共用调用代码。</summary>
+	public static string LastError = "";
+
+
 	public static string LastErrorText() => "本地推理引擎没有编进这个包（普通包），请装「本地引擎」版";
 
 	public static string ModelPath() => "";

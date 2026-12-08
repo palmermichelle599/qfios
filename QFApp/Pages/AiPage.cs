@@ -93,7 +93,7 @@ public class AiPage : ContentPage
 		}
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		root.Children.Add(new Label { Text = "🧠 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
 		root.Children.Add(new Label
 		{
 			Text = "接入 DeepSeek 后可对话；它能调用本机的「验证公式 / 开奖数据」自己算，再回答你",
@@ -106,7 +106,7 @@ public class AiPage : ContentPage
 		_localState = new Label { FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
 		HorizontalStackLayout localRow = new HorizontalStackLayout { Spacing = 6 };
 		localRow.Children.Add(_localCheck);
-		localRow.Children.Add(new Label { Text = "🧠 本地模型（离线）", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
+		localRow.Children.Add(new Label { Text = "🤖 本地模型（离线）", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
 		localRow.Children.Add(_localState);
 		Button reloadLocal = new Button
 		{
@@ -1273,12 +1273,14 @@ public class AiPage : ContentPage
 	{
 		string model = "";
 		try { model = System.IO.Path.GetFileName(NativeLlama.ModelPath()); } catch { }
-		Editor view = AddBubbleOnly("assistant", "🧠 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
+		Editor view = AddBubbleOnly("assistant", "🤖 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		try
 		{
+			try { App.LogNote("准备加载本地模型"); } catch { }
 			bool ok = await NativeLlama.EnsureLoadedAsync(2048);
+			try { App.LogNote("模型加载返回 ok=" + ok + " 错误=" + (NativeLlama.LastError ?? "")); } catch { }
 			if (!ok)
 			{
 				SetBubble(view, "本地模型加载失败：文件可能不是 .gguf，或模型太大内存不够。");
@@ -1420,6 +1422,7 @@ public class AiPage : ContentPage
 
 	private void RefreshLocalState()
 	{
+		try { App.LogNote("刷新本地状态 开始"); } catch { }
 		try
 		{
 			if (_localState == null) return;
