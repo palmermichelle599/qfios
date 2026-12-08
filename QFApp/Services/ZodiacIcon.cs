@@ -47,7 +47,7 @@ public static class ZodiacIcon
 	public static View Chip(int year, Color back, Color fore)
 	{
 		HorizontalStackLayout h = new HorizontalStackLayout { Spacing = 4 };
-		h.Children.Add(Badge(year, back, 26));
+		h.Children.Add(Badge(year, back, 34));
 		h.Children.Add(new Label
 		{
 			Text = NameOf(year) + "年",

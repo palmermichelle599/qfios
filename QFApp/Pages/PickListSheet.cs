@@ -13,6 +13,21 @@ namespace QFApp.Pages
 	/// </summary>
 	public class PickListSheet : ContentPage
 	{
+		/// <summary>关闭自己：模态用 PopModalAsync，普通导航用 PopAsync（两种打开方式都支持）。</summary>
+		private async System.Threading.Tasks.Task DismissAsync()
+		{
+			try
+			{
+				Microsoft.Maui.Controls.INavigation nav = Navigation;
+				if (nav == null) return;
+				if (nav.ModalStack.Count > 0) await nav.PopModalAsync();
+				else if (nav.NavigationStack.Count > 1) await nav.PopAsync();
+			}
+			catch
+			{
+			}
+		}
+
 		private static readonly Color PageColor = Color.FromArgb("#F5F6F8");
 		private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
 		private static readonly Color SubColor = Color.FromArgb("#8A97A5");
@@ -55,7 +70,7 @@ namespace QFApp.Pages
 				BackgroundColor = Color.FromArgb("#EEF2F6"),
 				TextColor = TitleColor
 			};
-			cancelTop.Clicked += async delegate { await Navigation.PopModalAsync(); };
+			cancelTop.Clicked += async delegate { await DismissAsync(); };
 			head.Add(cancelTop, 1, 0);
 			root.Add(head, 0, 0);
 
@@ -86,7 +101,7 @@ namespace QFApp.Pages
 					int idx = _items.IndexOf(text.Text ?? "");
 					if (idx < 0) return;
 					try { _onPick?.Invoke(idx); } catch { }
-					try { await Navigation.PopModalAsync(); } catch { }
+					try { await DismissAsync(); } catch { }
 				};
 				card.GestureRecognizers.Add(tap);
 				return new Grid { Children = { card } };
@@ -103,7 +118,7 @@ namespace QFApp.Pages
 				BackgroundColor = Color.FromArgb("#EEF2F6"),
 				TextColor = TitleColor
 			};
-			cancel.Clicked += async delegate { await Navigation.PopModalAsync(); };
+			cancel.Clicked += async delegate { await DismissAsync(); };
 			root.Add(cancel, 0, 2);
 
 			Content = root;

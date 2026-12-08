@@ -159,7 +159,8 @@ public class HomePage : ContentPage
 		HorizontalStackLayout topRow = new HorizontalStackLayout { Spacing = 8 };
 		topRow.Children.Add(switchBtn);
 		topRow.Children.Add(refresh);
-		topRow.Children.Add(modeBtn);
+		// 按用户要求：主页不再显示「离线」切换按钮，默认走在线
+		// topRow.Children.Add(modeBtn);
 		// 当年生肖图标（随年份自动变：2026 马、2027 羊…）
 		try
 		{
@@ -189,7 +190,9 @@ public class HomePage : ContentPage
 				_autoTimer = null;
 			}
 			int sec = DrawRepo.Cur != null ? DrawRepo.Cur.AutoRefreshSeconds : 0;
-			if (sec <= 0) return;
+			// 原来这里 sec<=0 就直接 return，导致「新澳门」这类彩种完全没有自动更新。
+			// 现在兜底 60 秒：每分钟检查一次，开奖后很快就能刷到最新一期。
+			if (sec <= 0) sec = 60;
 
 			_autoTimer = Dispatcher.CreateTimer();
 			_autoTimer.Interval = TimeSpan.FromSeconds(sec);

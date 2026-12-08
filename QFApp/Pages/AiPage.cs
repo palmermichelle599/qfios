@@ -1475,7 +1475,12 @@ public class AiPage : ContentPage
 			Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(delegate
 			{
 				if (_bottomBar == null) return;
-				double lift = keyboardHeight > 0 ? Math.Max(0, keyboardHeight - 18) : 0;
+				// 键盘高度包含底部安全区，减太多会把输入栏顶太高；这里按安全区 + 少量余量修正
+				double safe = 0;
+#if IOS
+				try { safe = UIKit.UIApplication.SharedApplication.KeyWindow.SafeAreaInsets.Bottom; } catch { }
+#endif
+				double lift = keyboardHeight > 0 ? Math.Max(0, keyboardHeight - safe - 6) : 0;
 				_bottomBar.Margin = new Thickness(0, 0, 0, lift);
 			});
 		}

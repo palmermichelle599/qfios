@@ -1042,8 +1042,14 @@ public class PlanPage : ContentPage
 		}
 		if (page == null)
 		{
-			// 循环类/基本操作类等没有独立窗口：直接在下方表单里编辑
+			// 循环类（目录循环/数字循环）、基本操作类、方案后期类没有独立窗口：
+			// 选中这一步，并在下方表单里编辑它的参数，给个提示免得以为没反应。
 			SelectStep(index);
+			await DisplayAlert("这一步没有独立窗口",
+				"「" + _current.Steps[index].ClassName + "." + _current.Steps[index].ActionName + "」属于"
+				+ (w == 7 || w == 0 ? "循环/基本操作类" : "方案后期处理类")
+				+ "，没有单独的设置窗口。\n\n它的参数就在下方步骤设置里编辑（数字循环的起止数、上交方式等）。",
+				"好");
 			return;
 		}
 		await Navigation.PushAsync(page);
@@ -1261,18 +1267,42 @@ public class PlanPage : ContentPage
 				// 照桌面版画树：父步骤「└-●」，叶子步骤「--」，按层级缩进；
 				// 有参数取值的叶子后面标「(有详细参数)」
 				bool hasChild = false;
-				int dNext;
+				int dNext = -1;
 				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext) && dNext > d0) hasChild = true;
 				bool hasParams = st.Params != null && st.Params.Length > 0 && st.Params[0] != 0;
-				string indent = new string(' ', d0 * 3);
-				string branch = hasChild ? "└-● " : "--";
-				string line = indent + branch + st.ClassName + "." + st.ActionName
+				// 照桌面版：每层一根竖虚线，父步骤 └-●，叶子 --，子步骤整体缩进
+				System.Text.StringBuilder pre = new System.Text.StringBuilder();
+				for (int lv = 0; lv < d0; lv++)
+					pre.Append(lv == d0 - 1 ? "│ " : "┆ ");
+				string indent = pre.ToString();
+				// 是否还有下一个同层步骤：有就画 ├（竖线继续），没有才画 └（到此结束）
+				bool hasNextSame = false;
+				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext)) hasNextSame = dNext == d0;
+				string branch = hasChild
+					? (hasNextSame ? "├-● " : "└-● ")
+					: (hasNextSame ? "├--" : "└--");
+				// 照桌面版显示步骤的两个数字参数：数字循环(1.. 100..)
+				int p1 = 0, p2 = 0;
+				try
+				{
+					byte[] raw = _current.Data;
+					if (raw != null && st.Offset >= 0 && st.Offset + 28 <= raw.Length)
+					{
+						p1 = BitConverter.ToInt32(raw, st.Offset + 20);
+						p2 = BitConverter.ToInt32(raw, st.Offset + 24);
+					}
+				}
+				catch
+				{
+				}
+				string pa = (p1 != 0 || p2 != 0) ? "(" + p1 + ".. " + p2 + "..)" : "";
+				string line = indent + branch + st.ClassName + "." + st.ActionName + pa
 					+ (!hasChild && hasParams ? "(有详细参数)" : "");
 				bool invalid = st.ActionName.StartsWith("#") || st.ClassName.StartsWith("类");
 				Label lb = new Label
 				{
 					Text = line + (note.Length > 0 ? ("  // " + note) : ""),
-					FontSize = 14,
+					FontSize = d0 == 0 ? 14 : 13,
 					TextColor = invalid ? Colors.Red : TitleColor,
 					LineBreakMode = LineBreakMode.WordWrap
 				};
