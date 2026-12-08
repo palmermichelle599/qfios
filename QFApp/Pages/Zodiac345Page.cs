@@ -349,6 +349,9 @@ public class Zodiac345Page : ContentPage
 					string html = await FetchAsync(u);
 					if (html == null) continue;
 					string text = ToText(html);
+					// 按用户要求：只要框里填的那一期，其它期次直接跳过
+					if (qi > 0 && !text.Contains(qi.ToString()))
+						continue;
 					foreach (int c in new[] { 3, 4, 5 })
 					{
 						foreach ((string name, string z) in Extract(text, c))
@@ -367,7 +370,9 @@ public class Zodiac345Page : ContentPage
 			Render();
 			if (_data[3].Count + _data[4].Count + _data[5].Count == 0)
 			{
-				_out.Text = _ql + " 无数据，检查网址/期数";
+				_out.Text = qi > 0
+					? (_ql + "：网站上没有找到这一期（或该期还没发布），换个期数或稍后再试")
+					: (_ql + " 无数据，检查网址/期数");
 				_status.Text = "无数据";
 				_status.TextColor = Color.FromArgb("#FF3B30");
 				return;

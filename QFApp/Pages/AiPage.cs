@@ -1307,6 +1307,9 @@ public class AiPage : ContentPage
 		}
 		finally
 		{
+			// 每轮结束释放原生句柄：否则第二次提问复用上下文会直接崩（原生 abort，catch 不到）
+			try { App.LogNote("本地生成结束，释放模型"); } catch { }
+			try { NativeLlama.Unload(); } catch { }
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 		}
