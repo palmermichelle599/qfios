@@ -1440,6 +1440,60 @@ internal static class W1Run
 		XyProgress.Begin();
 		try
 		{
+			// 历史分析的每一期是独立的一次查询（同一步 237 秒就是这么来的）。
+			// 先并行算好每段，再按顺序拼接——语义与串行一致，速度按核数提升。
+			int span = Math.Min(end - from + 1, 60);
+			// 默认关闭：并行跑历史分析时发现过「同一方案、同一期，两次结果不一样」，
+			// 说明底层还有共享状态不是线程安全的。等把共享状态清干净再默认开。
+			bool parallel = span > 1
+				&& Environment.GetEnvironmentVariable("QFAPP_PARALLEL") == "1";
+			if (parallel)
+			{
+				string[] parts = new string[span];
+				try
+				{
+					System.Threading.Tasks.Parallel.For(0, span, delegate (int i)
+					{
+						int p = from + i;
+						XyFuncContext sub2 = new XyFuncContext
+						{
+							Input = ctx.Input,
+							Rows = ctx.Rows,
+							EndIndex = p,
+							Terms = terms,
+							ClassIdx = ctx.ClassIdx,
+							Dir = ctx.Dir,
+							ParamA = ctx.ParamA,
+							ParamB = ctx.ParamB,
+							ParamAText = ctx.ParamAText,
+							ParamBText = ctx.ParamBText,
+							Left = ctx.Left,
+							Right = ctx.Right,
+							SizeOrder = ctx.SizeOrder,
+							Note = ctx.Note
+						};
+						parts[i] = ChaXun(sub2, mode);
+					});
+					for (int i = 0; i < span; i++)
+					{
+						if (i > 0) sb.Append("\r\n");
+						sb.Append(parts[i] ?? "");
+						blocks++;
+						if (sb.Length > 120000)
+						{
+							sb.Append("\r\n……（历史分析段落太多，后面 ").Append(span - i - 1).Append(" 段已省略，把「历史分析」期数调小可看全）\r\n");
+							break;
+						}
+					}
+					return sb.ToString();
+				}
+				catch
+				{
+					// 并行里出任何问题都回退串行，保证结果正确
+					sb.Clear();
+					blocks = 0;
+				}
+			}
 			for (int p = from; p <= end && blocks < 60; p++)
 			{
 			XyFuncContext sub = new XyFuncContext

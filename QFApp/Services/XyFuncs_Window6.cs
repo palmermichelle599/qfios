@@ -1222,7 +1222,7 @@ internal static class Xy6Show
 		{
 			int k = cishu[i];
 			StringBuilder line = new StringBuilder();
-			line.Append('〖').Append(k).Append("次〗:");
+			line.Append('〖').Append(k.ToString("00")).Append("次〗:");
 			int nCode = 0;
 			for (int v = 1; v <= mod; v++)
 			{
@@ -1235,6 +1235,26 @@ internal static class Xy6Show
 				nCode++;
 			}
 			if (nCode > 0) sb.AppendLine(line.ToString());
+		}
+		// 逍遥版式：末尾来一行「平均每码杀 X.XX 次」（参与提取的号码取平均）
+		try
+		{
+			long sum = 0;
+			int cnt2 = 0;
+			for (int v = 1; v <= mod; v++)
+			{
+				if (tiqu[v] <= 0) continue;
+				sum += rec.Count[v];
+				cnt2++;
+			}
+			if (cnt2 > 0)
+			{
+				double avg = (double)sum / cnt2;
+				sb.AppendLine("=====> 平均每码杀" + avg.ToString("0.00") + "次 <=====");
+			}
+		}
+		catch
+		{
 		}
 		return sb.ToString();
 	}

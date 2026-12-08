@@ -1332,13 +1332,25 @@ internal static class XyFanStepExec
 		text = "";
 		XyZhu sv = Settings(run, step);
 		XyFuncContext c = MakeCtx(run, step, sv, input, paramText);
-		string result = XyFuncRegistry.Run(name, c);
-		// 每一步的「输入字数 → 输出字数」都记一笔：手机端某个方案在中间某步断了，
-		// 详细内容里一眼就能看出是哪一步把数据丢了（电脑端能算、手机算不了时特别有用）
+		// QFAPP_STEPLOG=1：把「这一步调的是哪个功能函数」打到 stderr，用来定位慢在哪
 		try
 		{
-			run.Trace.Add(string.Format("{0}：输入 {1} 字 → 输出 {2} 字",
-				Desc(step), (input ?? "").Length, (result ?? "").Length));
+			if (Environment.GetEnvironmentVariable("QFAPP_STEPLOG") == "1")
+				Console.Error.WriteLine("[step] " + Desc(step) + " → func=" + name + " window=" + step.Window
+					+ " worktype=" + step.WorkType + " h1=" + step.WorkHelp1 + " h2=" + step.WorkHelp2);
+		}
+		catch
+		{
+		}
+		System.Diagnostics.Stopwatch swCall = System.Diagnostics.Stopwatch.StartNew();
+		string result = XyFuncRegistry.Run(name, c);
+		swCall.Stop();
+		// 每一步的「输入字数 → 输出字数 → 用时」都记一笔：手机端某个方案在中间某步断了，
+		// 详细内容里一眼就能看出是哪一步把数据丢了 / 哪一步慢。
+		try
+		{
+			run.Trace.Add(string.Format("{0}：输入 {1} 字 → 输出 {2} 字，用时 {3} ms",
+				Desc(step), (input ?? "").Length, (result ?? "").Length, swCall.ElapsedMilliseconds));
 		}
 		catch
 		{
@@ -1351,6 +1363,14 @@ internal static class XyFanStepExec
 		}
 		if (result.Length == 0) result = "（" + name + " 没有输出）";
 		text = result;
+		try
+		{
+			run.Trace.Add(string.Format("{0}：输入 {1} 字 → 输出 {2} 字",
+				Desc(step), (input ?? "").Length, (result ?? "").Length));
+		}
+		catch
+		{
+		}
 		return true;
 	}
 
@@ -3096,6 +3116,47 @@ internal static class XyFanStepExec
 			default:
 				run.Gaps.Add(Desc(step) + "：基本操作类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn0）");
 				return false;
+		}
+	}
+
+	/// <summary>把方案里的路径解析成本机路径：绝对路径原样用，相对路径按 XY 根目录拼。</summary>
+	internal static string ResolveXyPath(string p)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(p)) return "";
+			string t = p.Trim().Trim('"', '\'', ' ');
+			if (t.Length == 0) return "";
+			t = t.Replace('/', System.IO.Path.DirectorySeparatorChar);
+			if (System.IO.Path.IsPathRooted(t)) return t;
+			XyDirs.Ensure();
+			return System.IO.Path.Combine(XyDirs.Root, t);
+		}
+		catch
+		{
+			return p ?? "";
+		}
+	}
+
+	/// <summary>按 UTF8 读，失败再用 GBK（方案里的 txt 两种编码都有）。</summary>
+	internal static string ReadTextSmart(string path)
+	{
+		byte[] bytes = System.IO.File.ReadAllBytes(path);
+		try
+		{
+			return new System.Text.UTF8Encoding(false, true).GetString(bytes);
+		}
+		catch
+		{
+			try
+			{
+				System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+				return System.Text.Encoding.GetEncoding(936).GetString(bytes);
+			}
+			catch
+			{
+				return System.Text.Encoding.Latin1.GetString(bytes);
+			}
 		}
 	}
 

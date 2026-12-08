@@ -390,8 +390,7 @@ public class BatchPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("输入框", "取消", null,
-			"从 App 文件列表选文件", "导入（文件夹）", "从公式库选文件", "用 Filza 打开公式库", "粘贴", "清空");
+		string pick = await Pickers.Choose(this, "输入框", new string[] { "从 App 文件列表选文件", "导入（文件夹）", "从公式库选文件", "用 Filza 打开公式库", "粘贴", "清空" });
 		if (pick == "清空") _input.Text = "";
 		else if (pick == "从 App 文件列表选文件") await LibraryPicker.PickSystemAsync(this, _input, "从公式库导入（批量计算）");
 		else if (pick == "导入（文件夹）") await LibraryPicker.PickFolderAsync(this, _input, "从公式库文件夹导入（批量计算）");

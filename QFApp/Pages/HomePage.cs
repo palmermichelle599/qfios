@@ -114,7 +114,7 @@ public class HomePage : ContentPage
 		{
 			string[] names = new string[DrawRepo.Types.Count];
 			for (int i = 0; i < names.Length; i++) names[i] = DrawRepo.Types[i].Name;
-			string picked = await DisplayActionSheet("选择彩种", "取消", null, names);
+			string picked = await Pickers.Choose(this, "选择彩种", names);
 			if (string.IsNullOrEmpty(picked) || picked == "取消") return;
 			int idx = Array.IndexOf(names, picked);
 			if (idx >= 0) await SwitchType(idx);
@@ -160,6 +160,15 @@ public class HomePage : ContentPage
 		topRow.Children.Add(switchBtn);
 		topRow.Children.Add(refresh);
 		topRow.Children.Add(modeBtn);
+		// 当年生肖图标（随年份自动变：2026 马、2027 羊…）
+		try
+		{
+			topRow.Children.Add(QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
+				Color.FromArgb("#2E9E7E"), Colors.White));
+		}
+		catch
+		{
+		}
 		col.Children.Add(topRow);
 
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");

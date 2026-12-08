@@ -423,6 +423,9 @@ internal sealed class XyFanRun
 	/// <summary>本期的执行缺口（步骤不可执行的具体原因）。</summary>
 	public readonly List<string> Gaps = new List<string>();
 
+	/// <summary>最后一次运行的实例（性能诊断用）。</summary>
+	public static XyFanRun Last;
+
 	/// <summary>逐步轨迹：每步「输入多少字 → 输出多少字」，详细内容里显示，用来定位哪一步把数据丢了。</summary>
 	public readonly List<string> Trace = new List<string>();
 
@@ -1236,6 +1239,29 @@ internal static class XyFanganOps
 
 	public static string Compute(XyFuncContext ctx)
 	{
+		string r = ComputeInner(ctx);
+		try
+		{
+			if (Environment.GetEnvironmentVariable("QFAPP_TRACE") == "1")
+			{
+				XyFanRun run = XyFanRun.Last;
+				if (run != null && run.Trace != null && run.Trace.Count > 0)
+				{
+					System.Text.StringBuilder sb = new System.Text.StringBuilder();
+					sb.Append("\r\n\r\n[每步耗时]\r\n");
+					foreach (string t in run.Trace) sb.Append(t).Append("\r\n");
+					r = (r ?? "") + sb.ToString();
+				}
+			}
+		}
+		catch
+		{
+		}
+		return r;
+	}
+
+	public static string ComputeInner(XyFuncContext ctx)
+	{
 		if (ctx == null) return "方案计算：上下文为空。";
 		StringBuilder sb = new StringBuilder();
 		int totalTerms = ctx.Terms > 0 ? ctx.Terms : 10;
@@ -1285,6 +1311,7 @@ internal static class XyFanganOps
 		XyFanScheme scheme = XyFanScheme.Load(path);
 
 		XyFanRun run = new XyFanRun();
+		XyFanRun.Last = run;
 		run.Deadline = System.Diagnostics.Stopwatch.StartNew();
 		// 每期预算：默认 180 秒（界面另有「停止」）。重方案（数字循环 × 数字循环，
 		// 例如幸运同位 q00111 是 56×21=1176 次搜索/期）在慢机器上会撞这个上限，
@@ -1620,6 +1647,7 @@ internal static class XyFanganOps
 				XyFanScheme scheme = XyFanScheme.Load(file);
 				if (scheme.Root == null) { probs.Append("    ").Append(Path.GetFileName(file)).Append("：").Append(scheme.Error).Append('\n'); continue; }
 				XyFanRun run = new XyFanRun();
+				XyFanRun.Last = run;
 				run.Rows = rows;
 				run.Dir = dir;
 				run.Terms = totalTerms;

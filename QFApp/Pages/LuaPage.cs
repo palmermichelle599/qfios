@@ -297,7 +297,7 @@ public class LuaPage : ContentPage
 
 	private async System.Threading.Tasks.Task ShowInputMenu()
 	{
-		string pick = await DisplayActionSheet("脚本输入框", "取消", null, "清空", "插入示例");
+		string pick = await Pickers.Choose(this, "脚本输入框", new string[] { "清空", "插入示例" });
 		if (pick == "清空") _script.Text = "";
 		else if (pick == "插入示例") _script.Text = Sample;
 	}

@@ -76,7 +76,7 @@ internal static class AttrPickerView
 		{
 			string[] items = new string[XyClassValue.Count];
 			for (int c = 0; c < XyClassValue.Count; c++) items[c] = ClassLabel(c);
-			string pick = await page.DisplayActionSheet("属性类型（照桌面版写法）", "取消", null, items);
+			string pick = await Pickers.Choose(page, "属性类型（照桌面版写法）", items);
 			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 			int sel = Array.IndexOf(items, pick);
 			if (sel < 0) return;

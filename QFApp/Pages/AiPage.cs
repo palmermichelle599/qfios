@@ -1217,7 +1217,7 @@ public class AiPage : ContentPage
 			{
 				// 没填/填错 Key 时 /models 会 401：退回内置模型列表，仍可选
 				string[] builtin = { "deepseek-chat", "deepseek-reasoner" };
-				string pick0 = await DisplayActionSheet("需要有效的 API Key 才能在线更新；先选内置模型", "取消", null, builtin);
+				string pick0 = await Pickers.Choose(this, "需要有效的 API Key 才能在线更新；先选内置模型", builtin);
 				if (!string.IsNullOrEmpty(pick0) && pick0 != "取消") { _model.Text = pick0; }
 				await DisplayAlert("提示", "服务地址没问题，但 Key 没填或无效（401）。\\n填好 Key 后点「💾 记住 Key」再更新即可。", "好");
 				return;
@@ -1249,7 +1249,7 @@ public class AiPage : ContentPage
 				await DisplayAlert("没有模型列表", "这个服务没有返回 /models，可直接手填模型名。", "好");
 				return;
 			}
-			string pick = await DisplayActionSheet("选择模型（来自 " + BaseUrl() + "）", "取消", null, ids.ToArray());
+			string pick = await Pickers.Choose(this, "选择模型（来自 " + BaseUrl() + "）", ids);
 			if (!string.IsNullOrEmpty(pick) && pick != "取消")
 			{
 				_model.Text = pick;
@@ -1593,7 +1593,7 @@ public class AiPage : ContentPage
 				return;
 			}
 			items.Add("⟳ 重新加载当前模型");
-			string pick = await DisplayActionSheet("选一个本地模型", "取消", null, items.ToArray());
+			string pick = await Pickers.Choose(this, "选一个本地模型", items);
 			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 			if (pick.StartsWith("⟳"))
 			{

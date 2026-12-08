@@ -818,7 +818,7 @@ public class PlanPage : ContentPage
 
 	private async System.Threading.Tasks.Task AddFileAsync()
 	{
-		string pick = await DisplayActionSheet("新建方案", "取消", null, "新建空方案（导入后编辑）", "从文件导入 .fan");
+		string pick = await Pickers.Choose(this, "新建方案", new string[] { "新建空方案（导入后编辑）", "从文件导入 .fan" });
 		if (pick == null || pick == "取消") return;
 		if (pick.StartsWith("从文件"))
 		{
@@ -971,9 +971,7 @@ public class PlanPage : ContentPage
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		_sel = index;
-		string pick = await DisplayActionSheet("步骤操作（第 " + (index + 1) + " 步）", "取消", null,
-			"结果数据", "详细设置", "返回设置", "添加子步骤", "添加前步骤", "添加后步骤",
-			"修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤", "查看查询参数表");
+		string pick = await Pickers.Choose(this, "步骤操作（第 " + (index + 1) + " 步）", new string[] { "结果数据", "详细设置", "返回设置", "添加子步骤", "添加前步骤", "添加后步骤", "修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤", "查看查询参数表" });
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 
 		switch (pick)

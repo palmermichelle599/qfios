@@ -66,7 +66,20 @@ public class Zodiac345Page : ContentPage
 		BackgroundColor = Color.FromArgb("#EEF4FF");
 
 		VerticalStackLayout root = new() { Spacing = 8, Padding = new Thickness(10) };
-		root.Children.Add(new Label { Text = "🐲 三/四/五肖统计", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36") });
+		// 标题行：左边文字，右边挂当年生肖图标（随年份变）
+		Grid headRow = new() { ColumnSpacing = 8 };
+		headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		headRow.Add(new Label { Text = "🐲 三/四/五肖统计", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center }, 0, 0);
+		try
+		{
+			headRow.Add(QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
+				Color.FromArgb("#E8EFFF"), Color.FromArgb("#1F2A36")), 1, 0);
+		}
+		catch
+		{
+		}
+		root.Children.Add(headRow);
 		root.Children.Add(_url);
 
 		Grid row = new() { ColumnSpacing = 8 };

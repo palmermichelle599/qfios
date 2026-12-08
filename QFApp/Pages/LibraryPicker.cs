@@ -31,8 +31,7 @@ internal static class LibraryPicker
 	public static async Task<string> PickTextAsync(Page page, string title)
 	{
 		if (page == null) return "";
-		string mode = await page.DisplayActionSheet(title ?? "从公式库导入", "取消", null,
-			"选择公式库文件", "选择文件夹（整目录导入）", "从文件 App / Filza 选文件");
+		string mode = await Pickers.Choose(page, title ?? "从公式库导入", new string[] { "选择公式库文件", "选择文件夹（整目录导入）", "从文件 App / Filza 选文件" });
 		if (string.IsNullOrEmpty(mode) || mode == "取消") return "";
 		if (mode.StartsWith("选择文件夹", StringComparison.Ordinal)) return await PickFolderTextAsync(page, title);
 		if (mode.StartsWith("从文件", StringComparison.Ordinal)) return await PickSystemTextAsync(page, title);
@@ -232,7 +231,7 @@ internal static class LibraryPicker
 			}
 
 			string where = string.IsNullOrEmpty(rel) ? "公式库" : "公式库/" + rel.Replace(Path.DirectorySeparatorChar, '/');
-			string pick = await page.DisplayActionSheet((title ?? "从公式库导入") + "（" + where + "）", "取消", null, items.ToArray());
+			string pick = await Pickers.Choose(page, (title ?? "从公式库导入") + "（" + where + "）", items);
 			if (string.IsNullOrEmpty(pick) || pick == "取消") return "";
 			int idx = items.IndexOf(pick);
 			if (idx < 0) return "";
@@ -278,7 +277,7 @@ internal static class LibraryPicker
 		List<string> shown = new List<string>();
 		for (int i = 0; i < dirs.Count && i < MaxShow; i++)
 			shown.Add(string.IsNullOrEmpty(dirs[i]) ? "（整个公式库）" : dirs[i]);
-		string pick = await page.DisplayActionSheet(title ?? "从公式库文件夹导入", "取消", null, shown.ToArray());
+		string pick = await Pickers.Choose(page, title ?? "从公式库文件夹导入", shown);
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return "";
 		int idx = shown.IndexOf(pick);
 		if (idx < 0) return "";

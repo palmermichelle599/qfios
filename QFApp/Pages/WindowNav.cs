@@ -48,7 +48,7 @@ internal static class WindowNav
 		if (page == null) return;
 		string[] items = new string[Names.Length];
 		for (int i = 0; i < Names.Length; i++) items[i] = (i == cur ? "✓ " : "   ") + Names[i];
-		string pick = await page.DisplayActionSheet("切换窗口", "取消", null, items);
+		string pick = await Pickers.Choose(page, "切换窗口", items);
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 		string clean = pick.TrimStart(' ', '✓');
 		int idx = Array.IndexOf(Names, clean);

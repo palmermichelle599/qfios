@@ -632,7 +632,7 @@ public class WorkbenchPage : ContentPage
 			"存入公式库",
 			"清除结果"
 		};
-		string pick = await DisplayActionSheet("结果操作", "取消", null, items);
+		string pick = await Pickers.Choose(this, "结果操作", items);
 		if (pick == null || pick == "取消") return;
 
 		string clean = pick.Replace("✓ ", "");

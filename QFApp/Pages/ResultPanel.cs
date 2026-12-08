@@ -259,7 +259,7 @@ internal static class ResultPanel
 			"存入公式库（专用 .xyk）",
 			"清除结果"
 		};
-		string pick = await page.DisplayActionSheet(title + " · 结果操作", "取消", null, items);
+		string pick = await Pickers.Choose(page, title + " · 结果操作", items);
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return false;
 
 		string clean = pick.TrimStart(' ', '✓');
