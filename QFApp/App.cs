@@ -101,6 +101,20 @@ public class App : Application
 	}
 
 	/// <summary>把未处理异常写到 XY\崩溃日志.txt，方便闪退后回查。</summary>
+	/// <summary>面包屑：把「走到哪一步」写进崩溃日志，闪退后能看出死在哪。</summary>
+	internal static void LogNote(string what)
+	{
+		try
+		{
+			Services.XyDirs.Ensure();
+			string path = System.IO.Path.Combine(Services.XyDirs.Root, "崩溃日志.txt");
+			System.IO.File.AppendAllText(path, DateTime.Now.ToString("HH:mm:ss") + "  " + what + "\r\n");
+		}
+		catch
+		{
+		}
+	}
+
 	internal static void LogCrash(Exception ex)
 	{
 		try

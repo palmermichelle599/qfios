@@ -265,6 +265,7 @@ internal static class Xy6Tiqu
 			if (!sorted.Contains(cnt[v])) sorted.Add(cnt[v]);
 		}
 		sorted.Sort();
+		sorted.Reverse();   // 实测：逍遥的定位 1 = 次数最多（降序），升序会选出 20~30 个号
 		int[] rank = new int[50];
 		for (int v = 1; v <= mod; v++) rank[v] = sorted.IndexOf(cnt[v]) + 1;
 		return rank;

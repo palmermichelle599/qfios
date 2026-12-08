@@ -1438,8 +1438,10 @@ public class AiPage : ContentPage
 
 	protected override void OnAppearing()
 	{
+		try { App.LogNote("AI页 OnAppearing 开始"); } catch { }
 		base.OnAppearing();
 		RefreshLocalState();
+		try { App.LogNote("AI页 OnAppearing 完成"); } catch { }
 #if IOS
 		// iOS 键盘是浮层：不自己抬，输入栏就会被压在键盘底下（发送键看不见）。
 		try

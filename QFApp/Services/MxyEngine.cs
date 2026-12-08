@@ -342,7 +342,8 @@ public static class MxyEngine
         v[Index["总分尾"]] = total % 10;
         v[Index["总合尾"]] = DigitSum(total) % 10;
         v[Index["总分数"]] = total;
-        v[Index["上期数"]] = prevTotal;
+        // 源码 BaseData.cpp:17760：参数下标 8 = m_nTimes（该行期号），不是上期和值
+        v[Index["上期数"]] = period;
         v[Index["开奖年"]] = year;
         v[Index["开奖月"]] = month;
         v[Index["开奖日"]] = day;

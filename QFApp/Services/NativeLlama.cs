@@ -86,6 +86,28 @@ public static class NativeLlama
 		return Task.Run(() =>
 		{
 			string path = ModelPath();
+			// 模型太大 + Metal 会把显存/内存打满，iOS 直接杀进程（表现为闪退，没有异常可捕）。
+			// 这里先按「模型大小 vs 物理内存」做个硬性检查，宁可提示也不要崩。
+			try
+			{
+				if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
+				{
+					long modelBytes = new System.IO.FileInfo(path).Length;
+					long mem = 0;
+#if IOS
+					mem = (long)Foundation.NSProcessInfo.ProcessInfo.PhysicalMemory;
+#endif
+					if (mem > 0 && modelBytes > mem * 0.42)
+					{
+						LastError = "模型太大（" + (modelBytes / 1048576) + " MB），本机内存 " + (mem / 1048576)
+							+ " MB，直接加载会闪退。请换更小的模型（1B~3B 的 Q4），或改用在线 API。";
+						return false;
+					}
+				}
+			}
+			catch
+			{
+			}
 			if (path.Length == 0) return false;
 			lock (Gate)
 			{
