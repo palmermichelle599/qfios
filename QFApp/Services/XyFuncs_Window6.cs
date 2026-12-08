@@ -365,6 +365,12 @@ internal static class Xy6Tiqu
 		{
 			if (Cmp(rank[v], mode, data)) Mark(mask, v, ref ret);
 		}
+		if (Environment.GetEnvironmentVariable("QFAPP_DW") == "1")
+		{
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			for (int q = 1; q <= mod; q++) sb.Append(cur.Count[q]).Append(q < mod ? "," : "");
+			Console.Error.WriteLine("[dw] mode=" + mode + " data=" + data + " 选中=" + ret + " 次数=" + sb);
+		}
 		return ret;
 	}
 
@@ -436,7 +442,7 @@ internal static class Xy6Tiqu
 			bool ok = mode == 1 ? rank[v] > nRow : rank[v] <= nRow;
 			if (ok) Mark(mask, v, ref ret);
 		}
-		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		if (Environment.GetEnvironmentVariable("QFAPP_DW") == "1")
 		{
 			try
 			{
@@ -964,7 +970,10 @@ internal sealed class Xy6FenzuEngine
 				int cls = ClassOf(f);
 				int mod = XyClassTables.Mods[cls];
 				if (mod <= 0) continue;
-				int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1);
+				int prevP = 0;
+				int rowIdx = PosBase + t;
+				if (rowIdx > 0 && rowIdx <= Ctx.Rows.Count && Ctx.Rows[rowIdx - 1] != null) prevP = Ctx.Rows[rowIdx - 1].Period;
+				int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1, prevP);
 				int sum = f.Const;
 				for (int k = 0; k < f.Terms.Length; k++)
 				{
@@ -1049,7 +1058,7 @@ internal sealed class Xy6FenzuEngine
 		}
 		try
 		{
-			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			if (Environment.GetEnvironmentVariable("QFAPP_DW") == "1")
 			{
 				for (int i = 0; i < list.Count; i++)
 				{
@@ -1096,7 +1105,7 @@ internal sealed class Xy6FenzuEngine
 				}
 				int[] m = new int[50];
 				int nHas = Xy6Tiqu.Apply(recs, c, m);
-				if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+				if (Environment.GetEnvironmentVariable("QFAPP_DW") == "1")
 				{
 					try
 					{

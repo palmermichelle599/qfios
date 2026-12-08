@@ -294,7 +294,7 @@ public static class MxyEngine
     /// <param name="balls">落球序 6 个平码 + 特码</param>
     /// <param name="sizeOrder">true=大小序（D 类公式），false=落球序（L 类）</param>
     public static int[] Attributes(int[] balls, bool sizeOrder,
-        int period, int prevTotal, int year, int month, int day)
+        int period, int prevTotal, int year, int month, int day, int prevPeriod = 0)
     {
         int[] v = new int[Names.Length];
         int[] flat = new int[6];
@@ -343,7 +343,7 @@ public static class MxyEngine
         v[Index["总合尾"]] = DigitSum(total) % 10;
         v[Index["总分数"]] = total;
         // 源码 BaseData.cpp:17760：参数下标 8 = m_nTimes（该行期号），不是上期和值
-        v[Index["上期数"]] = period;
+        v[Index["上期数"]] = prevPeriod > 0 ? prevPeriod : period;
         v[Index["开奖年"]] = year;
         v[Index["开奖月"]] = month;
         v[Index["开奖日"]] = day;

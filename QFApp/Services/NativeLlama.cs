@@ -36,6 +36,9 @@ public static class NativeLlama
 	private static string _loadedPath = "";
 	private static readonly object Gate = new object();
 
+	/// <summary>最近一次加载失败的原因（给界面显示用）。</summary>
+	public static string LastError = "";
+
 	public static bool EngineLinked
 	{
 		get
