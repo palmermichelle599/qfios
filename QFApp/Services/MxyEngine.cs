@@ -61,6 +61,519 @@ public static class MxyEngine
     /// <summary>五行值 → 名称：0金 1木 2水 3火 4土（2026 马年实盘五组数据确认）</summary>
     public static readonly string[] WuXingNames = { "金", "木", "水", "火", "土" };
 
+    // =====================================================================================
+    // 206 项属性值体系（源码 BaseData.cpp:59488 的 newshuxingdickBase / 59498 的 fmshuxingnameSxzm）
+    //
+    // 这 206 项是「属性值名」表：25 个类按 {模, 起始下标, 标志, 名称} 顺序拼接，下标 0..205。
+    // 源码 59557 m_NameSxValueDA1Xy 也是同一份 206 项，所以这里就是原版的值编号。
+    //
+    // 注意：公式项（平码一…期数合）是另一套 81 项参数编号（源码 17613 anItemValue），
+    // 仍保存在本类的 Names 里；两套编号不能互相顶替（.fan 的 1024 字节勾选掩码存的是
+    // 81 项参数空间，源码 222-230 的默认 48 项与 ParamPool.DefaultIds 完全一致）。
+    // 206 项只用于「号码 → 属性值」与属性值名的显示/定位。
+    // =====================================================================================
+    public const int AttrCount206 = 206;
+
+    /// <summary>缺属性记录数据时统一的错误前缀（不静默填 0，调用方可以据此显示/记录）。</summary>
+    public const string MissingAttrData = "缺属性记录数据";
+
+    /// <summary>25 个属性类：模（值域大小）、起始下标、标志（0 固定 / 1 干支年变化 / 2 甲子变化）、名称。</summary>
+    public sealed class AttrClassDef
+    {
+        public string Name;
+        public int Mod;
+        public int Start;
+        public int Flag;
+        public AttrClassDef(string name, int mod, int start, int flag)
+        {
+            Name = name;
+            Mod = mod;
+            Start = start;
+            Flag = flag;
+        }
+    }
+
+    public static readonly AttrClassDef[] AttrClasses =
+    {
+        new AttrClassDef("单特类", 49,   0, 0),
+        new AttrClassDef("合尾类", 10,  49, 0),
+        new AttrClassDef("生肖类", 12,  59, 0),
+        new AttrClassDef("肖位类", 12,  71, 1),
+        new AttrClassDef("尾数类", 10,  83, 0),
+        new AttrClassDef("码段类",  7,  93, 0),
+        new AttrClassDef("模七类",  7, 100, 0),
+        new AttrClassDef("半波类",  6, 107, 0),
+        new AttrClassDef("头数类",  5, 113, 0),
+        new AttrClassDef("五行类",  5, 118, 2),
+        new AttrClassDef("波色类",  3, 123, 0),
+        new AttrClassDef("单双类",  2, 126, 0),
+        new AttrClassDef("大小类",  2, 128, 0),
+        new AttrClassDef("半单双",  4, 130, 0),
+        new AttrClassDef("合大小",  2, 134, 0),
+        new AttrClassDef("合单双",  2, 136, 0),
+        new AttrClassDef("尾大小",  2, 138, 0),
+        new AttrClassDef("模六类",  6, 140, 0),
+        new AttrClassDef("模四类",  4, 146, 0),
+        new AttrClassDef("模三类",  3, 150, 0),
+        new AttrClassDef("合数类", 13, 153, 0),
+        new AttrClassDef("半头类", 10, 166, 0),
+        new AttrClassDef("家野类",  2, 176, 1),
+        new AttrClassDef("半合类",  4, 178, 0),
+        new AttrClassDef("二四余", 24, 182, 0),
+    };
+
+    // 每类的值名，顺序即值 1..模（与源码 59498 fmshuxingnameSxzm 逐字一致）
+    private static readonly string[][] AttrValueNamesByClass =
+    {
+        RangeNames("", 1, 49, 2),                                            // 01..49
+        TailNames("合尾"),                                                   // 1合尾..9合尾,0合尾
+        RangeNames("肖", 1, 12, 2),                                          // 01肖..12肖
+        new[] { "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪" },
+        TailNames("尾"),                                                     // 1尾..9尾,0尾
+        RangeNames("段", 1, 7, 0),                                           // 1段..7段
+        RemainderNames(7),                                                   // 7余1..7余6,7余0
+        new[] { "红单", "蓝双", "蓝单", "绿双", "绿单", "红双" },
+        HeadNames(4),                                                        // 1头..4头,0头
+        new[] { "木", "水", "火", "土", "金" },                              // 1木 2水 3火 4土 5金
+        new[] { "蓝波", "绿波", "红波" },                                    // 1蓝 2绿 3红
+        new[] { "单", "双" },
+        new[] { "大", "小" },
+        new[] { "小单", "大双", "大单", "小双" },
+        new[] { "合大", "合小" },
+        new[] { "合单", "合双" },
+        new[] { "尾大", "尾小" },
+        RemainderNames(6),                                                   // 6余1..6余0
+        RemainderNames(4),                                                   // 4余1..4余0
+        RemainderNames(3),                                                   // 3余1..3余0
+        RangeNames("合", 1, 13, 2),                                          // 01合..13合
+        new[] { "0头单", "1头双", "1头单", "2头双", "2头单", "3头双", "3头单", "4头双", "4头单", "0头双" },
+        new[] { "野兽", "家畜" },
+        new[] { "合双大", "合单小", "合单大", "合双小" },
+        PrefixedNumberNames("24余", 1, 24, 2),                               // 24余01..24余24
+    };
+
+    /// <summary>206 个属性值名，顺序即值编号 0..205（源码 m_NameSxValueDA1Xy）。</summary>
+    public static readonly string[] AttrNames = BuildAttrNames();
+
+    /// <summary>206 项属性值名表的别名（与 AttrNames 同一个数组）。</summary>
+    public static string[] Names206 => AttrNames;
+
+    /// <summary>206 项各自的模数（该类值域大小）。</summary>
+    public static readonly int[] AttrModAt = BuildAttrModAt();
+
+    /// <summary>206 项各自的年变化标志（0 固定 / 1 干支 / 2 甲子）。</summary>
+    public static readonly int[] AttrFlagAt = BuildAttrFlagAt();
+
+    /// <summary>206 项各自所属的类下标（0..24）。</summary>
+    public static readonly int[] AttrClassAt = BuildAttrClassAt();
+
+    /// <summary>206 项各自的类的起始下标。</summary>
+    public static readonly int[] AttrStartAt = BuildAttrStartAt();
+
+    /// <summary>206 项各自在类内的序号（0 起，值 = 序号 + 1）。</summary>
+    public static readonly int[] AttrOffsetAt = BuildAttrOffsetAt();
+
+    private static readonly Dictionary<string, int> AttrIndexMap = BuildAttrIndexMap();
+
+    private static string[] RangeNames(string suffix, int from, int count, int digits)
+    {
+        string[] a = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            int n = from + i;
+            a[i] = (digits > 0 ? n.ToString("D" + digits) : n.ToString()) + suffix;
+        }
+        return a;
+    }
+
+    private static string[] PrefixedNumberNames(string prefix, int from, int count, int digits)
+    {
+        string[] a = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            int n = from + i;
+            a[i] = prefix + (digits > 0 ? n.ToString("D" + digits) : n.ToString());
+        }
+        return a;
+    }
+
+    private static string[] TailNames(string suffix)
+    {
+        string[] a = new string[10];
+        for (int i = 0; i < 9; i++) a[i] = (i + 1).ToString() + suffix;
+        a[9] = "0" + suffix;
+        return a;
+    }
+
+    private static string[] HeadNames(int max)
+    {
+        string[] a = new string[max + 1];
+        for (int i = 0; i < max; i++) a[i] = (i + 1).ToString() + "头";
+        a[max] = "0头";
+        return a;
+    }
+
+    private static string[] RemainderNames(int mod)
+    {
+        string[] a = new string[mod];
+        for (int i = 1; i < mod; i++) a[i - 1] = mod + "余" + i;
+        a[mod - 1] = mod + "余0";
+        return a;
+    }
+
+    private static string[] BuildAttrNames()
+    {
+        string[] a = new string[AttrCount206];
+        for (int c = 0; c < AttrClasses.Length; c++)
+        {
+            AttrClassDef d = AttrClasses[c];
+            string[] names = AttrValueNamesByClass[c];
+            if (names == null || names.Length != d.Mod)
+                throw new InvalidOperationException("属性值名表长度不符：" + d.Name + " 应有 " + d.Mod + " 项");
+            for (int i = 0; i < names.Length; i++)
+            {
+                int idx = d.Start + i;
+                if (idx < 0 || idx >= AttrCount206) throw new InvalidOperationException("属性值名表越界：" + d.Name);
+                a[idx] = names[i];
+            }
+        }
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (string.IsNullOrEmpty(a[i])) throw new InvalidOperationException("属性值名表有空洞：下标 " + i);
+        }
+        return a;
+    }
+
+    private static int[] BuildAttrClassAt()
+    {
+        int[] a = new int[AttrCount206];
+        for (int c = 0; c < AttrClasses.Length; c++)
+            for (int i = 0; i < AttrClasses[c].Mod; i++) a[AttrClasses[c].Start + i] = c;
+        return a;
+    }
+
+    private static int[] BuildAttrStartAt()
+    {
+        int[] a = new int[AttrCount206];
+        for (int c = 0; c < AttrClasses.Length; c++)
+            for (int i = 0; i < AttrClasses[c].Mod; i++) a[AttrClasses[c].Start + i] = AttrClasses[c].Start;
+        return a;
+    }
+
+    private static int[] BuildAttrOffsetAt()
+    {
+        int[] a = new int[AttrCount206];
+        for (int c = 0; c < AttrClasses.Length; c++)
+            for (int i = 0; i < AttrClasses[c].Mod; i++) a[AttrClasses[c].Start + i] = i;
+        return a;
+    }
+
+    private static int[] BuildAttrModAt()
+    {
+        int[] a = new int[AttrCount206];
+        for (int c = 0; c < AttrClasses.Length; c++)
+            for (int i = 0; i < AttrClasses[c].Mod; i++) a[AttrClasses[c].Start + i] = AttrClasses[c].Mod;
+        return a;
+    }
+
+    private static int[] BuildAttrFlagAt()
+    {
+        int[] a = new int[AttrCount206];
+        for (int c = 0; c < AttrClasses.Length; c++)
+            for (int i = 0; i < AttrClasses[c].Mod; i++) a[AttrClasses[c].Start + i] = AttrClasses[c].Flag;
+        return a;
+    }
+
+    private static Dictionary<string, int> BuildAttrIndexMap()
+    {
+        Dictionary<string, int> d = new Dictionary<string, int>(AttrCount206, StringComparer.Ordinal);
+        for (int i = 0; i < AttrNames.Length; i++)
+        {
+            if (AttrNames[i] != null && !d.ContainsKey(AttrNames[i])) d[AttrNames[i]] = i;
+        }
+        return d;
+    }
+
+    /// <summary>最近一次 ClassValue/AttrValue 的错误（空 = 正常）。缺数据时不会静默填 0。</summary>
+    public static string LastAttrError { get; private set; }
+
+    /// <summary>属性值下标（0..205）→ 类下标（0..24）；越界返回 -1。</summary>
+    public static int AttrClassOf(int attrIndex)
+    {
+        return (attrIndex >= 0 && attrIndex < AttrCount206) ? AttrClassAt[attrIndex] : -1;
+    }
+
+    /// <summary>属性值下标 → 类名；越界返回「越界」。</summary>
+    public static string AttrClassNameOf(int attrIndex)
+    {
+        int c = AttrClassOf(attrIndex);
+        return c < 0 ? "越界" : AttrClasses[c].Name;
+    }
+
+    /// <summary>属性值下标 → 该类的模数；越界返回 0。</summary>
+    public static int AttrModOf(int attrIndex)
+    {
+        return (attrIndex >= 0 && attrIndex < AttrCount206) ? AttrModAt[attrIndex] : 0;
+    }
+
+    /// <summary>属性值下标 → 年变化标志（0 固定 / 1 干支 / 2 甲子）；越界返回 -1。</summary>
+    public static int AttrFlagOf(int attrIndex)
+    {
+        return (attrIndex >= 0 && attrIndex < AttrCount206) ? AttrFlagAt[attrIndex] : -1;
+    }
+
+    /// <summary>类 + 值（1..模）→ 206 值下标；越界返回 -1。</summary>
+    public static int AttrValueIndex(int cls, int value)
+    {
+        if (cls < 0 || cls >= AttrClasses.Length) return -1;
+        AttrClassDef d = AttrClasses[cls];
+        if (value < 1 || value > d.Mod) return -1;
+        return d.Start + value - 1;
+    }
+
+    /// <summary>类 + 值（1..模）→ 值名；越界返回「—」。</summary>
+    public static string AttrValueName(int cls, int value)
+    {
+        int idx = AttrValueIndex(cls, value);
+        return idx < 0 ? "—" : AttrNames[idx];
+    }
+
+    /// <summary>206 值下标 → 值名；越界返回「—」。</summary>
+    public static string AttrNameOf(int attrIndex)
+    {
+        return (attrIndex >= 0 && attrIndex < AttrCount206) ? AttrNames[attrIndex] : "—";
+    }
+
+    /// <summary>值名 → 206 值下标（重名取第一个）。</summary>
+    public static bool TryAttrIdx(string name, out int attrIndex)
+    {
+        if (string.IsNullOrEmpty(name)) { attrIndex = -1; return false; }
+        return AttrIndexMap.TryGetValue(name, out attrIndex);
+    }
+
+    /// <summary>值名 → 206 值下标；找不到返回 -1。</summary>
+    public static int AttrIdx(string name)
+    {
+        int i;
+        return TryAttrIdx(name, out i) ? i : -1;
+    }
+
+    /// <summary>号码的 2020 鼠年实际生肖序号（鼠=1…猪=12），用于干支类按 12 帧旋转。</summary>
+    private static int ZodiacNumber2020(int n) => ((1 - n) % 12 + 12) % 12 + 1;
+
+    /// <summary>五行类的原始值：1木 2水 3火 4土 5金（源码 newByte600[9]，甲子偏移 + 号码）。</summary>
+    public static int WuXingValue(int n, int year)
+    {
+        if (n < 0 || n > 49) return 0;
+        int off = ((64 - year) % 60 + 60) % 60;
+        if (off + n >= WxSource.Length) return 0;
+        return WxSource[off + n];
+    }
+
+    private static readonly Dictionary<int, int[][]> YearFrameCache = new Dictionary<int, int[][]>();
+
+    /// <summary>
+    /// 干支年变化类（标志 1）的 12 帧表：帧 0 = 2020 鼠年基表，帧 r = 源码 SetShuxingNianBianhua
+    /// 生成的第 r 帧（源码 59289）。返回的数组下标 = 号码，值 = 属性值。
+    /// </summary>
+    public static int[] ShuxingTable(int cls, int year)
+    {
+        if (cls < 0 || cls >= AttrClasses.Length) { LastAttrError = "属性类下标越界：" + cls; return null; }
+        AttrClassDef d = AttrClasses[cls];
+        if (d.Flag == 1) return YearFrame(cls, YearBucket(year));
+        if (d.Flag == 2)
+        {
+            int[] t = new int[50];
+            for (int n = 1; n <= 49; n++) t[n] = WuXingValue(n, year);
+            return t;
+        }
+        int[] fixedTable = new int[50];
+        for (int n = 1; n <= 49; n++) fixedTable[n] = XyClassTables.Flat[cls * 50 + n];
+        return fixedTable;
+    }
+
+    /// <summary>年份桶：0=鼠年 … 11=猪年（2020 鼠年 → 0）。</summary>
+    public static int YearBucket(int year) => ((year - 2020) % 12 + 12) % 12;
+
+    private static int[] YearFrame(int cls, int bucket)
+    {
+        int[][] frames;
+        if (!YearFrameCache.TryGetValue(cls, out frames))
+        {
+            frames = BuildYearFrames(cls);
+            YearFrameCache[cls] = frames;
+        }
+        return frames[bucket < 0 || bucket > 11 ? 0 : bucket];
+    }
+
+    private static int[][] BuildYearFrames(int cls)
+    {
+        AttrClassDef d = AttrClasses[cls];
+        int mod = d.Mod;
+        int[] baseRow = new int[50];
+        for (int n = 1; n <= 49; n++) baseRow[n] = XyClassTables.Flat[cls * 50 + n];
+        int[][] frames = new int[12][];
+        frames[0] = baseRow;
+
+        if (mod >= 12 && mod % 12 == 0)
+        {
+            // 源码 59315 分支：每帧整体平移 mod/12 个值
+            int juli = mod / 12;
+            for (int r = 1; r < 12; r++)
+            {
+                int[] f = new int[50];
+                int begin = ((-r * juli) % mod + mod) % mod;
+                for (int nCol = 0; nCol < mod; nCol++)
+                {
+                    int oldValue = 1 + ((begin + nCol) % mod);
+                    int newValue = 1 + nCol;
+                    for (int n = 1; n <= 49; n++)
+                    {
+                        if (baseRow[n] == oldValue) f[n] = newValue;
+                    }
+                }
+                frames[r] = f;
+            }
+            return frames;
+        }
+
+        if (mod == 2 || mod == 3 || mod == 4 || mod == 6)
+        {
+            // 源码 59372 分支：按 12 生肖分组，逐年把「生肖 r 位的值」换到别的生肖上
+            int[] zodiacValue = new int[13];
+            for (int n = 1; n <= 49; n++)
+            {
+                int z = ZodiacNumber2020(n);
+                if (zodiacValue[z] == 0) zodiacValue[z] = baseRow[n];
+            }
+            for (int r = 1; r < 12; r++)
+            {
+                int[] f = new int[50];
+                for (int n = 1; n <= 49; n++)
+                {
+                    int z = ((ZodiacNumber2020(n) - 1 + r) % 12) + 1;
+                    f[n] = zodiacValue[z];
+                }
+                frames[r] = f;
+            }
+            return frames;
+        }
+
+        // 其它模数的干支类：源码不生成年变化，保持基表
+        for (int r = 1; r < 12; r++) frames[r] = baseRow;
+        return frames;
+    }
+
+    /// <summary>
+    /// 号码 → 某类属性值（1..模）。固定类查基表；干支类查 12 帧表；五行类查甲子偏移。
+    /// 数据缺失时返回 0 并设置 LastAttrError（错误文本以「缺属性记录数据」开头），绝不静默填默认值。
+    /// </summary>
+    public static int ClassValue(int cls, int ball, int year)
+    {
+        if (cls < 0 || cls >= AttrClasses.Length)
+        {
+            LastAttrError = "属性类下标越界：" + cls;
+            return 0;
+        }
+        if (ball < 1 || ball > 49)
+        {
+            LastAttrError = "号码越界：" + ball;
+            return 0;
+        }
+        AttrClassDef d = AttrClasses[cls];
+        int v;
+        if (d.Flag == 1)
+        {
+            v = YearFrame(cls, YearBucket(year))[ball];
+        }
+        else if (d.Flag == 2)
+        {
+            v = WuXingValue(ball, year);
+        }
+        else
+        {
+            v = XyClassTables.Flat[cls * 50 + ball];
+        }
+        if (v < 1 || v > d.Mod)
+        {
+            LastAttrError = MissingAttrData + "：类=" + d.Name + "，号码=" + ball.ToString("00") + "，年=" + year;
+            return 0;
+        }
+        LastAttrError = "";
+        return v;
+    }
+
+    /// <summary>号码 → 206 值下标（类由下标决定，值 = ClassValue）。</summary>
+    public static int AttrValue(int attrIndex, int ball, int year)
+    {
+        if (attrIndex < 0 || attrIndex >= AttrCount206)
+        {
+            LastAttrError = "属性值下标越界：" + attrIndex;
+            return 0;
+        }
+        return ClassValue(AttrClassAt[attrIndex], ball, year);
+    }
+
+    // ---- 球模方式（源码 CalXy1DataM49 29362 / GetXy2GongshiTiquMs 35432） ----
+
+    public const int CalcModeDefault = 0;   // 逍遥默认：算术结果 % 属性模数，0 补成模数
+    public const int CalcModeBall = 1;      // 球模：算术结果 % 球模(49)，0 补成 49 → 查该号码的属性值
+
+    /// <summary>球模：算术结果 → 号码（%49，0 补成 49）。</summary>
+    public static int NumberOfResult(int sum)
+    {
+        int n = sum % 49;
+        if (n < 0) n += 49;
+        return n == 0 ? 49 : n;
+    }
+
+    /// <summary>默认方式：算术结果 % 属性模数，0 补成模数。</summary>
+    public static int DefaultValue(int sum, int mod)
+    {
+        if (mod < 1) mod = 1;
+        int r = sum % mod;
+        if (r < 0) r += mod;
+        return r == 0 ? mod : r;
+    }
+
+    /// <summary>
+    /// 球模方式取值：号码 = 算术结果 % 49（0→49），属性值 = 该号码在本类的属性值。
+    /// 数据缺失时抛 InvalidOperationException（「缺属性记录数据…」），不退化成号码/0。
+    /// </summary>
+    public static int BallValue(int sum, int cls, int year)
+    {
+        int no = NumberOfResult(sum);
+        int v = ClassValue(cls, no, year);
+        if (v <= 0)
+        {
+            string clsName = (cls >= 0 && cls < AttrClasses.Length) ? AttrClasses[cls].Name : "#" + cls;
+            throw new InvalidOperationException(MissingAttrData + "：类=" + clsName
+                + "，号码=" + no.ToString("00") + "，年=" + year + "（" + LastAttrError + "）");
+        }
+        return v;
+    }
+
+    /// <summary>按计算方式取值（0 默认 / 1 球模）。公式项求和后交给对应方式。</summary>
+    public static int EvalMode(int[] attrs, int[] terms, int constValue, int mode, int cls, int year)
+    {
+        int s = constValue;
+        if (terms != null)
+        {
+            for (int i = 0; i < terms.Length; i++) s += attrs[terms[i]];
+        }
+        if (mode == CalcModeBall) return BallValue(s, cls, year);
+        int mod = (cls >= 0 && cls < AttrClasses.Length) ? AttrClasses[cls].Mod : 49;
+        return DefaultValue(s, mod);
+    }
+
+    /// <summary>按类名走球模方式（找不到类时抛异常，不猜默认类）。</summary>
+    public static int BallValue(int sum, string className, int year)
+    {
+        int cls = XyClassValue.IndexOf(className);
+        if (cls < 0) throw new InvalidOperationException("未知属性类：" + className);
+        return BallValue(sum, cls, year);
+    }
+
     // ---- 模数：原版「属性决定结果模数」（公式类 → 模） ----
 
     /// <summary>25 个公式类名（与 Dth742 源码 newshuxingdickBase[25] 一致）</summary>
@@ -138,6 +651,10 @@ public static class MxyEngine
     private static readonly HashSet<int> Blue = new HashSet<int>
     { 3, 4, 9, 10, 14, 15, 20, 25, 26, 31, 36, 37, 41, 42, 47, 48 };
 
+    // 公式参数名表（81 个基础参数 + 自定参数×7 位置）。
+    // 源码 17613 的 anItemValue 就是这 81 项；.fan 的 1024 字节「查询参数表」、
+    // 参数选择\默认选择.csx 也是这套下标（源码 222-230 的 48 项默认值）。保持原编号不动。
+    // 206 项「属性值名」是另一套编号，见 AttrNames / Names206（源码 59557 m_NameSxValueDA1Xy）。
     public static readonly string[] Names;
     private static readonly Dictionary<string, int> Index;
     /// <summary>参数空间上限（0 = 用 Names.Length）。见静态构造里 g_nXyCanshuTotal 的说明。</summary>
@@ -241,6 +758,36 @@ public static class MxyEngine
         {
             Index[Names[i]] = i;
         }
+        ValidateAttrTables();
+    }
+
+    /// <summary>启动自检：206 项表必须与源码 25 类逐一吻合，不吻合就直接报出来（不静默）。</summary>
+    private static void ValidateAttrTables()
+    {
+        int pos = 0;
+        for (int c = 0; c < AttrClasses.Length; c++)
+        {
+            AttrClassDef d = AttrClasses[c];
+            if (d.Start != pos || d.Mod < 1)
+                throw new InvalidOperationException("206 属性类别表不连续：" + d.Name + " start=" + d.Start + " 期望 " + pos);
+            if (AttrValueNamesByClass[c] == null || AttrValueNamesByClass[c].Length != d.Mod)
+                throw new InvalidOperationException("206 属性值名数量不符：" + d.Name);
+            pos += d.Mod;
+        }
+        if (pos != AttrCount206)
+            throw new InvalidOperationException("206 属性总数不符：" + pos);
+        if (AttrNames.Length != AttrCount206)
+            throw new InvalidOperationException("AttrNames 长度不符：" + AttrNames.Length);
+        if (XyClassTables.Count != AttrClasses.Length)
+            throw new InvalidOperationException("XyClassTables 类数不符：" + XyClassTables.Count);
+        for (int c = 0; c < AttrClasses.Length; c++)
+        {
+            if (!string.Equals(XyClassTables.Names[c], AttrClasses[c].Name, StringComparison.Ordinal)
+                || XyClassTables.Mods[c] != AttrClasses[c].Mod)
+            {
+                throw new InvalidOperationException("XyClassTables 与 206 属性类别表不一致：第 " + c + " 类");
+            }
+        }
     }
 
     public static int Count => Names.Length;
@@ -285,7 +832,11 @@ public static class MxyEngine
 
     public static int Duan(int n) => (n + 6) / 7;
 
+    /// <summary>界面配色用：0=红 1=蓝 2=绿（HomePage/BallHistoryPage 的 switch 依赖这个 0 基值）。</summary>
     public static int Wave(int n) => Red.Contains(n) ? 0 : (Blue.Contains(n) ? 1 : 2);
+
+    /// <summary>原版波色值：红=3、蓝=1、绿=2（源码 newByte600[10]，BaseData.cpp:1446）。</summary>
+    public static int WaveValue(int n) => Red.Contains(n) ? 3 : (Blue.Contains(n) ? 1 : 2);
 
     /// <summary>五行（0..4），按年份取表。2022 时得到 01/08/09/22… = 0，与实测一致。</summary>
     public static int WuXing(int n, int year) => WuXingTable(year)[n];
@@ -319,8 +870,8 @@ public static class MxyEngine
             v[Index[c + "肖位"]] = XiaoWei(n, year);
             v[Index["平" + c + "段"]] = Duan(n);
             v[Index["平" + c + "头"]] = n / 10;
-            v[Index[c + "五行"]] = WuXing(n, year);
-            v[Index["平" + c + "波"]] = Wave(n);
+            v[Index[c + "五行"]] = WuXingValue(n, year);
+            v[Index["平" + c + "波"]] = WaveValue(n);
             v[Index["平" + c + "合"]] = DigitSum(n);
         }
 
@@ -331,8 +882,8 @@ public static class MxyEngine
         v[Index["特肖位"]] = XiaoWei(special, year);
         v[Index["特码段"]] = Duan(special);
         v[Index["特码头"]] = special / 10;
-        v[Index["特五行"]] = WuXing(special, year);
-        v[Index["特码波"]] = Wave(special);
+        v[Index["特五行"]] = WuXingValue(special, year);
+        v[Index["特码波"]] = WaveValue(special);
         v[Index["特码合"]] = DigitSum(special);
 
         v[Index["期数合"]] = DigitSum(period);

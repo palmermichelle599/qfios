@@ -572,7 +572,12 @@ internal static class XyW2Batch
 /// <summary>
 /// MakeXy2GongshiZuheTiaoxuan(54447) + GetXy2GongshiZuheData(54655)
 /// + TiaoxuanGongshiInZuheTiaojian(54776) + GetGongshiZuheText(54374)：公式挑选。
-/// 条件文本形如「总对&gt;=5 且 总对&lt;=6」，行与行之间是「或」。
+///
+/// 条件文本 = 若干个「条件」用 且 / 或 连接（也支持括号分组）；
+/// 单个条件 = 7 种类型之一 + 6 种判断模式（= &gt; &lt; &lt;&gt; &gt;= &lt;=）+ 整数。
+/// 优先级：且 高于 或 —— 先按「且」分组，再算「或」，
+/// 即「A 且 B 或 C」= (A 且 B) 或 C，不是从左到右边算边短路。
+/// 换行 / 分号 视同「或」；解析失败直接报错（不静默跳过未知条件）。
 /// </summary>
 internal static class XyW2Pick
 {
@@ -580,11 +585,11 @@ internal static class XyW2Pick
 	private sealed class Cond
 	{
 		public int Type;    // 1总对 2总错 3历史最多连对 4历史最多连错 5最后连对 6最后连错 7准确率
-		public int Compare; // 1= 2&gt; 3&lt; 4&lt;&gt; 5&gt;= 6&lt;=
+		public int Compare; // 1= 2> 3< 4<> 5>= 6<=
 		public int Data;
 	}
 
-	/// <summary>GONGSHI_ZUHE_DATA。</summary>
+	/// <summary>GONGSHI_ZUHE_DATA：一条公式在验证期内的 7 项统计。</summary>
 	private sealed class ZuheData
 	{
 		public int TotalRight;
@@ -601,6 +606,95 @@ internal static class XyW2Pick
 		"", "总对", "总错", "历史最多连对", "历史最多连错", "最后连对", "最后连错", "准确率"
 	};
 
+	// ------------------------------------------------------------------
+	// 条件表达式：Or( And(…), … )。
+	// 语法：Expr := Term (或 Term)*；Term := Factor (且 Factor)*；
+	//       Factor := 条件 | '(' Expr ')'。
+	// 「且」在 Term 里先结合，所以 A 且 B 或 C 的根是 Or，左孩子是 And(A,B)。
+	// ------------------------------------------------------------------
+	private abstract class Node
+	{
+		public abstract bool Eval(ZuheData d);
+		public abstract string Text();
+		/// <summary>1=或 2=且 3=原子；还原文本时用来决定要不要加括号。</summary>
+		public abstract int Prec { get; }
+
+		protected static string ChildText(Node n, int parentPrec)
+		{
+			return n.Prec < parentPrec ? "(" + n.Text() + ")" : n.Text();
+		}
+	}
+
+	private sealed class AtomNode : Node
+	{
+		public Cond C;
+
+		public override int Prec { get { return 3; } }
+
+		public override bool Eval(ZuheData d)
+		{
+			return Compare(ValueOf(d, C.Type), C.Compare, C.Data);
+		}
+
+		public override string Text()
+		{
+			return TypeNames[C.Type] + OpText(C.Compare) + C.Data;
+		}
+	}
+
+	private sealed class AndNode : Node
+	{
+		public List<Node> Kids = new List<Node>();
+
+		public override int Prec { get { return 2; } }
+
+		public override bool Eval(ZuheData d)
+		{
+			bool ok = true;
+			// 全部子条件都求值（不做从左到右的短路，分组只由语法树决定）
+			for (int i = 0; i < Kids.Count; i++)
+				if (!Kids[i].Eval(d)) ok = false;
+			return ok;
+		}
+
+		public override string Text()
+		{
+			StringBuilder sb = new StringBuilder();
+			for (int i = 0; i < Kids.Count; i++)
+			{
+				if (i > 0) sb.Append(" 且 ");
+				sb.Append(ChildText(Kids[i], Prec));
+			}
+			return sb.ToString();
+		}
+	}
+
+	private sealed class OrNode : Node
+	{
+		public List<Node> Kids = new List<Node>();
+
+		public override int Prec { get { return 1; } }
+
+		public override bool Eval(ZuheData d)
+		{
+			bool ok = false;
+			for (int i = 0; i < Kids.Count; i++)
+				if (Kids[i].Eval(d)) ok = true;
+			return ok;
+		}
+
+		public override string Text()
+		{
+			StringBuilder sb = new StringBuilder();
+			for (int i = 0; i < Kids.Count; i++)
+			{
+				if (i > 0) sb.Append(" 或 ");
+				sb.Append(ChildText(Kids[i], Prec));
+			}
+			return sb.ToString();
+		}
+	}
+
 	public static string Run(XyFuncContext ctx)
 	{
 		if (ctx == null) return "公式挑选：上下文为空。";
@@ -609,18 +703,22 @@ internal static class XyW2Pick
 		string condText = (ctx.ParamAText == null ? "" : ctx.ParamAText).Trim();
 		if (condText.Length == 0)
 		{
-			sb.Append("公式挑选：参数A 里要填条件文本。\n");
+			sb.Append("公式挑选：参数A 里要填条件文本（本步骤没有可用的输入）。\n");
 			sb.Append("例：总对>=5 且 总对<=6   或   最后连对>=3   或   历史最多连对>=4 且 准确率>=60\n");
 			sb.Append("支持的条件名：总对 / 总错 / 历史最多连对 / 历史最多连错 / 最后连对 / 最后连错 / 准确率\n");
-			sb.Append("支持的比较：=  >  <  <>  >=  <=（也可以写 ≥ ≤ ≠），同一行用「且」连接，多行/分号之间是「或」。\n");
+			sb.Append("支持的比较：=  >  <  <>  >=  <=（也可以写 ≥ ≤ ≠），判断数据填整数。\n");
+			sb.Append("用「且」「或」连接，且优先于或（也可加括号改变分组）；换行 / 分号视同「或」。\n");
 			return sb.ToString();
 		}
 
 		string err;
-		List<List<Cond>> conds = ParseConditions(condText, out err);
+		Node conds = ParseConditions(condText, out err);
 		if (conds == null)
 		{
-			sb.Append("公式挑选：条件「").Append(condText).Append("」解析失败 —— ").Append(err).Append('\n');
+			sb.Append("公式挑选：解析失败（本步骤没有可用的输入）—— 条件「").Append(condText)
+			  .Append("」：").Append(err).Append('\n');
+			sb.Append("可用条件名：总对 / 总错 / 历史最多连对 / 历史最多连错 / 最后连对 / 最后连错 / 准确率\n");
+			sb.Append("判断模式：=  >  <  <>  >=  <=（也可写 ≥ ≤ ≠），判断数据是整数；用「且」「或」（或换行）连接。\n");
 			return sb.ToString();
 		}
 
@@ -642,24 +740,51 @@ internal static class XyW2Pick
 		if (totalTerms > XyW2Engine.MaxTerms) totalTerms = XyW2Engine.MaxTerms;
 		int end = Math.Min(Math.Max(0, ctx.EndIndex), rows.Count - 1);
 		int dir = XyW2Engine.NormDir(ctx.Dir);
+		int cls = (ctx.ClassIdx >= 0 && ctx.ClassIdx < XyClassValue.Count) ? ctx.ClassIdx : 0;
+		int year = rows[end] == null ? 0 : rows[end].Year;
 
 		// 表头（源码：公式挑选条件:%s,查询%d期,%s）
-		sb.Append("公式挑选条件:").Append(CondText(conds))
+		sb.Append("公式挑选条件:").Append(conds.Text())
 		  .Append(",查询").Append(totalTerms).Append("期,").Append(XyW2Engine.DirName(dir)).Append("方向");
 		if (bad > 0) sb.Append(",跳过").Append(bad).Append("行");
 		sb.Append('\n');
 
 		int picked = 0;
 		int shown = 0;
+		int otherCls = 0;
 		const int ShowLimit = 300;
 		StringBuilder matched = new StringBuilder();
+		// 挑选结果 → 本步骤的结构化数据：把选中公式的「本期结果值」按出现次数汇总。
+		// 源码里公式挑选是先产出 XIAZHU 再显示文本，方案靠这份数据「结果上存」。
+		Dictionary<int, int> dist = new Dictionary<int, int>();
 		foreach (FormulaParser.Formula f in list)
 		{
 			XyW2Stats st = XyW2Engine.Run(f, rows, end, totalTerms, dir, XyVerify.Mode.Xiaoyao, 0, 0, false);
 			if (!st.Valid) continue;
-			ZuheData data = FromHits(st.Hits, totalTerms);
-			if (!AllMatch(data, conds)) continue;
+			ZuheData data = FromHits(st.Hits);
+			if (!conds.Eval(data)) continue;
 			picked++;
+
+			if (rows[end] != null)
+			{
+				int fcls = XyClassValue.IndexOf(f.Tag);
+				if (fcls < 0) fcls = cls;
+				if (fcls == cls)
+				{
+					int v = PredictedValue(f, rows[end], cls);
+					if (v >= 1)
+					{
+						int n;
+						dist.TryGetValue(v, out n);
+						dist[v] = n + 1;
+					}
+				}
+				else
+				{
+					otherCls++;
+				}
+			}
+
 			if (shown < ShowLimit)
 			{
 				shown++;
@@ -683,67 +808,136 @@ internal static class XyW2Pick
 		{
 			sb.Append(matched);
 			if (picked > shown) sb.Append("……还有 ").Append(picked - shown).Append(" 条未列出\n");
+			AppendDist(sb, dist, cls, year, otherCls);
 		}
 		return sb.ToString();
 	}
 
-	/// <summary>GetXy2GongshiZuheData(54655)：逐期对错序列 → 统计。</summary>
-	private static ZuheData FromHits(List<bool> hits, int totalTerms)
+	/// <summary>
+	/// GetXy2GongshiZuheData(54655)：逐期对错序列 → 7 项统计。
+	/// 定义严格按源码规格表第三十三～四十一节：
+	///   总对/总错 = 验证期内命中/不命中次数（两者之和 = 期数）；
+	///   历史最多连对 = 最后一次不命中**之前**最长的连续命中（末尾那段不算）；
+	///   历史最多连错 = 最后一次命中**之前**最长的连续不命中（末尾那段不算）；
+	///   最后连对/最后连错 = 从最后一期往前数，遇到相反结果就停；
+	///   准确率 = 命中数 * 100 / 期数（整数百分比，50 而不是 0.5）。
+	/// </summary>
+	private static ZuheData FromHits(List<bool> hits)
 	{
 		ZuheData d = new ZuheData();
 		if (hits == null || hits.Count == 0) return d;
-		int stateLast = -1;
-		int lianxu = 0;
-		foreach (bool h in hits)
-		{
-			int right = h ? 1 : 0;
-			if (right == 1) d.TotalRight++;
-			else d.TotalError++;
 
-			if (stateLast < 0)
+		int n = hits.Count;
+		int lastMiss = -1;
+		int lastHit = -1;
+		for (int i = 0; i < n; i++)
+		{
+			if (hits[i]) { d.TotalRight++; lastHit = i; }
+			else { d.TotalError++; lastMiss = i; }
+		}
+		if (n > 0) d.PercentRight = d.TotalRight * 100 / n;
+
+		// 历史最多连对：只看最后一次不命中之前的一段 [0, lastMiss)
+		int run = 0;
+		int limit = lastMiss >= 0 ? lastMiss : 0;
+		for (int i = 0; i < limit; i++)
+		{
+			if (hits[i])
 			{
-				lianxu = 1;
-				stateLast = right;
+				run++;
+				if (run > d.MaxLianRight) d.MaxLianRight = run;
 			}
 			else
 			{
-				if (stateLast == right) lianxu++;
-				else
-				{
-					if (right == 1)
-					{
-						if (lianxu > d.MaxLianError) d.MaxLianError = lianxu;
-					}
-					else
-					{
-						if (lianxu > d.MaxLianRight) d.MaxLianRight = lianxu;
-					}
-					stateLast = right;
-					lianxu = 1;
-				}
+				run = 0;
 			}
 		}
-		// 末尾结算：源码在最后一行写 m_sCurLianRight / m_sCurLianError
-		if (stateLast > 0) d.CurLianRight = lianxu;
-		else d.CurLianError = lianxu;
-		if (totalTerms > 0) d.PercentRight = d.TotalRight * 100 / totalTerms;
+
+		// 历史最多连错：只看最后一次命中之前的一段 [0, lastHit)
+		run = 0;
+		limit = lastHit >= 0 ? lastHit : 0;
+		for (int i = 0; i < limit; i++)
+		{
+			if (!hits[i])
+			{
+				run++;
+				if (run > d.MaxLianError) d.MaxLianError = run;
+			}
+			else
+			{
+				run = 0;
+			}
+		}
+
+		// 最后连对 / 最后连错：从末尾往前数
+		for (int i = n - 1; i >= 0 && hits[i]; i--) d.CurLianRight++;
+		for (int i = n - 1; i >= 0 && !hits[i]; i--) d.CurLianError++;
 		return d;
 	}
 
-	/// <summary>TiaoxuanGongshiInZuheTiaojian(54776)：行内全「且」成立，行间「或」。</summary>
-	private static bool AllMatch(ZuheData d, List<List<Cond>> conds)
+	/// <summary>
+	/// 批量口径的「本期结果值」：各项属性值 + 常数，按公式类模数取模（&lt;=0 补模）。
+	/// 与 XyW2Engine.Run 的 Pyz 分支一致，用来把挑选出的公式汇总成方案可用的次数表。
+	/// </summary>
+	private static int PredictedValue(FormulaParser.Formula f, XyVerify.Row row, int cls)
 	{
-		foreach (List<Cond> line in conds)
+		if (f == null || row == null) return -1;
+		if (cls < 0 || cls >= XyClassTables.Count) return -1;
+		int mog = XyClassTables.Mods[cls];
+		if (mog <= 0) return -1;
+		int[] items = f.Terms == null ? new int[0] : f.Terms;
+		int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1);
+		int result = f.Const;
+		for (int i = 0; i < items.Length; i++)
 		{
-			bool all = true;
-			foreach (Cond c in line)
-			{
-				int value = ValueOf(d, c.Type);
-				if (value < 0 || !Compare(value, c.Compare, c.Data)) { all = false; break; }
-			}
-			if (all) return true;
+			int item = items[i];
+			if (item < 0 || item >= MxyEngine.Names.Length) continue;
+			result += attrs[item];
 		}
-		return false;
+		result %= mog;
+		if (result <= 0) result += mog;
+		return result;
+	}
+
+	/// <summary>
+	/// 把挑选结果写成「〖N次〗:值,…」统计块（ShowXyTongjiShuju 37570 的格式）。
+	/// 方案执行时 XyFanText.Parse / ZhuFromTongji 靠这段拿到本步骤的结构化结果，
+	/// 这样「公式挑选」的输出可以直接成为方案结果；纯文本输出保持原样。
+	/// </summary>
+	private static void AppendDist(StringBuilder sb, Dictionary<int, int> dist, int cls, int year, int otherCls)
+	{
+		if (dist == null || dist.Count == 0)
+		{
+			if (otherCls > 0)
+				sb.Append("（另有 ").Append(otherCls).Append(" 条公式的公式类与步骤属性不一致，未计入结果值统计）\n");
+			return;
+		}
+
+		List<KeyValuePair<int, int>> list = new List<KeyValuePair<int, int>>(dist);
+		list.Sort(delegate (KeyValuePair<int, int> a, KeyValuePair<int, int> b)
+		{
+			if (a.Value != b.Value) return b.Value - a.Value;   // 次数多的在前
+			return a.Key - b.Key;                               // 同次数按取值升序
+		});
+
+		sb.Append("本期结果值统计(挑选出的公式按本期结果值汇总,供方案结果使用):\n");
+		int i = 0;
+		while (i < list.Count)
+		{
+			int times = list[i].Value;
+			int start = i;
+			StringBuilder line = new StringBuilder();
+			line.Append('〖').Append(times).Append("次〗:");
+			while (i < list.Count && list[i].Value == times)
+			{
+				line.Append(W1Kit.ValueName(cls, list[i].Key, year)).Append(',');
+				i++;
+			}
+			line.Append('(').Append(i - start).Append("码)");
+			sb.Append(line).Append('\n');
+		}
+		if (otherCls > 0)
+			sb.Append("（另有 ").Append(otherCls).Append(" 条公式的公式类与步骤属性不一致，未计入结果值统计）\n");
 	}
 
 	private static int ValueOf(ZuheData d, int type)
@@ -757,10 +951,11 @@ internal static class XyW2Pick
 			case 5: return d.CurLianRight;
 			case 6: return d.CurLianError;
 			case 7: return d.PercentRight;
-			default: return -1;
+			default: return 0;
 		}
 	}
 
+	/// <summary>6 种判断模式：= &gt; &lt; &lt;&gt; &gt;= &lt;=。</summary>
 	private static bool Compare(int a, int mode, int b)
 	{
 		switch (mode)
@@ -773,23 +968,6 @@ internal static class XyW2Pick
 			case 6: return a <= b;
 			default: return false;
 		}
-	}
-
-	/// <summary>GetGongshiZuheText(54374)：把条件还原成「总对&gt;=5 且 总对&lt;=6 或 …」。</summary>
-	private static string CondText(List<List<Cond>> conds)
-	{
-		StringBuilder sb = new StringBuilder();
-		for (int i = 0; i < conds.Count; i++)
-		{
-			if (i > 0) sb.Append(" 或 ");
-			for (int k = 0; k < conds[i].Count; k++)
-			{
-				if (k > 0) sb.Append(" 且 ");
-				Cond c = conds[i][k];
-				sb.Append(TypeNames[c.Type]).Append(OpText(c.Compare)).Append(c.Data);
-			}
-		}
-		return sb.ToString();
 	}
 
 	private static string OpText(int mode)
@@ -806,89 +984,312 @@ internal static class XyW2Pick
 		}
 	}
 
-	private static readonly Regex CondRx = new Regex(
-		@"^\s*(?<name>[^<>=≤≥≠]+?)\s*(?<op>>=|<=|<>|!=|==|=|>|<|≥|≤|≠)\s*(?<num>-?\d+)\s*$",
-		RegexOptions.Compiled);
-
-	private static readonly Regex CondRx2 = new Regex(
-		@"^\s*(?<name>[^<>=≤≥≠]+?)\s+(?<num>-?\d+)\s*$",
-		RegexOptions.Compiled);
-
-	private static List<List<Cond>> ParseConditions(string text, out string err)
+	/// <summary>
+	/// 解析条件文本。失败时返回 null 并给出具体原因（err），调用方直接报错。
+	/// 规则：换行/分号 = 或；「且」优先于「或」；支持括号；未知条件名/缺数字/多连接词都算失败。
+	/// </summary>
+	private static Node ParseConditions(string text, out string err)
 	{
 		err = "";
-		List<List<Cond>> result = new List<List<Cond>>();
-		string[] lines = text.Replace("\r", "").Split(new[] { '\n', ';', '；' }, StringSplitOptions.RemoveEmptyEntries);
-		foreach (string rawLine in lines)
+		if (text == null) { err = "条件为空"; return null; }
+
+		string s = text.Replace("\uFEFF", "").Replace("\r\n", "\n").Replace('\r', '\n');
+		s = s.Replace('（', '(').Replace('）', ')')
+		     .Replace("≥", ">=").Replace("≤", "<=").Replace("≠", "<>")
+		     .Replace("＝", "=").Replace("＞", ">").Replace("＜", "<")
+		     .Replace('；', ';')
+		     .Replace('，', ' ').Replace(',', ' ');
+
+		string[] clauses = s.Split(new[] { '\n', ';' }, StringSplitOptions.None);
+		List<Node> ors = new List<Node>();
+		for (int i = 0; i < clauses.Length; i++)
 		{
-			string line = rawLine.Trim();
-			if (line.Length == 0) continue;
-			string[] orParts = Regex.Split(line, "或|\\bOR\\b", RegexOptions.IgnoreCase);
-			foreach (string orPart in orParts)
+			string clause = clauses[i].Trim();
+			if (clause.Length == 0) continue;
+			CondParser cp = new CondParser(clause);
+			Node n = cp.ParseExpr();
+			if (n == null)
 			{
-				string seg = orPart.Trim();
-				if (seg.Length == 0) continue;
-				string[] andParts = Regex.Split(seg, "且|\\bAND\\b|\\band\\b", RegexOptions.IgnoreCase);
-				List<Cond> list = new List<Cond>();
-				foreach (string andPart in andParts)
+				err = cp.Error.Length > 0 ? cp.Error : "条件文本不完整";
+				return null;
+			}
+			string tail = cp.CheckEnd();
+			if (tail.Length > 0)
+			{
+				err = tail;
+				return null;
+			}
+			ors.Add(n);
+		}
+		if (ors.Count == 0) { err = "没有有效的条件"; return null; }
+		if (ors.Count == 1) return ors[0];
+		OrNode root = new OrNode();
+		root.Kids = ors;
+		return root;
+	}
+
+	/// <summary>条件文本的递归下降解析器（只在 clauses 内工作）。</summary>
+	private sealed class CondParser
+	{
+		private readonly string s;
+		private int p;
+		public string Error = "";
+
+		public CondParser(string text) { s = text == null ? "" : text; }
+
+		private bool End { get { return p >= s.Length; } }
+		private char Cur { get { return p < s.Length ? s[p] : '\0'; } }
+
+		private void SkipSpace()
+		{
+			while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
+		}
+
+		private bool MatchWord(string w)
+		{
+			int n = w.Length;
+			if (p + n > s.Length) return false;
+			if (string.Compare(s, p, w, 0, n, StringComparison.OrdinalIgnoreCase) != 0) return false;
+			if (p > 0 && char.IsLetter(s[p - 1])) return false;
+			if (p + n < s.Length && char.IsLetter(s[p + n])) return false;
+			p += n;
+			return true;
+		}
+
+		private bool EatAnd()
+		{
+			SkipSpace();
+			if (Cur == '且') { p++; return true; }
+			int save = p;
+			if (MatchWord("AND")) return true;
+			p = save;
+			return false;
+		}
+
+		private bool EatOr()
+		{
+			SkipSpace();
+			if (Cur == '或') { p++; return true; }
+			int save = p;
+			if (MatchWord("OR")) return true;
+			p = save;
+			return false;
+		}
+
+		public Node ParseExpr()
+		{
+			Node first = ParseTerm();
+			if (first == null) return null;
+			List<Node> kids = new List<Node>();
+			kids.Add(first);
+			while (true)
+			{
+				int save = p;
+				if (!EatOr()) { p = save; break; }
+				Node next = ParseTerm();
+				if (next == null)
 				{
-					string atom = andPart.Trim().Trim('，', ',').Trim();
-					if (atom.Length == 0) continue;
-					System.Text.RegularExpressions.Match m = CondRx.Match(atom);
-					string name;
-					string op;
-					string numText;
-					if (m.Success)
+					if (Error.Length == 0) Error = "「或」后面缺少条件";
+					return null;
+				}
+				kids.Add(next);
+			}
+			if (kids.Count == 1) return first;
+			OrNode node = new OrNode();
+			node.Kids = kids;
+			return node;
+		}
+
+		private Node ParseTerm()
+		{
+			Node first = ParseFactor();
+			if (first == null) return null;
+			List<Node> kids = new List<Node>();
+			kids.Add(first);
+			while (true)
+			{
+				int save = p;
+				if (!EatAnd()) { p = save; break; }
+				Node next = ParseFactor();
+				if (next == null)
+				{
+					if (Error.Length == 0) Error = "「且」后面缺少条件";
+					return null;
+				}
+				kids.Add(next);
+			}
+			if (kids.Count == 1) return first;
+			AndNode node = new AndNode();
+			node.Kids = kids;
+			return node;
+		}
+
+		private Node ParseFactor()
+		{
+			SkipSpace();
+			if (End)
+			{
+				if (Error.Length == 0) Error = "条件文本不完整（缺少条件）";
+				return null;
+			}
+			if (Cur == '(')
+			{
+				p++;
+				Node n = ParseExpr();
+				if (n == null) return null;
+				SkipSpace();
+				if (Cur != ')')
+				{
+					Error = "括号没有闭合";
+					return null;
+				}
+				p++;
+				return n;
+			}
+			if (Cur == ')')
+			{
+				Error = "多了一个右括号";
+				return null;
+			}
+			return ParseAtom();
+		}
+
+		private Node ParseAtom()
+		{
+			int start = p;
+			while (p < s.Length)
+			{
+				char ch = s[p];
+				if (ch == ' ' || ch == '\t' || ch == '(' || ch == ')' ||
+					ch == '=' || ch == '>' || ch == '<' || ch == '!' ||
+					ch == '且' || ch == '或') break;
+				p++;
+			}
+			string name = s.Substring(start, p - start).Trim();
+			if (name.Length == 0)
+			{
+				Error = "缺少条件名";
+				return null;
+			}
+			SkipSpace();
+
+			string op = "";
+			if (!End)
+			{
+				char opch = Cur;
+				if (opch == '>' || opch == '<')
+				{
+					if (p + 1 < s.Length && s[p + 1] == '=')
 					{
-						name = m.Groups["name"].Value;
-						op = m.Groups["op"].Value;
-						numText = m.Groups["num"].Value;
+						op = opch == '>' ? ">=" : "<=";
+						p += 2;
+					}
+					else if (opch == '<' && p + 1 < s.Length && s[p + 1] == '>')
+					{
+						op = "<>";
+						p += 2;
 					}
 					else
 					{
-						System.Text.RegularExpressions.Match m2 = CondRx2.Match(atom);
-						if (!m2.Success)
-						{
-							err = "认不出这一段「" + atom + "」";
-							return null;
-						}
-						name = m2.Groups["name"].Value;
-						op = "=";
-						numText = m2.Groups["num"].Value;
+						op = opch.ToString();
+						p++;
 					}
-					int type = TypeOf(name);
-					if (type == 0)
-					{
-						err = "不认识的条件名「" + name.Trim() + "」";
-						return null;
-					}
-					int cmp = CompareOf(op);
-					if (cmp == 0)
-					{
-						err = "不认识的比较符「" + op + "」";
-						return null;
-					}
-					int data;
-					if (!int.TryParse(numText, out data))
-					{
-						err = "数值「" + numText + "」不是整数";
-						return null;
-					}
-					Cond c = new Cond();
-					c.Type = type;
-					c.Compare = cmp;
-					c.Data = data;
-					list.Add(c);
 				}
-				if (list.Count > 0) result.Add(list);
+				else if (opch == '=')
+				{
+					op = "=";
+					p++;
+					if (!End && Cur == '=') p++;    // 允许 ==
+				}
+				else if (opch == '!')
+				{
+					if (p + 1 < s.Length && s[p + 1] == '=')
+					{
+						op = "<>";
+						p += 2;
+					}
+					else
+					{
+						Error = "不认识的比较符「!」";
+						return null;
+					}
+				}
 			}
+			if (op.Length == 0)
+			{
+				// 兼容「总对 5」这种省略比较符的写法：默认等于
+				op = "=";
+			}
+			SkipSpace();
+
+			int numStart = p;
+			if (!End && (Cur == '+' || Cur == '-')) p++;
+			int digits = 0;
+			while (!End && s[p] >= '0' && s[p] <= '9') { p++; digits++; }
+			if (digits == 0)
+			{
+				Error = "「" + name + "」后面缺少判断数据（数字）";
+				return null;
+			}
+			string numText = s.Substring(numStart, p - numStart);
+			// 教程里常写「>=2次」「>=70%」，单位后缀不影响数值
+			if (!End && (Cur == '次' || Cur == '期' || Cur == '%')) p++;
+
+			SkipSpace();
+			if (!End)
+			{
+				char endch = Cur;
+				bool ok = endch == ')' || endch == '且' || endch == '或';
+				if (!ok)
+				{
+					Error = "「" + name + op + numText + "」后面有多余内容「" + Tail() + "」";
+					return null;
+				}
+			}
+
+			int type = TypeOf(name);
+			if (type == 0)
+			{
+				Error = "不认识的条件名「" + name + "」";
+				return null;
+			}
+			int cmp = CompareOf(op);
+			if (cmp == 0)
+			{
+				Error = "不认识的比较符「" + op + "」";
+				return null;
+			}
+			int data;
+			if (!int.TryParse(numText, out data))
+			{
+				Error = "数值「" + numText + "」不是整数";
+				return null;
+			}
+
+			Cond c = new Cond();
+			c.Type = type;
+			c.Compare = cmp;
+			c.Data = data;
+			AtomNode atom = new AtomNode();
+			atom.C = c;
+			return atom;
 		}
-		if (result.Count == 0)
+
+		private string Tail()
 		{
-			err = "没有有效的条件";
-			return null;
+			string t = p < s.Length ? s.Substring(p) : "";
+			t = t.Trim();
+			return t.Length > 20 ? t.Substring(0, 20) + "…" : t;
 		}
-		return result;
+
+		/// <summary>解析结束后必须整段吃完；否则给出明确原因。</summary>
+		public string CheckEnd()
+		{
+			SkipSpace();
+			if (p >= s.Length) return "";
+			if (s[p] == ')') return "多了一个右括号";
+			return "条件末尾有多余内容「" + Tail() + "」";
+		}
 	}
 
 	private static int TypeOf(string name)
@@ -896,19 +1297,19 @@ internal static class XyW2Pick
 		string s = (name == null ? "" : name).Trim();
 		switch (s)
 		{
-			case "总对": case "总中": case "总命中": case "总对期数": case "总对数":
+			case "总对": case "总中": case "总命中": case "总对期数": case "总对数": case "命中次数": case "总命中数":
 				return 1;
-			case "总错": case "总不中": case "总错期数": case "总错数":
+			case "总错": case "总不中": case "总错期数": case "总错数": case "不中次数": case "未中次数":
 				return 2;
-			case "历史最多连对": case "最久连中": case "最久连对": case "历史最多连中": case "最多连对":
+			case "历史最多连对": case "最久连中": case "最久连对": case "历史最多连中": case "最多连对": case "历史连对":
 				return 3;
-			case "历史最多连错": case "最久连不中": case "最久连错": case "历史最多连不中": case "最多连错":
+			case "历史最多连错": case "最久连不中": case "最久连错": case "历史最多连不中": case "最多连错": case "历史连错":
 				return 4;
 			case "最后连对": case "当前连对": case "最后连中": case "当前连中": case "最后连对数":
 				return 5;
 			case "最后连错": case "当前连错": case "最后连不中": case "当前连不中": case "最后连错数":
 				return 6;
-			case "准确率": case "命中率": case "正确率":
+			case "准确率": case "命中率": case "正确率": case "准确度":
 				return 7;
 			default:
 				return 0;

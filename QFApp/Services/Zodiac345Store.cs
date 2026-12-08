@@ -105,4 +105,22 @@ public static class Zodiac345Store
 		}
 		return "";
 	}
+
+	/// <summary>该期特码（开奖库没有返回 0）。</summary>
+	/// <summary>料记录：存到 XY\三肖统计\料记录\NNN期.txt（与三肖统计分开）。</summary>
+	public static string SaveMaterial(int period, string text)
+	{
+		try
+		{
+			string dir = System.IO.Path.Combine(XyDirs.Root, "三肖统计", "料记录");
+			System.IO.Directory.CreateDirectory(dir);
+			string path = System.IO.Path.Combine(dir, period + "期.txt");
+			System.IO.File.WriteAllText(path, text ?? "", System.Text.Encoding.UTF8);
+			return path;
+		}
+		catch
+		{
+			return "";
+		}
+	}
 }

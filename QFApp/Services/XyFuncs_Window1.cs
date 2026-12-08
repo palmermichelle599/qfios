@@ -498,16 +498,60 @@ internal sealed class W1D
 			if (actual <= 0) actual = nxt.Balls[dir];
 			if (mode == W1Run.DAI)
 			{
-				// CalXy1DataDawei 20191：nResultMin~nResultMax 以及 ±模 的三种落点
-				int min = value - P.Left;
-				int max = value + P.Right;
-				if ((min <= actual && max >= actual) ||
-					(min <= actual + mod && max >= actual + mod) ||
-					(min <= actual - mod && max >= actual - mod)) return true;
+				// 区域方式：基点 = 算术结果 % 模（0 补成模），区域 = [基点-左界 … 基点+右界] 环状回绕
+				if (InRegion(actual, value, P.Left, P.Right, mod)) return true;
 			}
 			else if (actual == value) return true;
 		}
 		return false;
+	}
+
+	/// <summary>区域方式的基点：算术结果 % 模，结果为 0 补成模数（同默认方式）。</summary>
+	public static int RegionBase(int value, int mod)
+	{
+		if (mod < 1) mod = 1;
+		int b = value % mod;
+		if (b < 0) b += mod;
+		return b == 0 ? mod : b;
+	}
+
+	/// <summary>区域：基点-左界 … 基点+右界，按模数环状回绕；宽度 = 左界+1+右界。</summary>
+	public static int[] RegionValues(int basePoint, int left, int right, int mod)
+	{
+		if (mod < 1) return new int[0];
+		if (left < 0) left = 0;
+		if (right < 0) right = 0;
+		int width = left + 1 + right;
+		if (width > mod) width = mod;   // 绕满一圈后再出现的是重复值，只算一次
+		int[] a = new int[width];
+		int start = RegionBase(basePoint, mod) - left;
+		for (int i = 0; i < width; i++) a[i] = RegionBase(start + i, mod);
+		return a;
+	}
+
+	/// <summary>区域命中：本期开出的属性值 actual 是否落在环状区域内。</summary>
+	public static bool InRegion(int actual, int basePoint, int left, int right, int mod)
+	{
+		if (mod < 1 || actual < 1 || actual > mod) return false;
+		if (left < 0) left = 0;
+		if (right < 0) right = 0;
+		int width = left + 1 + right;
+		if (width >= mod) return true;          // 区域绕满一圈，全部命中
+		int d = (actual - (RegionBase(basePoint, mod) - left)) % mod;
+		if (d < 0) d += mod;
+		return d < width;
+	}
+
+	/// <summary>区域计数：区域内每个属性值各 +1（每个值只加一次，不因回绕重复计）。</summary>
+	public static void AddRegion(int[] cnt, int basePoint, int left, int right, int mod)
+	{
+		if (cnt == null || mod < 1) return;
+		int[] a = RegionValues(basePoint, left, right, mod);
+		for (int i = 0; i < a.Length; i++)
+		{
+			int v = a[i];
+			if (v > 0 && v < cnt.Length) cnt[v]++;
+		}
 	}
 
 	/// <summary>方向范围：FenjieJishuanFangxiang（0..6 单个，7 平码全，8 全部）。</summary>
@@ -878,7 +922,9 @@ internal static class W1Kit
 					if (cur[c] >= cur[c - 1]) cur[c] = cur[c - 1] - 1;
 				}
 				guard++;
-				if (guard > 1200000) yield break;
+				// 原版组合枚举没有上限（特围一次查询 = 四项 × 48 常数 × 球序 ≈ 一千九百万条候选）。
+				// 这里原来卡在 120 万，直接把「通过」卡在 1 万条量级，分组每组只剩 255 条。
+				if (guard > 30000000) yield break;
 			}
 		}
 	}
@@ -960,17 +1006,10 @@ internal static class W1Kit
 		return r;
 	}
 
-	/// <summary>区域方式的取值展开：value-左界 .. value+右界，越界按模数回绕一次（同 CalXy1DataDawei）。</summary>
+	/// <summary>区域方式的取值展开：环状区域内每个属性值各 +1（基点-左界 … 基点+右界，按模数回绕）。</summary>
 	public static void AddBand(int[] cnt, int value, int left, int right, int mod)
 	{
-		if (cnt == null || mod < 1) return;
-		for (int v = value - left; v <= value + right; v++)
-		{
-			int nv = v;
-			if (nv < 1) nv += mod;
-			else if (nv > mod) nv -= mod;
-			if (nv > 0 && nv <= mod && nv < cnt.Length) cnt[nv]++;
-		}
+		W1D.AddRegion(cnt, value, left, right, mod);
 	}
 
 	/// <summary>GetXy1GongshiNTerm（21940 附近）：公式前 N 期结果 + 类型 + 球序 作为排除相同的键。</summary>
@@ -1067,15 +1106,8 @@ internal static class W1Kit
 				int mod = XyClassValue.ModOf(f.Type);
 				if (mod <= 0) mod = d.Mod;
 				int year = d.Rows[pos].Year;
-				int min = value - d.P.Left;
-				int max = value + d.P.Right;
-				for (int v = min; v <= max; v++)
-				{
-					int nv = v;
-					if (nv < 1) nv += mod;
-					else if (nv > mod) nv -= mod;
-					if (nv > 0 && nv <= mod) sb.Append(ValueName(f.Type, nv, year)).Append(',');
-				}
+				int[] rg = W1D.RegionValues(value, d.P.Left, d.P.Right, mod);
+				for (int i = 0; i < rg.Length; i++) sb.Append(ValueName(f.Type, rg[i], year)).Append(',');
 			}
 			else
 			{
@@ -1560,9 +1592,12 @@ internal static class W1Run
 		StringBuilder saveText = new StringBuilder();
 		int valid = 0;
 		int shown = 0;
-		const int MaxListLines = 600;
+		// 不截断：分组提取得吃全部枚举公式（逍遥一次查询落 19 万条、40 组每组 4757）。
+		// 原来这里是 600，7 个期块 × 600 = 4200 条，正是「每组 105 条」的来源。
+		const int MaxListLines = 400000;
 		HashSet<string> same = new HashSet<string>();
-		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 120000;
+		// 「只需要找到 N 条」只有方案里显式设置([34])时才生效；没设就是不设上限（逍遥没设也是全量）
+		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 0;
 
 		int __cand = 0, __pass = 0, __shown = 0;
 		foreach (W1F f in W1Kit.Formulas(d))
@@ -1592,7 +1627,7 @@ internal static class W1Run
 					Console.Error.WriteLine("[qz] 候选#" + __cand + " 异常 " + __e.Message);
 				}
 			}
-			if (valid >= cap) break;
+			if (cap > 0 && valid >= cap) break;
 			bool pass = W1Engine.Judge(d, f, d.P.Pos, mode);
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG2") == "1")
 			{
@@ -1620,15 +1655,7 @@ internal static class W1Run
 			{
 				int mod = XyClassValue.ModOf(f.Type);
 				if (mod <= 0) mod = d.Mod;
-				int min = value - d.P.Left;
-				int max = value + d.P.Right;
-				for (int v = min; v <= max; v++)
-				{
-					int nv = v;
-					if (nv < 1) nv += mod;
-					else if (nv > mod) nv -= mod;
-					if (nv > 0 && nv <= mod) cnt[nv]++;
-				}
+				W1D.AddRegion(cnt, value, d.P.Left, d.P.Right, mod);
 			}
 			else if (value > 0 && value < 50)
 			{
@@ -2634,15 +2661,7 @@ internal static class W1JiBieRun
 			{
 				int mod = XyClassValue.ModOf(f.Type);
 				if (mod <= 0) mod = d.Mod;
-				int min = value - d.P.Left;
-				int max = value + d.P.Right;
-				for (int v = min; v <= max; v++)
-				{
-					int nv = v;
-					if (nv < 1) nv += mod;
-					else if (nv > mod) nv -= mod;
-					if (nv > 0 && nv <= mod) anSpecialNo[nv]++;
-				}
+				W1D.AddRegion(anSpecialNo, value, d.P.Left, d.P.Right, mod);
 			}
 			else if (value > 0 && value < 50) anSpecialNo[value]++;
 			if (d.P.ShowMode < 4 && total <= 2000)

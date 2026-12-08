@@ -276,7 +276,15 @@ public class HomePage : ContentPage
 		root.Children.Add(Section("数据与设置"));
 		root.Children.Add(Row("🎱", "开奖数据", "全部历史记录（只读）", delegate
 		{
-			_ = Navigation.PushAsync(new ListPage("开奖数据", HpgData.GroupRecord));
+			// 兜底：PushAsync 失败（导航栈异常）时改用模态打开，避免「点了没反应」
+			try
+			{
+				_ = Navigation.PushAsync(new DrawListPage());
+			}
+			catch
+			{
+				try { _ = Navigation.PushModalAsync(new NavigationPage(new DrawListPage())); } catch { }
+			}
 		}));
 		root.Children.Add(Row("⚙️", "自定义属性", "大年初一变肖 · 属性库 368 条", delegate
 		{

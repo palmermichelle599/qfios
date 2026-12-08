@@ -76,6 +76,19 @@ internal static class Xy6Zuhe
 		return 0;
 	}
 
+	/// <summary>上一次 Parse 里认不出来的条件片段（按线程隔离，供调用方提示，不再静默丢弃）。</summary>
+	[ThreadStatic]
+	private static List<string> _unknown;
+
+	public static List<string> LastUnknown
+	{
+		get
+		{
+			if (_unknown == null) _unknown = new List<string>();
+			return _unknown;
+		}
+	}
+
 	public static string ModeText(int mode)
 	{
 		switch (mode)
@@ -122,6 +135,7 @@ internal static class Xy6Zuhe
 	public static List<List<Xy6Tiaojian>> Parse(string text)
 	{
 		List<List<Xy6Tiaojian>> result = new List<List<Xy6Tiaojian>>();
+		LastUnknown.Clear();
 		if (string.IsNullOrEmpty(text)) return result;
 		string s = text.Replace("\r", " ").Replace("\n", " ").Replace("（", "(").Replace("）", ")");
 		string[] orParts = s.Split(new[] { "或" }, StringSplitOptions.None);
@@ -132,6 +146,11 @@ internal static class Xy6Zuhe
 			{
 				Xy6Tiaojian c = ParseOne(andPart);
 				if (c != null) line.Add(c);
+				else
+				{
+					string u = (andPart ?? "").Trim();
+					if (u.Length > 0) LastUnknown.Add(u);
+				}
 			}
 			if (line.Count == 0) continue;
 			Normalize(line, 18);
@@ -265,7 +284,7 @@ internal static class Xy6Tiqu
 			if (!sorted.Contains(cnt[v])) sorted.Add(cnt[v]);
 		}
 		sorted.Sort();
-		sorted.Reverse();   // 实测：逍遥的定位 1 = 次数最多（降序），升序会选出 20~30 个号
+		// 教程：定位编号按次数从「小」到「大」从 1 开始编，1 = 最低位。次数相同共享同一编号。
 		int[] rank = new int[50];
 		for (int v = 1; v <= mod; v++) rank[v] = sorted.IndexOf(cnt[v]) + 1;
 		return rank;
@@ -274,6 +293,9 @@ internal static class Xy6Tiqu
 	/// <summary>绝对定位（GetXyJueduiDingweiSpecialNo 31182）：按 次数*100+值 全序排，名次唯一。</summary>
 	private static int[] JueduiRank(int mod, int[] cnt)
 	{
+		// 共同前提（规格表十三/十六/十九/二十二/二十三）：最大次数必须大于最小次数，
+		// 全一样就没有「最高/最低/同位」可言 —— 与 DingweiRank 保持一致，直接不判断。
+		if (AllSame(cnt, mod)) return null;
 		bool any = false;
 		for (int v = 1; v <= mod; v++)
 		{
@@ -290,7 +312,8 @@ internal static class Xy6Tiqu
 
 	/// <summary>
 	/// 平均次距离名次（GetXyPingjunciJuli 31068）：
-	/// 距离 = |次数*100 - 平均值*100| + 定位，距离升序的名次，并列同名次。1=最接近平均值。
+	/// 按教程口径排序 —— 距离 = |次数*100 - 平均值*100| 升序；距离相同时「次数小的排前面」；
+	/// 次数相同（距离必然相同）的两个值并列同名次。1 = 最接近平均值。
 	/// </summary>
 	private static int[] PingjunciRank(int mod, int[] cnt)
 	{
@@ -301,11 +324,15 @@ internal static class Xy6Tiqu
 		long avg;
 		if (sum > 10000000) avg = (sum / mod) * 100;
 		else avg = (sum * 100) / mod;
+		// 键 = 距离 * 2^20 + 次数：先比距离；距离相同再比次数（教程「次数小的排前面」）。
+		// 不能像原来那样把「定位编号」直接加到距离上 —— 定位差最多可盖过 1 次距离差，
+		// 会把「距离更近但次数更大」的值排到前面去。
+		const long Scale = 1 << 20;
 		List<long> keys = new List<long>();
 		for (int v = 1; v <= mod; v++)
 		{
-			long d = Math.Abs((long)cnt[v] * 100 - avg) + dw[v];
-			keys.Add(d);
+			long d = Math.Abs((long)cnt[v] * 100 - avg);
+			keys.Add(d * Scale + cnt[v]);
 		}
 		List<long> distinct = new List<long>();
 		for (int i = 0; i < keys.Count; i++)
@@ -569,12 +596,19 @@ internal static class Xy6Tiqu
 			Xy6Rec r = win[i];
 			int[] rk = JueduiRank(mod, r.Count);
 			if (rk == null) return 0;
+			// 同一期里多个号码可能落在同一编号上（号码换算属性值时重复），
+			// 每期对同一位置只算一次，才能和「连续 N 期都在这一位」的阈值比较。
+			bool[] used = new bool[mod + 1];
 			for (int k = 0; k < r.Drawn.Length; k++)
 			{
 				int dv = r.Drawn[k];
 				if (dv < 1 || dv > mod) continue;
 				int p = rk[dv];
-				if (p >= 1 && p <= mod) hit[p]++;
+				if (p >= 1 && p <= mod && !used[p])
+				{
+					used[p] = true;
+					hit[p]++;
+				}
 			}
 		}
 		int ret = 0;
@@ -595,6 +629,7 @@ internal static class Xy6Tiqu
 		Xy6Rec cur;
 		if (!Window(root, data, out win, out cur)) return 0;
 		int mod = cur.Mod;
+		if (AllSame(cur.Count, mod)) return 0;   // 共同前提：本期最大次数必须大于最小次数
 		List<int> buckets = Xy56.DistinctSorted(cur.Count, mod);
 		int nMaxCi = buckets.Count;
 		if (nMaxCi <= 0) return 0;
@@ -633,6 +668,7 @@ internal static class Xy6Tiqu
 		Xy6Rec cur;
 		if (!Window(root, data, out win, out cur)) return 0;
 		int mod = cur.Mod;
+		if (AllSame(cur.Count, mod)) return 0;   // 共同前提：本期最大次数必须大于最小次数
 		int nMinCi = -1;
 		int nMaxCi = -1;
 		for (int i = 0; i < win.Count; i++)
@@ -908,6 +944,9 @@ internal sealed class Xy6FenzuEngine
 			InitError = "输入框里没有可用的公式（每行一条）。";
 			return false;
 		}
+		// 零头公式按教程舍弃（「所有的分组操作都是舍弃了零头的公式数，这样每组的公式数完全一样」）：
+		// 每组条数 = 总数 / 组数（整数除法），RunGroups 只跑满员的 MaxGroup 组，
+		// 余数 n - MaxGroup*PerGroup 条不属于任何组，不会塞进最后一组。
 		if (fenpei)
 		{
 			PerGroup = groupArg;
@@ -1412,6 +1451,36 @@ public class Xy6FenzuTiqu : IXyFunc
 		string srcName;
 		List<FormulaParser.Formula> formulas = Xy6Common.InputFormulas(ctx, out bad, out srcName);
 
+		string fz = Environment.GetEnvironmentVariable("QFAPP_FENZU");
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1" || !string.IsNullOrEmpty(fz))
+		{
+			try
+			{
+				int lines = 0;
+				string s0 = ctx.Input ?? "";
+				foreach (char ch in s0) if (ch == '\n') lines++;
+				string head = s0.Length > 0 ? s0.Substring(0, Math.Min(160, s0.Length)).Replace("\r", "").Replace("\n", "⏎") : "";
+				Console.Error.WriteLine("[fenzu] 输入字符=" + s0.Length + " 换行=" + lines
+					+ " 公式=" + formulas.Count + " 坏行=" + bad + " 源=" + srcName
+					+ " 分组方式=" + (fenpei ? "每组" + groupArg + "条" : "共" + groupArg + "组")
+					+ " 设置[" + (ctx.Setting == null ? "null" : string.Join(",", new long[] {
+						ctx.Setting.Length > 2 ? ctx.Setting[2] : -1,
+						ctx.Setting.Length > 12 ? ctx.Setting[12] : -1,
+						ctx.Setting.Length > 19 ? ctx.Setting[19] : -1,
+						ctx.Setting.Length > 20 ? ctx.Setting[20] : -1 })) + "]"
+					+ "\n[fenzu] 头160字=" + head);
+				if (Environment.GetEnvironmentVariable("QFAPP_FENZU") == "2")
+				{
+					string dump = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fenzu_input.txt");
+					System.IO.File.WriteAllText(dump, s0, System.Text.Encoding.UTF8);
+					Console.Error.WriteLine("[fenzu] 已导出输入文本到 " + dump);
+				}
+			}
+			catch
+			{
+			}
+		}
+
 		Xy6FenzuEngine eng = new Xy6FenzuEngine();
 		eng.Ctx = ctx;
 		eng.ModeJishuan = mode;
@@ -1421,6 +1490,8 @@ public class Xy6FenzuTiqu : IXyFunc
 		eng.ShowResult = showResult;
 
 		StringBuilder sb = new StringBuilder();
+		if (Xy6Zuhe.LastUnknown.Count > 0)
+			sb.AppendLine("（无法识别的提取条件，已忽略：" + string.Join("；", Xy6Zuhe.LastUnknown) + "）");
 		if (eng.Tiaojian.Count == 0)
 		{
 			sb.AppendLine("参数A 里要写提取条件，例如「定位=3」「绝对同位=1」「次数>=5 且 定位<>2」「有同位=2 或 同次=2」。");
@@ -1494,6 +1565,8 @@ public sealed class Xy6MuluFenzuTiqu : IXyFunc
 
 		StringBuilder sb = new StringBuilder();
 		List<List<Xy6Tiaojian>> tiaojian = Xy6Zuhe.Parse(tiaojianText);
+		if (Xy6Zuhe.LastUnknown.Count > 0)
+			sb.AppendLine("（无法识别的提取条件，已忽略：" + string.Join("；", Xy6Zuhe.LastUnknown) + "）");
 		if (tiaojian.Count == 0)
 		{
 			sb.AppendLine("参数A 里要写提取条件，例如「定位=3」「绝对同位=1」。");
@@ -1747,6 +1820,8 @@ public sealed class Xy6WenbenTongwei : IXyFunc
 
 		StringBuilder sb = new StringBuilder();
 		List<List<Xy6Tiaojian>> tiaojian = Xy6Zuhe.Parse(tiaojianText);
+		if (Xy6Zuhe.LastUnknown.Count > 0)
+			sb.AppendLine("（无法识别的提取条件，已忽略：" + string.Join("；", Xy6Zuhe.LastUnknown) + "）");
 		if (tiaojian.Count == 0)
 		{
 			sb.AppendLine("参数A 里要写提取条件，例如「同位=2」「同次>=2」。");
