@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -107,8 +107,8 @@ public class TopZodiacButtonGroup_TiaoMa_View : ContentView
 			val17.Add(typeFromHandle, (object)new XamlTypeResolver((IXmlNamespaceResolver)val18, typeof(_003CInitializeComponent_003E_anonXamlCDataTemplate_16).Assembly));
 			BindingBase val19 = ((IMarkupExtension<BindingBase>)(object)val14).ProvideValue((IServiceProvider)val17);
 			((BindableObject)zodiacView_TiaoMa).SetBinding(ZodiacView_TiaoMa.ZodiacModelProperty, val19);
-			val15.Default = "50";
-			val15.Phone = "30";
+			val15.Default = "30";
+			val15.Phone = "24";
 			XamlServiceProvider val20 = new XamlServiceProvider();
 			val20.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)zodiacView_TiaoMa, (object)VisualElement.HeightRequestProperty));
 			val20.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(12, 80)));
@@ -191,8 +191,8 @@ public class TopZodiacButtonGroup_TiaoMa_View : ContentView
 		val6.Add(typeFromHandle, (object)new XamlTypeResolver((IXmlNamespaceResolver)val7, typeof(TopZodiacButtonGroup_TiaoMa_View).Assembly));
 		BindingBase val8 = ((IMarkupExtension<BindingBase>)(object)val).ProvideValue((IServiceProvider)val6);
 		((BindableObject)val4).SetBinding(BindableLayout.ItemsSourceProperty, val8);
-		val2.Default = "50";
-		val2.Phone = "30";
+		val2.Default = "30";
+		val2.Phone = "24";
 		XamlServiceProvider val9 = new XamlServiceProvider();
 		val9.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val4, (object)VisualElement.HeightRequestProperty));
 		val9.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(9, 33)));
@@ -276,8 +276,8 @@ public class TopZodiacButtonGroup_TiaoMa_View : ContentView
 			val26.Add(typeFromHandle2, (object)new XamlTypeResolver((IXmlNamespaceResolver)val27, typeof(_003CInitializeComponent_003E_anonXamlCDataTemplate_16).Assembly));
 			BindingBase val28 = ((IMarkupExtension<BindingBase>)(object)val23).ProvideValue((IServiceProvider)val26);
 			((BindableObject)zodiacView_TiaoMa).SetBinding(ZodiacView_TiaoMa.ZodiacModelProperty, val28);
-			val24.Default = "50";
-			val24.Phone = "30";
+			val24.Default = "30";
+			val24.Phone = "24";
 			XamlServiceProvider val29 = new XamlServiceProvider();
 			val29.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)zodiacView_TiaoMa, (object)VisualElement.HeightRequestProperty));
 			val29.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(12, 80)));

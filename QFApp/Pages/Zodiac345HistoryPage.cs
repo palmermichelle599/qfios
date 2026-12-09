@@ -61,6 +61,7 @@ namespace QFApp.Pages
 		private Button _fetchBtn;
 		private Button _latestBtn;
 		private Button _fillBtn;
+		private Button _clearBtn;
 		private Label _localLatestLabel;
 		private Label _fetchLabel;
 		private Label _hintLabel;
@@ -291,6 +292,7 @@ namespace QFApp.Pages
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 「清空历史」用
 			Button back = new Button
 			{
 				Text = "← 返回",
@@ -345,7 +347,7 @@ namespace QFApp.Pages
 					{
 						string detail = _refreshMsg;
 						if (!string.IsNullOrEmpty(DrawRepo.LastFailText)) detail += "\n\n" + DrawRepo.LastFailText;
-						await DisplayAlert("刷新完成", detail, "好");
+						await DisplayAlertAsync("刷新完成", detail, "好");
 					}
 					catch
 					{
@@ -360,7 +362,80 @@ namespace QFApp.Pages
 				}
 			};
 			head.Add(refresh, 2, 0);
+
+			// 「清空历史」：低调的灰字小按钮，和 ⟳ 同一排、紧挨着它右边；没有存档时置灰
+			Button clear = new Button
+			{
+				Text = "🗑 清空",
+				FontSize = 12,
+				HeightRequest = 32,
+				Padding = new Thickness(10, 0),
+				CornerRadius = 8,
+				BackgroundColor = Color.FromArgb("#F1F3F5"),
+				TextColor = SubColor,
+				IsEnabled = Zodiac345Store.List().Count > 0
+			};
+			_clearBtn = clear;
+			clear.Clicked += async delegate { await ClearHistoryAsync(); };
+			head.Add(clear, 3, 0);
 			return head;
+		}
+
+		/// <summary>
+		/// 清空历史：只删 XY\三肖统计\ 下那些「N 期存档」文件（就是 Zodiac345Store.List() 列出来的），
+		/// 开奖数据（XY\开奖数据）、三肖统计\料记录\ 子目录、统计器/挑码的数据一律不动。
+		/// </summary>
+		private async System.Threading.Tasks.Task ClearHistoryAsync()
+		{
+			try
+			{
+				List<Zodiac345Store.Entry> list = Zodiac345Store.List();
+				int n = list.Count;
+				if (n <= 0)
+				{
+					ShowFetch("还没有存档，不用清。", false);
+					UpdateChrome();
+					return;
+				}
+				bool ok = false;
+				try
+				{
+					ok = await DisplayAlertAsync("清空历史记录",
+						"将删除全部 " + n + " 期存档（不可恢复），确定继续？", "清空", "取消");
+				}
+				catch
+				{
+					ok = false;
+				}
+				if (!ok) return;
+
+				int cleared = 0;
+				int failed = 0;
+				foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+				{
+					try
+					{
+						if (string.IsNullOrEmpty(e.Path)) { failed++; continue; }
+						System.IO.File.Delete(e.Path);
+						cleared++;
+					}
+					catch
+					{
+						failed++;
+					}
+				}
+
+				if (failed > 0) ShowFetch("已清空 " + cleared + " 期，" + failed + " 个文件删不掉（权限？）", true);
+				else ShowFetch("已清空 " + cleared + " 期（开奖数据没动，存档目录 " + Zodiac345Store.Dir + "）", false);
+				_refreshMsg = "已清空 " + cleared + " 期存档";
+				UpdateChrome();
+				RebuildCards();
+				ScrollLatestIntoView();
+			}
+			catch (Exception ex)
+			{
+				ShowFetch("清空失败：" + ex.GetType().Name + " " + ex.Message, true);
+			}
 		}
 
 		/// <summary>
@@ -544,6 +619,8 @@ namespace QFApp.Pages
 			}
 			try
 			{
+				// 没有存档时「清空历史」置灰
+				if (_clearBtn != null) _clearBtn.IsEnabled = list.Count > 0;
 				if (_localLatestLabel != null)
 				{
 					int arch = ArchiveLatestPeriod();

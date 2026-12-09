@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -237,13 +237,13 @@ public class PickerToolNumMode : ContentView
 		object obj2 = ((IMarkupExtension)val).ProvideValue((IServiceProvider)val11);
 		((BindableObject)val9).SetValue(BindableObject.BindingContextProperty, (obj2 == null || !typeof(BindingBase).IsAssignableFrom(obj2.GetType())) ? obj2 : obj2);
 		((BindableObject)val2).SetValue(Label.TextProperty, (object)"球数 » ");
-		((BindableObject)val2).SetValue(Label.FontSizeProperty, (object)14.0);
+		((BindableObject)val2).SetValue(Label.FontSizeProperty, (object)12.0);
 		((BindableObject)val2).SetValue(Label.TextColorProperty, (object)Colors.White);
 		((BindableObject)val2).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
 		((BindableObject)val2).SetValue(Label.VerticalTextAlignmentProperty, (object)(TextAlignment)1);
 		((Layout)val9).Children.Add((IView)(object)val2);
 		((BindableObject)val8).SetValue(Picker.TextColorProperty, (object)Colors.White);
-		((BindableObject)val8).SetValue(Picker.FontSizeProperty, (object)14.0);
+		((BindableObject)val8).SetValue(Picker.FontSizeProperty, (object)12.0);
 		((BindableObject)val8).SetValue(Picker.FontAttributesProperty, (object)(FontAttributes)0);
 		((BindableObject)val8).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
 		((BindableObject)val8).SetValue(Picker.VerticalTextAlignmentProperty, (object)(TextAlignment)1);

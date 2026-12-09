@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -583,7 +583,7 @@ public class Ball_TiaoMa_View : ContentView
 		val40.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(9, 49)));
 		object obj2 = ((IMarkupExtension)val2).ProvideValue((IServiceProvider)val40);
 		((BindableObject)val37).SetValue(VisualElement.HeightRequestProperty, (obj2 == null || !typeof(BindingBase).IsAssignableFrom(obj2.GetType())) ? ((object)(double)obj2) : obj2);
-		((BindableObject)val37).SetValue(View.MarginProperty, (object)new Thickness(2.0));
+		((BindableObject)val37).SetValue(View.MarginProperty, (object)new Thickness(1.0));
 		val3.Name = "me";
 		XamlServiceProvider val41 = new XamlServiceProvider();
 		Type? typeFromHandle = typeof(IProvideValueTarget);
@@ -847,8 +847,8 @@ public class Ball_TiaoMa_View : ContentView
 		BindingBase val88 = ((IMarkupExtension<BindingBase>)(object)val23).ProvideValue((IServiceProvider)val86);
 		((BindableObject)val29).SetBinding(Label.TextProperty, val88);
 		((BindableObject)val29).SetValue(Label.FontAttributesProperty, (object)(FontAttributes)1);
-		val24.Phone = "13";
-		val24.Default = "20";
+		val24.Phone = "12";
+		val24.Default = "18";
 		XamlServiceProvider val89 = new XamlServiceProvider();
 		val89.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val29, (object)Label.FontSizeProperty));
 		val89.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(17, 141)));

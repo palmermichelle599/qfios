@@ -25,6 +25,8 @@ public static class XyVerify
 		/// <summary>开奖日（1..31）。</summary>
 		public int Day = 1;
 		public int Period;
+		/// <summary>开奖日期原文（2026-12-08），只用于错误提示/诊断，不参与计算。</summary>
+		public string Date = "";
 		public int[] Balls = new int[7];   // 落球序 6 平码 + 特码
 	}
 

@@ -102,32 +102,109 @@ public class MainPage : ContentPage
 	}
 
 	/// <summary>
-	/// 顶部「挑码模式 / 统计器模式 / 筛选模式」三颗平铺按钮。
-	/// 横排等分一行三个，每颗最小高度 44（实际 52），点了直接切模式，
-	/// 不再需要先展开「工具」下拉。
+	/// 第 0 行：34pt 薄顶栏。系统 NavigationPage 标题栏已经关掉，
+	/// 这里自己做「‹ 返回 + 统计器 + 菜单/记事/开奖图标」，比系统栏省 10~15pt。
 	/// </summary>
-	private Grid CreateToolModeBar()
+	private Grid CreateTopBar()
 	{
 		Grid bar = new Grid
 		{
-			Margin = new Thickness(10.0, 6.0, 10.0, 6.0),
-			ColumnSpacing = 8.0,
+			HeightRequest = 34.0,
+			Margin = new Thickness(8.0, 0.0, 8.0, 0.0),
+			ColumnSpacing = 6.0,
 			HorizontalOptions = LayoutOptions.Fill,
-			VerticalOptions = LayoutOptions.Center,
 			MaximumWidthRequest = 800.0
 		};
+		bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+		bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+		// 左：‹ 返回（整个 64x34 都是点击区）
+		Grid backBox = new Grid
+		{
+			HeightRequest = 34.0,
+			MinimumWidthRequest = 64.0,
+			Padding = new Thickness(4.0, 0.0, 8.0, 0.0),
+			VerticalOptions = LayoutOptions.Center
+		};
+		Label backLabel = new Label
+		{
+			Text = "‹ 返回",
+			FontSize = 15.0,
+			TextColor = Color.FromArgb("#D8D8D8"),
+			VerticalTextAlignment = TextAlignment.Center
+		};
+		backBox.Children.Add(backLabel);
+		TapGestureRecognizer backTap = new TapGestureRecognizer();
+		backTap.Tapped += handlerBack;
+		backBox.GestureRecognizers.Add(backTap);
+		Grid.SetColumn(backBox, 0);
+		bar.Children.Add(backBox);
+		// 中：标题
+		Label title = new Label
+		{
+			Text = "统计器",
+			FontSize = 16.0,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = Colors.White,
+			HorizontalTextAlignment = TextAlignment.Center,
+			VerticalTextAlignment = TextAlignment.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		Grid.SetColumn(title, 1);
+		bar.Children.Add(title);
+		// 右：原有菜单/记事/开奖图标
+		HorizontalStackLayout icons = new HorizontalStackLayout
+		{
+			Spacing = 14.0,
+			VerticalOptions = LayoutOptions.Center,
+			HorizontalOptions = LayoutOptions.End
+		};
+		icons.Children.Add(CreateFileIcon("menu.png", 22.0, handlerToAboutPage));
+		icons.Children.Add(CreateMaterialIcon((MaterialIcons)701, 20.0, Colors.YellowGreen, handlerRouteNotePage));
+		icons.Children.Add(CreateFileIcon("lottery.png", 22.0, handlerRouteLotteryResultPage));
+		Grid.SetColumn(icons, 2);
+		bar.Children.Add(icons);
+		return bar;
+	}
+
+	/// <summary>
+	/// 第 1 行：34pt —— 左边「球数 » 49码」，右边三个模式按钮（挑码/统计器/筛选），
+	/// 和原来下拉一样都在顶部，但一进页面就直接平铺出来。
+	/// </summary>
+	private Grid CreateModeRow()
+	{
+		Grid row = new Grid
+		{
+			HeightRequest = 34.0,
+			Margin = new Thickness(8.0, 1.0, 8.0, 1.0),
+			ColumnSpacing = 4.0,
+			HorizontalOptions = LayoutOptions.Fill,
+			MaximumWidthRequest = 800.0
+		};
+		row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
 		for (int i = 0; i < 3; i++)
 		{
-			bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+			row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+		}
+		PickerToolNumMode numMode = new PickerToolNumMode
+		{
+			VerticalOptions = LayoutOptions.Center,
+			HeightRequest = 34.0,
+			Margin = new Thickness(0.0, 0.0, 6.0, 0.0)
+		};
+		Grid.SetColumn(numMode, 0);
+		row.Children.Add(numMode);
+		for (int i = 0; i < 3; i++)
+		{
 			ToolModeEnum mode = ToolModeValues[i];
 			Button button = new Button
 			{
 				Text = ToolModeTexts[i],
-				FontSize = 16.0,
+				FontSize = 12.0,
 				FontAttributes = FontAttributes.Bold,
-				HeightRequest = 52.0,
-				MinimumHeightRequest = 44.0,
-				CornerRadius = 10,
+				HeightRequest = 34.0,
+				MinimumHeightRequest = 32.0,
+				CornerRadius = 8,
 				BorderWidth = 1,
 				Padding = new Thickness(2.0, 0.0),
 				LineBreakMode = LineBreakMode.NoWrap,
@@ -135,12 +212,89 @@ public class MainPage : ContentPage
 				VerticalOptions = LayoutOptions.Center
 			};
 			button.Clicked += (sender, args) => SelectToolMode(mode);
-			Grid.SetColumn(button, i);
-			bar.Children.Add(button);
+			Grid.SetColumn(button, i + 1);
+			row.Children.Add(button);
 			toolModeButtons[i] = button;
 		}
 		UpdateToolModeButtons();
-		return bar;
+		return row;
+	}
+
+	private Grid CreateFileIcon(string fileName, double size, EventHandler<TappedEventArgs> tapped)
+	{
+		Grid box = new Grid
+		{
+			WidthRequest = 34.0,
+			HeightRequest = 34.0,
+			VerticalOptions = LayoutOptions.Center
+		};
+		Image image = new Image
+		{
+			Source = ImageSource.FromFile(fileName),
+			Aspect = Aspect.AspectFit,
+			BackgroundColor = Colors.Transparent,
+			WidthRequest = size,
+			HeightRequest = size,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		box.Children.Add(image);
+		if (tapped != null)
+		{
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += tapped;
+			box.GestureRecognizers.Add(tap);
+		}
+		return box;
+	}
+
+	private Grid CreateMaterialIcon(MaterialIcons icon, double size, Color color, EventHandler<TappedEventArgs> tapped)
+	{
+		Grid box = new Grid
+		{
+			WidthRequest = 34.0,
+			HeightRequest = 34.0,
+			VerticalOptions = LayoutOptions.Center
+		};
+		Image image = new Image
+		{
+			Aspect = Aspect.AspectFit,
+			BackgroundColor = Colors.Transparent,
+			WidthRequest = size,
+			HeightRequest = size,
+			HorizontalOptions = LayoutOptions.Center,
+			VerticalOptions = LayoutOptions.Center
+		};
+		MaterialExtension extension = new MaterialExtension();
+		((BindableObject)extension).SetValue(BaseIconExtension<MaterialIcons>.IconProperty, (object)icon);
+		((BindableObject)extension).SetValue(BaseIcon.IconColorProperty, (object)color);
+		((BindableObject)extension).SetValue(BaseIcon.IconSizeProperty, (object)size);
+		XamlServiceProvider provider = new XamlServiceProvider();
+		provider.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)image, (object)Image.SourceProperty));
+		BindingBase binding = ((IMarkupExtension<BindingBase>)(object)extension).ProvideValue((IServiceProvider)provider);
+		((BindableObject)image).SetBinding(Image.SourceProperty, binding);
+		box.Children.Add(image);
+		if (tapped != null)
+		{
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += tapped;
+			box.GestureRecognizers.Add(tap);
+		}
+		return box;
+	}
+
+	private async void handlerBack(object sender, TappedEventArgs e)
+	{
+		try
+		{
+			if (Navigation != null && Navigation.NavigationStack.Count > 1)
+			{
+				await Navigation.PopAsync();
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private void SelectToolMode(ToolModeEnum mode)
@@ -321,18 +475,6 @@ public class MainPage : ContentPage
 		//IL_0981: Expected Obj, but got Unknown
 		//IL_09fc: Unknown result type (might be due to invalid IL or missing references)
 		BackButtonBehavior val = new BackButtonBehavior();
-		OnIdiomExtension val2 = new OnIdiomExtension();
-		TapGestureRecognizer val3 = new TapGestureRecognizer();
-		Image val4 = new Image();
-		PickerToolNumMode val6 = new PickerToolNumMode();
-		HorizontalStackLayout val7 = new HorizontalStackLayout();
-		MaterialExtension val8 = new MaterialExtension();
-		TapGestureRecognizer val9 = new TapGestureRecognizer();
-		Image val10 = new Image();
-		TapGestureRecognizer val11 = new TapGestureRecognizer();
-		Image val12 = new Image();
-		HorizontalStackLayout val13 = new HorizontalStackLayout();
-		Grid val14 = new Grid();
 		OnIdiomExtension val15 = new OnIdiomExtension();
 		Grid val16 = new Grid();
 		MyGlobalData instance = MyGlobalData.Instance;
@@ -354,16 +496,6 @@ public class MainPage : ContentPage
 		}
 		((Element)val24).transientNamescope = (INameScope)(object)val25;
 		((Element)val23).transientNamescope = (INameScope)(object)val25;
-		((Element)val14).transientNamescope = (INameScope)(object)val25;
-		((Element)val4).transientNamescope = (INameScope)(object)val25;
-		((Element)val3).transientNamescope = (INameScope)(object)val25;
-		((Element)val7).transientNamescope = (INameScope)(object)val25;
-		((Element)val6).transientNamescope = (INameScope)(object)val25;
-		((Element)val13).transientNamescope = (INameScope)(object)val25;
-		((Element)val10).transientNamescope = (INameScope)(object)val25;
-		((Element)val9).transientNamescope = (INameScope)(object)val25;
-		((Element)val12).transientNamescope = (INameScope)(object)val25;
-		((Element)val11).transientNamescope = (INameScope)(object)val25;
 		((Element)val16).transientNamescope = (INameScope)(object)val25;
 		((INameScope)val25).RegisterName("toolBox", (object)val16);
 		if (((Element)val16).StyleId == null)
@@ -382,6 +514,9 @@ public class MainPage : ContentPage
 		((BindableObject)mainPage).SetValue(Page.TitleProperty, (object)"Main");
 		((BindableObject)mainPage).SetValue(VisualElement.BackgroundProperty, (object)new SolidColorBrush(new Color(32f / 255f, 31f / 255f, 31f / 255f, 1f)));
 		((VisualElement)mainPage).Loaded += mainPage.ContentPage_Loaded;
+		// 干掉系统 NavigationPage 的标题栏（iOS 约 44pt），本页自己画一条 34pt 的顶栏。
+		NavigationPage.SetHasNavigationBar((Page)(object)mainPage, false);
+		((BindableObject)mainPage).SetValue(Page.PaddingProperty, (object)new Thickness(0.0, 4.0, 0.0, 0.0));
 		((BindableObject)val).SetValue(BackButtonBehavior.IsVisibleProperty, (object)false);
 		((BindableObject)mainPage).SetValue(Shell.BackButtonBehaviorProperty, (object)val);
 		((BindableObject)val23).SetValue(Grid.RowDefinitionsProperty, (object)new RowDefinitionCollection(new RowDefinition[4]
@@ -392,64 +527,12 @@ public class MainPage : ContentPage
 			new RowDefinition(GridLength.Auto)
 		}));
 		((BindableObject)val23).SetValue(View.MarginProperty, (object)new Thickness(0.0, 0.0, 0.0, 0.0));
-		((BindableObject)val14).SetValue(Grid.ColumnDefinitionsProperty, (object)new ColumnDefinitionCollection(new ColumnDefinition[3]
-		{
-			new ColumnDefinition(GridLength.Auto),
-			new ColumnDefinition(GridLength.Star),
-			new ColumnDefinition(GridLength.Auto)
-		}));
-		((BindableObject)val14).SetValue(Grid.RowProperty, (object)0);
-		((BindableObject)val14).SetValue(View.MarginProperty, (object)new Thickness(10.0, 0.0, 10.0, 0.0));
-		((BindableObject)val14).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.Fill);
-		val2.Default = "True";
-		val2.Desktop = "False";
-		XamlServiceProvider val26 = new XamlServiceProvider();
-		val26.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val14, (object)VisualElement.IsVisibleProperty));
-		val26.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(27, 19)));
-		object obj = ((IMarkupExtension)val2).ProvideValue((IServiceProvider)val26);
-		((BindableObject)val14).SetValue(VisualElement.IsVisibleProperty, (obj == null || !typeof(BindingBase).IsAssignableFrom(obj.GetType())) ? ((object)(bool)obj) : obj);
-		((BindableObject)val4).SetValue(Image.SourceProperty, (object)ImageSource.FromFile("menu.png"));
-		((BindableObject)val4).SetValue(VisualElement.BackgroundProperty, (object)Brush.Transparent);
-		((BindableObject)val4).SetValue(VisualElement.WidthRequestProperty, (object)25.0);
-		((BindableObject)val4).SetValue(VisualElement.HeightRequestProperty, (object)25.0);
-		val3.Tapped += mainPage.handlerToAboutPage;
-		((View)val4).GestureRecognizers.Add((IGestureRecognizer)(object)val3);
-		((Layout)val14).Children.Add((IView)(object)val4);
-		((BindableObject)val7).SetValue(Grid.ColumnProperty, (object)1);
-		((BindableObject)val7).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.Center);
-		((BindableObject)val7).SetValue(View.MarginProperty, (object)new Thickness(10.0, 0.0, 0.0, 0.0));
-		((BindableObject)val7).SetValue(StackBase.SpacingProperty, (object)10.0);
-		((Layout)val7).Children.Add((IView)(object)val6);
-		((Layout)val14).Children.Add((IView)(object)val7);
-		((BindableObject)val13).SetValue(Grid.ColumnProperty, (object)2);
-		((BindableObject)val13).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.End);
-		((BindableObject)val13).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
-		((BindableObject)val13).SetValue(StackBase.SpacingProperty, (object)15.0);
-		((BindableObject)val8).SetValue(BaseIconExtension<MaterialIcons>.IconProperty, (object)(MaterialIcons)701);
-		((BindableObject)val8).SetValue(BaseIcon.IconColorProperty, (object)Colors.YellowGreen);
-		((BindableObject)val8).SetValue(BaseIcon.IconSizeProperty, (object)20.0);
-		XamlServiceProvider val27 = new XamlServiceProvider();
-		val27.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val10, (object)Image.SourceProperty));
-		BindingBase val28 = ((IMarkupExtension<BindingBase>)(object)val8).ProvideValue((IServiceProvider)val27);
-		((BindableObject)val10).SetBinding(Image.SourceProperty, val28);
-		((BindableObject)val10).SetValue(Image.AspectProperty, (object)(Aspect)0);
-		((BindableObject)val10).SetValue(VisualElement.BackgroundProperty, (object)Brush.Transparent);
-		((BindableObject)val10).SetValue(VisualElement.WidthRequestProperty, (object)25.0);
-		((BindableObject)val10).SetValue(VisualElement.HeightRequestProperty, (object)25.0);
-		val9.Tapped += mainPage.handlerRouteNotePage;
-		((View)val10).GestureRecognizers.Add((IGestureRecognizer)(object)val9);
-		((Layout)val13).Children.Add((IView)(object)val10);
-		((BindableObject)val12).SetValue(Image.SourceProperty, (object)ImageSource.FromFile("lottery.png"));
-		((BindableObject)val12).SetValue(Image.AspectProperty, (object)(Aspect)0);
-		((BindableObject)val12).SetValue(VisualElement.BackgroundProperty, (object)Brush.Transparent);
-		((BindableObject)val12).SetValue(VisualElement.WidthRequestProperty, (object)25.0);
-		((BindableObject)val12).SetValue(VisualElement.HeightRequestProperty, (object)25.0);
-		val11.Tapped += mainPage.handlerRouteLotteryResultPage;
-		((View)val12).GestureRecognizers.Add((IGestureRecognizer)(object)val11);
-		((Layout)val13).Children.Add((IView)(object)val12);
-		((Layout)val14).Children.Add((IView)(object)val13);
-		((Layout)val23).Children.Add((IView)(object)val14);
-		Grid toolModeBar = CreateToolModeBar();
+		// 第 0 行：34pt 薄顶栏（‹ 返回 / 统计器 / 菜单+记事+开奖）
+		Grid topBar = CreateTopBar();
+		((BindableObject)topBar).SetValue(Grid.RowProperty, (object)0);
+		((Layout)val23).Children.Add((IView)(object)topBar);
+		// 第 1 行：34pt —— 左边「球数 » 49码」，右边三个模式按钮（原来下拉的位置）
+		Grid toolModeBar = CreateModeRow();
 		((BindableObject)toolModeBar).SetValue(Grid.RowProperty, (object)1);
 		((Layout)val23).Children.Add((IView)(object)toolModeBar);
 		((BindableObject)val16).SetValue(Grid.RowProperty, (object)2);

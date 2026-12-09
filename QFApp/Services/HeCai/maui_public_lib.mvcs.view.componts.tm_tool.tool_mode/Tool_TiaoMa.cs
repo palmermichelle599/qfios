@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -3526,7 +3526,7 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 			new RowDefinition(GridLength.Auto)
 		}));
 		((BindableObject)topZodiacButtonGroup_TiaoMa_View).SetValue(Grid.RowProperty, (object)0);
-		((BindableObject)topZodiacButtonGroup_TiaoMa_View).SetValue(View.MarginProperty, (object)new Thickness(10.0, 0.0, 10.0, 5.0));
+		((BindableObject)topZodiacButtonGroup_TiaoMa_View).SetValue(View.MarginProperty, (object)new Thickness(10.0, 0.0, 10.0, 2.0));
 		((Layout)val30).Children.Add((IView)(object)topZodiacButtonGroup_TiaoMa_View);
 		((BindableObject)val20).SetValue(Grid.RowProperty, (object)1);
 		((BindableObject)ballListBox_TiaoMa_View).SetValue(View.MarginProperty, (object)new Thickness(10.0, 0.0, 10.0, 0.0));
@@ -3749,7 +3749,7 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		((Layout)val30).Children.Add((IView)(object)val20);
 		((BindableObject)val27).SetValue(Grid.RowProperty, (object)2);
 		((BindableObject)val26).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.End);
-		((BindableObject)val26).SetValue(Microsoft.Maui.Controls.Layout.PaddingProperty, (object)new Thickness(0.0, 10.0, 20.0, 0.0));
+		((BindableObject)val26).SetValue(Microsoft.Maui.Controls.Layout.PaddingProperty, (object)new Thickness(0.0, 2.0, 20.0, 0.0));
 		val21.Path = "ShowMore";
 		XamlServiceProvider val65 = new XamlServiceProvider();
 		Type? typeFromHandle11 = typeof(IXamlTypeResolver);
@@ -3840,7 +3840,7 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		((Layout)val30).Children.Add((IView)(object)val29);
 		((Layout)val34).Children.Add((IView)(object)val30);
 		((BindableObject)val33).SetValue(Grid.RowProperty, (object)1);
-		((BindableObject)val33).SetValue(View.MarginProperty, (object)new Thickness(5.0));
+		((BindableObject)val33).SetValue(View.MarginProperty, (object)new Thickness(2.0));
 		((BindableObject)val33).SetValue(ItemsView.VerticalScrollBarVisibilityProperty, (object)(ScrollBarVisibility)2);
 		((BindableObject)val33).SetValue(SelectableItemsView.SelectionModeProperty, (object)(SelectionMode)0);
 		((BindableObject)val33).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.Fill);

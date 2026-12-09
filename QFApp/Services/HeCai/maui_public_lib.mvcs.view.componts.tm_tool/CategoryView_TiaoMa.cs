@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -262,7 +262,7 @@ public class CategoryView_TiaoMa : ContentView
 		((Element)val4).transientNamescope = (INameScope)(object)val24;
 		((Element)val22).transientNamescope = (INameScope)(object)val24;
 		me = (ContentView)(object)categoryView_TiaoMa;
-		((BindableObject)categoryView_TiaoMa).SetValue(VisualElement.HeightRequestProperty, (object)34.0);
+		((BindableObject)categoryView_TiaoMa).SetValue(VisualElement.HeightRequestProperty, (object)30.0);
 		val.Key = "MyCategoryBorderStrokeThickness";
 		StaticResourceExtension val25 = new StaticResourceExtension
 		{
@@ -309,7 +309,7 @@ public class CategoryView_TiaoMa : ContentView
 		{
 			CornerRadius = new CornerRadius(5.0, 5.0, 5.0, 5.0)
 		});
-		((BindableObject)val23).SetValue(View.MarginProperty, (object)new Thickness(1.0, 2.0));
+		((BindableObject)val23).SetValue(View.MarginProperty, (object)new Thickness(1.0, 0.5));
 		val3.Path = "ComputeCommand";
 		val3.TypedBinding = (TypedBindingBase)(object)new TypedBinding<CategorySelectedInfo, IRelayCommand>((Func<CategorySelectedInfo, (IRelayCommand, bool)>)((CategorySelectedInfo P_0) => (P_0 != null) ? (P_0.ComputeCommand, true) : default((IRelayCommand, bool))), (Action<CategorySelectedInfo, IRelayCommand>)null, new Tuple<Func<CategorySelectedInfo, object>, string>[1]
 		{
@@ -523,7 +523,7 @@ public class CategoryView_TiaoMa : ContentView
 		((BindingBase)val16.TypedBinding).TargetNullValue = val16.TargetNullValue;
 		BindingBase typedBinding7 = (BindingBase)(object)val16.TypedBinding;
 		((BindableObject)val22).SetBinding(Label.TextProperty, typedBinding7);
-		((BindableObject)val22).SetValue(Label.FontSizeProperty, (object)12.0);
+		((BindableObject)val22).SetValue(Label.FontSizeProperty, (object)11.0);
 		((BindableObject)val22).SetValue(Label.FontAttributesProperty, (object)(FontAttributes)1);
 		((BindableObject)val22).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.Center);
 		((BindableObject)val22).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);

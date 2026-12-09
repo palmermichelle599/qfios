@@ -1385,6 +1385,14 @@ internal static class XyFanganOps
 		}
 		XyFanScheme scheme = XyFanScheme.Load(path);
 
+		// 基准期 + 往前查期数严格校验（防 2025-342 / 2026-342 这种同年期号串年份）：
+		// 每次运行先打一行 [base] 诊断到 stderr；范围不够就直接报「范围不对」，绝不进计算。
+		XyRangeGuard.WriteDiag(rows, end);
+		int needPeriods;
+		string needSources;
+		string rangeError = XyRangeGuard.Check(scheme, rows, end, totalTerms, out needPeriods, out needSources);
+		if (rangeError != null) return rangeError;
+
 		XyFanRun run = new XyFanRun();
 		XyFanRun.Last = run;
 		run.Deadline = System.Diagnostics.Stopwatch.StartNew();

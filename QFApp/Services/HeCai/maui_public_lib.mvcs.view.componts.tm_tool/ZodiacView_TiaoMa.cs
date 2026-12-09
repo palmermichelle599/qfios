@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -279,8 +279,8 @@ public class ZodiacView_TiaoMa : ContentView
 		BindingBase val29 = ((IMarkupExtension<BindingBase>)(object)val7).ProvideValue((IServiceProvider)val27);
 		((BindableObject)val9).SetBinding(Label.TextProperty, val29);
 		((BindableObject)val9).SetValue(Label.TextColorProperty, (object)new Color(246f / 255f, 246f / 255f, 246f / 255f, 1f));
-		val8.Phone = "14";
-		val8.Default = "24";
+		val8.Phone = "12";
+		val8.Default = "20";
 		XamlServiceProvider val30 = new XamlServiceProvider();
 		val30.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val9, (object)Label.FontSizeProperty));
 		val30.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(14, 74)));
