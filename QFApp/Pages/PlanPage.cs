@@ -64,6 +64,11 @@ public class PlanPage : ContentPage
 	private XyFanScheme _tree;
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private static readonly Color WarnColor = Color.FromArgb("#B26A00");
+	// 流程树连接线：竖向虚线 ┆(U+2506)，横向用短横拼虚线。
+	// 横向没用 ┄(U+2504)/╌(U+256C) 是刻意的兜底：这类冷门制表字形在 iOS 某些字体里会变成方块，
+	// 短横任何字体都有；真机上看起来仍是虚线。想换回 ┄/╌ 只改这两个常量。
+	private const string FlowVDash = "┆ ";
+	private const string FlowHDash = "- -";
 	private Border _listBox;
 	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
@@ -2290,17 +2295,16 @@ public class PlanPage : ContentPage
 				int dNext = -1;
 				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext) && dNext > d0) hasChild = true;
 				bool hasParams = st.Params != null && st.Params.Length > 0 && st.Params[0] != 0;
-				// 照桌面版：每层一根竖虚线，父步骤 └-●，叶子 --，子步骤整体缩进
+				// 照桌面版：每层一根竖虚线（┆，U+2506），父步骤 └- -●，叶子 ├- -，子步骤整体缩进。
+				// 每一级都用同一个 ┆，不混实线 │；横向统一 FlowHDash（短横拼的虚线）。
 				System.Text.StringBuilder pre = new System.Text.StringBuilder();
 				for (int lv = 0; lv < d0; lv++)
-					pre.Append(lv == d0 - 1 ? "│ " : "┆ ");
+					pre.Append(FlowVDash);
 				string indent = pre.ToString();
 				// 是否还有下一个同层步骤：有就画 ├（竖线继续），没有才画 └（到此结束）
 				bool hasNextSame = false;
 				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext)) hasNextSame = dNext == d0;
-				string branch = hasChild
-					? (hasNextSame ? "├-● " : "└-● ")
-					: (hasNextSame ? "├--" : "└--");
+				string branch = (hasNextSame ? "├" : "└") + FlowHDash + (hasChild ? "● " : "");
 				// 照桌面版显示步骤的两个数字参数：数字循环(1.. 100..)
 				int p1 = 0, p2 = 0;
 				try
