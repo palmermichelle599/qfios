@@ -13,9 +13,9 @@ namespace QFApp.Pages
 	/// <summary>
 	/// 三肖/四肖/五肖的「历史统计 + 开奖对照」：把每期存下来的统计列出来。
 	/// 开奖后按逍遥的排版，把本期开出的肖前面直接标 ★：
-	///   〖1次〗:★龙,蛇,猴,鸡,狗,猪,(6码)
-	///   〖2次〗:★兔,龙,猴,猪,(4码)
-	/// 次数顺序、条目顺序、码数都不改；没开奖的期次只排版不标星。
+	///   〖1次〗:龙,蛇,猴,鸡,狗,猪,(6码)
+	///   〖2次〗:兔,龙,猴,猪,(4码)
+	/// 次数顺序、条目顺序、码数都不改；★ 只标特肖（特码那个球，最多 1 个），没开奖的期次只排版不标星。
 	///
 	/// 顶部有「期号，如 342」输入框 + 「抓取」按钮（+「刷新最新」）：
 	/// 填哪一期就只去开奖源抓那一期（年份按存档年份，2026 的 342，不会抓到去年的 342），
@@ -312,7 +312,7 @@ namespace QFApp.Pages
 			head.Add(back, 0, 0);
 			head.Add(new Label
 			{
-				Text = "三肖统计历史（★ = 本期开出的肖）",
+				Text = "三肖统计历史（★ = 本期特肖）",
 				FontSize = 15,
 				FontAttributes = FontAttributes.Bold,
 				TextColor = TitleColor,
@@ -696,8 +696,13 @@ namespace QFApp.Pages
 			// 存档期号是「342期」这种写法，先取出数字；年份用存档年份，避免拿去年同号的那一期
 			int period = PeriodOf(e.Qi);
 			int year = SavedYear(e.SavedAt);
+			// 特肖 = 特码（第 7 个球 / T 球）那一个球的生肖；标题和标星都用它，口径一致
 			string sx = period > 0 ? Zodiac345Store.SpecialZodiac(period, year) : "";
-			HashSet<string> drawn = period > 0 ? Zodiac345Store.DrawnZodiacs(period, year) : new HashSet<string>();
+			// ★ 只标特肖：最多 1 个 ★，6 个平码的生肖一律不标。
+			// （用户反馈：原来把 7 个球的生肖并成一组，几乎每个肖都被标上了。）
+			// 特肖换算不出来（开奖库里没这一期 / 特码异常）就不标星，绝不退化成“全体都标”。
+			HashSet<string> drawn = new HashSet<string>();
+			if (sx.Length > 0) drawn.Add(sx);
 
 			string title = period > 0
 				? "第" + QiText(e.Qi) + "期"
@@ -782,8 +787,8 @@ namespace QFApp.Pages
 		/// <summary>
 		/// 一行按逍遥版式标星：
 		///   存档里的「1次：鼠、牛、虎（3）」→「〖1次〗:★鼠,牛,虎,(3码)」
-		/// 次数、条目顺序、码数照原样；★ 只加在本期开奖开出的肖前面，紧贴该肖、不空格。
-		/// 不是统计行（期号 / 人数 / 校验那些）就只在出现开出的肖时补 ★，其余一个字不动。
+		/// 次数、条目顺序、码数照原样；★ 只加在本期特肖前面，紧贴该肖、不空格。
+		/// 不是统计行（期号 / 人数 / 校验那些）就只在出现特肖时补 ★，其余一个字不动。
 		/// </summary>
 		private static string Mark(string line, HashSet<string> drawn)
 		{
@@ -816,7 +821,7 @@ namespace QFApp.Pages
 			}
 		}
 
-		/// <summary>非统计行：只把开出的肖前面补 ★（不改变别的字符）。</summary>
+		/// <summary>非统计行：只把特肖前面补 ★（不改变别的字符、不影响任何计数）。</summary>
 		private static string MarkInline(string line, HashSet<string> drawn)
 		{
 			try
