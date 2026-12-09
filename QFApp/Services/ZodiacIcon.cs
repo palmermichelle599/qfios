@@ -9,6 +9,7 @@ using Microsoft.Maui.Controls.Shapes;
 namespace QFApp.Services;
 
 /// <summary>当年生肖的小图标：按年份自动换（2026 = 马、2027 = 羊 …），12 生肖都有会动的 GIF。
+/// 年份按农历算 —— 大年初一才换生肖，不是公历 1 月 1 日（见 ZodiacYear / SpringFestival）。
 /// 主页和统计页共用。</summary>
 public static class ZodiacIcon
 {
@@ -35,23 +36,72 @@ public static class ZodiacIcon
 		"zodiac_zhu.gif"     // 11 猪
 	};
 
-	/// <summary>0 基序号：子鼠=0 … 亥猪=11。</summary>
+	/// <summary>大年初一（公历）表：年份 → 月/日，2020~2040 精确到大年初一。
+	/// 和 Services\ZodiacCalendar.cs 里 WorkbenchPage 用的那张（只到 2031）是同一套春节数据，
+	/// 这里补到 2040；以后要延长只要往这张表加行。超出范围见 ZodiacYear 的近似规则。</summary>
+	private static readonly (int year, int month, int day)[] SpringFestival =
+	{
+		(2020, 1, 25), (2021, 2, 12), (2022, 2, 1), (2023, 1, 22), (2024, 2, 10),
+		(2025, 1, 29), (2026, 2, 17), (2027, 2, 6), (2028, 1, 26), (2029, 2, 13),
+		(2030, 2, 3), (2031, 1, 23), (2032, 2, 11), (2033, 1, 31), (2034, 2, 19),
+		(2035, 2, 8), (2036, 1, 28), (2037, 2, 15), (2038, 2, 4), (2039, 1, 24),
+		(2040, 2, 12)
+	};
+
+	/// <summary>0 基序号：子鼠=0 … 亥猪=11。年份→排名复用 MxyEngine 的干支年换算
+	/// （2020 鼠年 = 1），不在这里另算一套模运算。</summary>
 	public static int IndexOf(int year)
 	{
-		return (((year - 2020) % 12) + 12) % 12;
+		return MxyEngine.YearRank(year) - 1;
+	}
+
+	/// <summary>
+	/// 生肖年（农历）：大年初一才换生肖。
+	/// 日期早于当年春节 → 取 year-1（还在上一个生肖年），否则取 year。
+	/// 例：2027-01-20 还没过春节 → 返回 2026（马年）；2027-02-10 已在正月初五 → 返回 2027（羊年）。
+	/// 表覆盖 2020~2040；表外年份按 2 月 4 日近似（春节在 1/21~2/21 之间，2 月 4 日居中，
+	/// 误差最多 ±15 天，且只影响 2020 前 / 2040 后），需要精确时往 SpringFestival 补年份即可。
+	/// </summary>
+	public static int ZodiacYear(DateTime date)
+	{
+		int year = date.Year;
+		int month = 2, day = 4;   // 表外近似值
+		for (int i = 0; i < SpringFestival.Length; i++)
+		{
+			if (SpringFestival[i].year == year)
+			{
+				month = SpringFestival[i].month;
+				day = SpringFestival[i].day;
+				break;
+			}
+		}
+		bool afterCny = date.Month > month || (date.Month == month && date.Day >= day);
+		return afterCny ? year : year - 1;
+	}
+
+	/// <summary>某个日期属于哪个生肖（0 基下标）。GIF / emoji / 年名都走这里。</summary>
+	public static int IndexOf(DateTime date)
+	{
+		return IndexOf(ZodiacYear(date));
 	}
 
 	public static string NameOf(int year) { return Names[IndexOf(year)]; }
 	public static string EmojiOf(int year) { return Emojis[IndexOf(year)]; }
 
 	/// <summary>该年份生肖对应的动态图文件名（2026 马年→zodiac_ma.gif，2027 羊年→zodiac_yang.gif…）。
-	/// 年份换算复用 IndexOf/当前年份逻辑，不是写死某一张；查不到就返回 null，调用方回退 emoji。</summary>
+	/// 年份换算复用 IndexOf/当前生肖年逻辑，不是写死某一张；查不到就返回 null，调用方回退 emoji。</summary>
 	public static string GifOf(int year)
 	{
 		int index = IndexOf(year);
 		if (index < 0 || index >= GifFiles.Length) return null;
 		string file = GifFiles[index];
 		return string.IsNullOrEmpty(file) ? null : file;
+	}
+
+	/// <summary>按某个日期取动态图：先过大年初一换成生肖年（2027-01-20 仍是马，2027-02-06 起才羊）。</summary>
+	public static string GifOf(DateTime date)
+	{
+		return GifOf(ZodiacYear(date));
 	}
 
 	/// <summary>生肖 emoji 标签：GIF 缺席 / 播放失败时用它顶替，保证图标不会空白。</summary>
@@ -103,6 +153,12 @@ public static class ZodiacIcon
 		return b;
 	}
 
+	/// <summary>按某个日期取徽标：日期先过大年初一换成生肖年（2027-01-20 仍是马，2027-02-06 起才羊）。</summary>
+	public static View Badge(DateTime date, Color back, double size = 48)
+	{
+		return Badge(ZodiacYear(date), back, size);
+	}
+
 	/// <summary>🐎 马年 这样的小标签。整体靠右（放在 Grid 的 Auto 列里即可贴右边缘）。</summary>
 	public static View Chip(int year, Color back, Color fore, double size = 48)
 	{
@@ -123,21 +179,54 @@ public static class ZodiacIcon
 		return h;
 	}
 
-	/// <summary>按当前开奖库最新一期的年份。</summary>
+	/// <summary>按某个日期取「GIF + 马年」标签：同样按农历年判断。</summary>
+	public static View Chip(DateTime date, Color back, Color fore, double size = 48)
+	{
+		return Chip(ZodiacYear(date), back, fore, size);
+	}
+
+	/// <summary>
+	/// 当期生肖年（不是公历年！）。来源优先级：
+	/// 1) 开奖库最新一期的开奖日期 → 用 ZodiacYear 过大年初一表
+	///    （Draw 里只有 Date，没有「马年」这样的生肖字段，所以「以开奖期为准」就是认这一期的开奖日期，
+	///    而不是手机时钟，逍遥那边也是按期算的）；
+	/// 2) 开奖库没有可用日期 → 用本机当前时间过同一张春节表；
+	/// 3) 表外年份由 ZodiacYear 按 2 月 4 日近似。
+	/// 所以 2027 年 1 月（春节前）返回 2026 → 马年、zodiac_ma.gif；
+	/// 2027-02-06（大年初一）起返回 2027 → 羊年、zodiac_yang.gif。
+	/// </summary>
 	public static int CurrentYear()
 	{
+		DateTime drawDate;
+		if (TryCurrentDrawDate(out drawDate)) return ZodiacYear(drawDate);
+		return ZodiacYear(DateTime.Now);
+	}
+
+	/// <summary>本机公历年（确实要「公历年」而不是「生肖年」时才用）。</summary>
+	public static int CurrentGregorianYear()
+	{
+		return DateTime.Now.Year;
+	}
+
+	/// <summary>开奖库最新一期的开奖日期（格式 YYYY-MM-DD）；没有数据或解析不出返回 false。</summary>
+	private static bool TryCurrentDrawDate(out DateTime date)
+	{
+		date = DateTime.MinValue;
 		try
 		{
-			if (DrawStore.Rows != null && DrawStore.Rows.Count > 0)
-			{
-				string date = DrawStore.Rows[DrawStore.Rows.Count - 1].Date ?? "";
-				int y;
-				if (date.Length >= 4 && int.TryParse(date.Substring(0, 4), out y)) return y;
-			}
+			if (DrawStore.Rows == null || DrawStore.Rows.Count == 0) return false;
+			string s = (DrawStore.Rows[DrawStore.Rows.Count - 1].Date ?? "").Trim();
+			if (s.Length < 8) return false;
+			DateTime parsed;
+			// 记录文件是「YYYY-MM-DD 期号 …」；兼容紧凑写法 YYYYMMDD
+			if (DateTime.TryParse(s, out parsed)) { date = parsed; return true; }
+			if (s.Length >= 10 && DateTime.TryParse(s.Substring(0, 10), out parsed)) { date = parsed; return true; }
+			if (s.Length >= 8 && DateTime.TryParseExact(s.Substring(0, 8), "yyyyMMdd", null,
+				System.Globalization.DateTimeStyles.None, out parsed)) { date = parsed; return true; }
 		}
 		catch
 		{
 		}
-		return DateTime.Now.Year;
+		return false;
 	}
 }

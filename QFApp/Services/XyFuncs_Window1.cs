@@ -872,6 +872,14 @@ internal static class W1Kit
 			cur[i] = begin[i];
 		}
 
+		// 排障开关：只影响「公式清单的顺序」，不影响集合。
+		//   ""    原版：常数外层（1..mod-1），组合内层（下标从大到小）
+		//   "rev" ：同样嵌套，组合方向翻过来（从小到大）
+		//   "cin" ：组合外层，常数内层
+		string ord = Environment.GetEnvironmentVariable("QFAPP_POOLORDER") ?? "";
+		bool revCombo = ord == "rev" || ord == "cin";
+		bool constInner = ord == "cin";
+
 		List<int> consts = new List<int>();
 		if (d.P.UseNumber)
 		{
@@ -887,7 +895,7 @@ internal static class W1Kit
 		}
 
 		long guard = 0;
-		for (int ci = 0; ci < consts.Count; ci++)
+		List<int[]> combos = new List<int[]>();
 		{
 			for (int i = 0; i < k; i++) cur[i] = begin[i];
 			bool noFinish = true;
@@ -895,32 +903,29 @@ internal static class W1Kit
 			{
 				int[] items = new int[k];
 				for (int i = 0; i < k; i++) items[i] = act[cur[i]];
-				W1F f = new W1F();
-				f.Items = items;
-				f.Number = consts[ci];
-				f.Sort = d.P.Sort;
-				f.Type = d.P.Type;
-				XyProgress.Bump();   // 状态栏「正进行 N 次计算」
-				yield return f;
-
-				// 原版累加：从最后一位递减，越界则回起点并向高位借位
-				for (int c = k - 1; c >= 0; c--)
+				combos.Add(items);
+				NextCombo(cur, begin, end, ref noFinish);
+			}
+		}
+		if (revCombo) combos.Reverse();
+		if (constInner)
+		{
+			for (int i = 0; i < combos.Count; i++)
+			{
+				for (int ci = 0; ci < consts.Count; ci++)
 				{
-					cur[c]--;
-					if (cur[c] < end[c])
-					{
-						if (c > 0) cur[c] = begin[c];
-						else noFinish = false;
-					}
-					else
-					{
-						break;
-					}
+					yield return Rec(combos[i], consts[ci], d);
+					guard++;
+					if (guard > 30000000) yield break;
 				}
-				for (int c = 1; c < k; c++)
-				{
-					if (cur[c] >= cur[c - 1]) cur[c] = cur[c - 1] - 1;
-				}
+			}
+			yield break;
+		}
+		for (int ci = 0; ci < consts.Count; ci++)
+		{
+			for (int i = 0; i < combos.Count; i++)
+			{
+				yield return Rec(combos[i], consts[ci], d);
 				guard++;
 				// 原版组合枚举没有上限（特围一次查询 = 四项 × 48 常数 × 球序 ≈ 一千九百万条候选）。
 				// 这里原来卡在 120 万，直接把「通过」卡在 1 万条量级，分组每组只剩 255 条。
@@ -928,6 +933,41 @@ internal static class W1Kit
 			}
 		}
 	}
+
+	/// <summary>原版组合累加：从最后一位递减，越界则回起点并向高位借位（PoolFormulas 用）。</summary>
+	private static void NextCombo(int[] cur, int[] begin, int[] end, ref bool noFinish)
+	{
+		int k = cur.Length;
+		for (int c = k - 1; c >= 0; c--)
+		{
+			cur[c]--;
+			if (cur[c] < end[c])
+			{
+				if (c > 0) cur[c] = begin[c];
+				else noFinish = false;
+			}
+			else
+			{
+				break;
+			}
+		}
+		for (int c = 1; c < k; c++)
+		{
+			if (cur[c] >= cur[c - 1]) cur[c] = cur[c - 1] - 1;
+		}
+	}
+
+	private static W1F Rec(int[] items, int number, W1D d)
+	{
+		W1F f = new W1F();
+		f.Items = items;
+		f.Number = number;
+		f.Sort = d.P.Sort;
+		f.Type = d.P.Type;
+		XyProgress.Bump();
+		return f;
+	}
+
 
 	/// <summary>
 	/// 幸运同位 / 幸运妹妹同位 的两期取值统计 —— CalXy1XinyunTongweiQy 46420。
