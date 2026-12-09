@@ -258,10 +258,6 @@ public class HomePage : ContentPage
 		{
 			_ = Navigation.PushAsync(new Zodiac345Page());
 		}));
-		root.Children.Add(Row("🎯", "挑码", "挑出的号码 / 生肖存成记录（可增删改、查看）", delegate
-		{
-			_ = Navigation.PushAsync(new PickCodePage());
-		}));
 		root.Children.Add(Row("🔍", "公式查询", "窗口1 · X 期内命中 Y 期 / 级别挑选", delegate { Open("query"); }));
 		root.Children.Add(Row("📋", "公式验证", "窗口2 · 命中 / 连中 / 批量验证", delegate { _ = Navigation.PushAsync(new VerifyPage()); }));
 		root.Children.Add(Row("📚", "批量计算", "窗口3 · 16 功能批量 / 分公式", delegate { _ = Navigation.PushAsync(new BatchPage()); }));
