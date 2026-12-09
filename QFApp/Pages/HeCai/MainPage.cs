@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -32,6 +32,19 @@ public class MainPage : ContentPage
 
 	private CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
 
+	// 三种工具模式的入口按钮：原来藏在标题栏的「工具 » 挑码模式」下拉里，
+	// 用户看不到也懒得点，改成一进页面就平铺在顶部、横排三颗大按钮。
+	private static readonly ToolModeEnum[] ToolModeValues = new ToolModeEnum[3]
+	{
+		ToolModeEnum.挑码,
+		ToolModeEnum.统计器,
+		ToolModeEnum.筛选
+	};
+
+	private static readonly string[] ToolModeTexts = new string[3] { "挑码模式", "统计器模式", "筛选模式" };
+
+	private readonly Button[] toolModeButtons = new Button[3];
+
 	[GeneratedCode("Microsoft.Maui.Controls.SourceGen", "1.0.0.0")]
 	private ContentPage me;
 
@@ -61,6 +74,7 @@ public class MainPage : ContentPage
 	{
 		SingleInstance<ToolModeFactory>.Instance.ToolBox = toolBox;
 		reloadFroToolMode();
+		UpdateToolModeButtons();
 		((ObservableObject)SettingOption.Instance).PropertyChanged += Instance_PropertyChanged;
 	}
 
@@ -69,6 +83,7 @@ public class MainPage : ContentPage
 		if (e.PropertyName == "ToolMode")
 		{
 			reloadFroToolMode();
+			UpdateToolModeButtons();
 		}
 	}
 
@@ -84,6 +99,76 @@ public class MainPage : ContentPage
 		//IL_0010: Unknown result type (might be due to invalid IL or missing references)
 		ToolModeEnum toolMode = SettingOption.Instance.ToolMode;
 		SingleInstance<ToolModeFactory>.Instance.ShowTool(toolMode);
+	}
+
+	/// <summary>
+	/// 顶部「挑码模式 / 统计器模式 / 筛选模式」三颗平铺按钮。
+	/// 横排等分一行三个，每颗最小高度 44（实际 52），点了直接切模式，
+	/// 不再需要先展开「工具」下拉。
+	/// </summary>
+	private Grid CreateToolModeBar()
+	{
+		Grid bar = new Grid
+		{
+			Margin = new Thickness(10.0, 6.0, 10.0, 6.0),
+			ColumnSpacing = 8.0,
+			HorizontalOptions = LayoutOptions.Fill,
+			VerticalOptions = LayoutOptions.Center,
+			MaximumWidthRequest = 800.0
+		};
+		for (int i = 0; i < 3; i++)
+		{
+			bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+			ToolModeEnum mode = ToolModeValues[i];
+			Button button = new Button
+			{
+				Text = ToolModeTexts[i],
+				FontSize = 16.0,
+				FontAttributes = FontAttributes.Bold,
+				HeightRequest = 52.0,
+				MinimumHeightRequest = 44.0,
+				CornerRadius = 10,
+				BorderWidth = 1,
+				Padding = new Thickness(2.0, 0.0),
+				LineBreakMode = LineBreakMode.NoWrap,
+				HorizontalOptions = LayoutOptions.Fill,
+				VerticalOptions = LayoutOptions.Center
+			};
+			button.Clicked += (sender, args) => SelectToolMode(mode);
+			Grid.SetColumn(button, i);
+			bar.Children.Add(button);
+			toolModeButtons[i] = button;
+		}
+		UpdateToolModeButtons();
+		return bar;
+	}
+
+	private void SelectToolMode(ToolModeEnum mode)
+	{
+		if (SettingOption.Instance.ToolMode == mode)
+		{
+			UpdateToolModeButtons();
+			return;
+		}
+		SettingOption.Instance.ToolMode = mode;
+		UpdateToolModeButtons();
+	}
+
+	private void UpdateToolModeButtons()
+	{
+		ToolModeEnum current = SettingOption.Instance.ToolMode;
+		for (int i = 0; i < toolModeButtons.Length; i++)
+		{
+			Button button = toolModeButtons[i];
+			if (button == null)
+			{
+				continue;
+			}
+			bool selected = ToolModeValues[i] == current;
+			button.BackgroundColor = selected ? Colors.YellowGreen : Color.FromArgb("#2E2D2D");
+			button.TextColor = selected ? Colors.Black : Colors.White;
+			button.BorderColor = selected ? Colors.YellowGreen : Color.FromArgb("#5A5A5A");
+		}
 	}
 
 	private void TapGestureRecognizer_Tapped(object sender, TappedEventArgs e)
@@ -239,7 +324,6 @@ public class MainPage : ContentPage
 		OnIdiomExtension val2 = new OnIdiomExtension();
 		TapGestureRecognizer val3 = new TapGestureRecognizer();
 		Image val4 = new Image();
-		PickerToolMode val5 = new PickerToolMode();
 		PickerToolNumMode val6 = new PickerToolNumMode();
 		HorizontalStackLayout val7 = new HorizontalStackLayout();
 		MaterialExtension val8 = new MaterialExtension();
@@ -274,7 +358,6 @@ public class MainPage : ContentPage
 		((Element)val4).transientNamescope = (INameScope)(object)val25;
 		((Element)val3).transientNamescope = (INameScope)(object)val25;
 		((Element)val7).transientNamescope = (INameScope)(object)val25;
-		((Element)val5).transientNamescope = (INameScope)(object)val25;
 		((Element)val6).transientNamescope = (INameScope)(object)val25;
 		((Element)val13).transientNamescope = (INameScope)(object)val25;
 		((Element)val10).transientNamescope = (INameScope)(object)val25;
@@ -301,8 +384,9 @@ public class MainPage : ContentPage
 		((VisualElement)mainPage).Loaded += mainPage.ContentPage_Loaded;
 		((BindableObject)val).SetValue(BackButtonBehavior.IsVisibleProperty, (object)false);
 		((BindableObject)mainPage).SetValue(Shell.BackButtonBehaviorProperty, (object)val);
-		((BindableObject)val23).SetValue(Grid.RowDefinitionsProperty, (object)new RowDefinitionCollection(new RowDefinition[3]
+		((BindableObject)val23).SetValue(Grid.RowDefinitionsProperty, (object)new RowDefinitionCollection(new RowDefinition[4]
 		{
+			new RowDefinition(GridLength.Auto),
 			new RowDefinition(GridLength.Auto),
 			new RowDefinition(GridLength.Star),
 			new RowDefinition(GridLength.Auto)
@@ -335,7 +419,6 @@ public class MainPage : ContentPage
 		((BindableObject)val7).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.Center);
 		((BindableObject)val7).SetValue(View.MarginProperty, (object)new Thickness(10.0, 0.0, 0.0, 0.0));
 		((BindableObject)val7).SetValue(StackBase.SpacingProperty, (object)10.0);
-		((Layout)val7).Children.Add((IView)(object)val5);
 		((Layout)val7).Children.Add((IView)(object)val6);
 		((Layout)val14).Children.Add((IView)(object)val7);
 		((BindableObject)val13).SetValue(Grid.ColumnProperty, (object)2);
@@ -366,7 +449,10 @@ public class MainPage : ContentPage
 		((Layout)val13).Children.Add((IView)(object)val12);
 		((Layout)val14).Children.Add((IView)(object)val13);
 		((Layout)val23).Children.Add((IView)(object)val14);
-		((BindableObject)val16).SetValue(Grid.RowProperty, (object)1);
+		Grid toolModeBar = CreateToolModeBar();
+		((BindableObject)toolModeBar).SetValue(Grid.RowProperty, (object)1);
+		((Layout)val23).Children.Add((IView)(object)toolModeBar);
+		((BindableObject)val16).SetValue(Grid.RowProperty, (object)2);
 		val15.Default = "0,0,0,0";
 		val15.Desktop = "0,20,0,0";
 		XamlServiceProvider val29 = new XamlServiceProvider();
@@ -376,7 +462,7 @@ public class MainPage : ContentPage
 		((BindableObject)val16).SetValue(View.MarginProperty, (obj2 == null || !typeof(BindingBase).IsAssignableFrom(obj2.GetType())) ? ((object)(Thickness)obj2) : obj2);
 		((BindableObject)val16).SetValue(VisualElement.MaximumWidthRequestProperty, (object)800.0);
 		((Layout)val23).Children.Add((IView)(object)val16);
-		((BindableObject)val21).SetValue(Grid.RowProperty, (object)1);
+		((BindableObject)val21).SetValue(Grid.RowProperty, (object)2);
 		val17.Source = instance;
 		val17.Path = "ToolModeChanging";
 		XamlServiceProvider val30 = new XamlServiceProvider();
@@ -411,7 +497,7 @@ public class MainPage : ContentPage
 		((BindableObject)val20).SetValue(Label.FontSizeProperty, (object)16.0);
 		((Layout)val21).Children.Add((IView)(object)val20);
 		((Layout)val23).Children.Add((IView)(object)val21);
-		((BindableObject)val22).SetValue(Grid.RowProperty, (object)2);
+		((BindableObject)val22).SetValue(Grid.RowProperty, (object)3);
 		((Layout)val23).Children.Add((IView)(object)val22);
 		((Layout)val24).Children.Add((IView)(object)val23);
 		((BindableObject)mainPage).SetValue(ContentPage.ContentProperty, (object)val24);

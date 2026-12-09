@@ -168,6 +168,71 @@ public static class NativeLlama
 		return 0;
 	}
 
+	/// <summary>
+	/// n_ctx 下的 KV 缓存 + Metal 计算缓冲预算（MB，保守估算）。
+	/// llama.cpp 的 KV 是 2(K/V) × n_ctx × n_layer × n_kv_heads × head_dim × 2 字节，
+	/// 再加首次 decode 的图缓冲；小模型 GQA 下 512 上下文实测约 60~130 MB。
+	/// 这里统一按「每 128 上下文 32 MB」取整，宁可估大不估小。
+	/// </summary>
+	public static long KvBudgetMB(int nCtx = DefaultContextSize)
+	{
+		try
+		{
+			long ctx = nCtx > 0 ? nCtx : DefaultContextSize;
+			long mb = (ctx + 127) / 128 * 32;
+			return mb < 64 ? 64 : mb;
+		}
+		catch
+		{
+			return 128;
+		}
+	}
+
+	/// <summary>
+	/// 本地模型「内存体检」：模型文件大小 + n_ctx 512 的 KV/计算缓冲预算，
+	/// 超过「可用内存的 60%」就判定这台 iPhone 跑不动（加载/生成必被 jetsam 杀掉），
+	/// 直接拒绝，不尝试 qf_load。纯托管计算，不碰原生，页面上随便调。
+	/// </summary>
+	public static bool AdmitLocalModel(out string reason)
+	{
+		reason = "";
+		try
+		{
+			long modelMB = ModelSizeMB();
+			if (modelMB <= 0)
+			{
+				reason = "没有可用模型：models 目录里没有 >20MB 的 .gguf（去「📦 模型」下载或导入）。";
+				return false;
+			}
+			long kvMB = KvBudgetMB(DefaultContextSize);
+			long needMB = modelMB + kvMB;
+			long physMB = PhysicalMemoryMB();
+			long availMB = AvailableMemoryMB();
+			// GC 没给出可用内存（iOS/Mono 上常见 0）就按物理内存的 55% 估
+			if (availMB <= 0 && physMB > 0) availMB = physMB * 55 / 100;
+			string head = "模型太大，iPhone 内存不够，会闪退：模型 " + modelMB + " MB + n_ctx " + DefaultContextSize
+				+ " 的 KV/计算缓冲预算 " + kvMB + " MB = " + needMB + " MB，";
+			if (physMB > 0 && needMB > physMB * 60 / 100)
+			{
+				reason = head + "超过物理内存 " + physMB + " MB 的 60%。建议换 Qwen2.5-0.5B（约 400 MB）。";
+				return false;
+			}
+			if (availMB > 0 && needMB > availMB * 60 / 100)
+			{
+				reason = head + "超过当前可用内存 " + availMB + " MB 的 60%。建议换 Qwen2.5-0.5B（约 400 MB）。";
+				return false;
+			}
+			reason = "通过：模型 " + modelMB + " MB + KV/计算缓冲预算 " + kvMB + " MB = " + needMB
+				+ " MB，物理内存 " + physMB + " MB，可用内存 " + availMB + " MB";
+			return true;
+		}
+		catch (Exception ex)
+		{
+			reason = "内存体检失败：" + ex.GetType().Name + " " + ex.Message;
+			return false;
+		}
+	}
+
 	/// <summary>引擎已编入 + models 目录里有 >20MB 的 .gguf。纯托管判断，不碰原生。</summary>
 	public static bool IsAvailable
 	{
@@ -531,6 +596,14 @@ public static class NativeLlama
 	public static long PhysicalMemoryMB() => 0;
 
 	public static long AvailableMemoryMB() => 0;
+
+	public static long KvBudgetMB(int nCtx = DefaultContextSize) => 0;
+
+	public static bool AdmitLocalModel(out string reason)
+	{
+		reason = "本地推理引擎没有编进这个包（普通包），请装「本地引擎」版";
+		return false;
+	}
 
 	public static Task<bool> EnsureLoadedAsync(int nCtx = DefaultContextSize) => Task.FromResult(false);
 

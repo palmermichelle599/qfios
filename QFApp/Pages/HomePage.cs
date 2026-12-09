@@ -346,7 +346,7 @@ public class HomePage : ContentPage
 	{
 		_drawTitle.Text = "正在更新…";
 		bool changed = false;
-		try { changed = await DrawRepo.UpdateAsync(); }
+		try { changed = await DrawRepo.UpdateAsync(true); }
 		catch (Exception ex) { DrawRepo.LastFailText = "刷新开奖数据异常：" + ex.GetType().Name + " " + ex.Message; }
 		try { await DrawStore.ReloadLocalAsync(); } catch { }
 		FillDraws();

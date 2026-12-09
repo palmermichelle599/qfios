@@ -298,81 +298,51 @@ public static class DrawRepo
 		return changed;
 	}
 
-	public static async Task<bool> UpdateAsync()
+	/// <summary>本次操作是否把「离线」掰成了「在线」（用户明确点刷新/补齐时允许）。</summary>
+	public static bool OfflineSwitched;
+
+	/// <summary>
+	/// 联网更新当前彩种；有新数据返回 true。
+	/// forceOnline=true 时忽略离线模式（用户明确点了「刷新/抓取/补齐到最新」，那就是要联网）。
+	/// </summary>
+	public static async Task<bool> UpdateAsync(bool forceOnline = false)
 	{
 		DrawType t = Cur;
-		string text = null;
-		string src = "";
 		DrawData.LastError = "";
 		LastTried.Clear();
 		LastFailText = "";
+		OfflineSwitched = false;
 		// 每个源「为什么没成」的原因，失败时整段丢给界面
 		List<string> notes = new List<string>();
 
 		if (!AppMode.Online)
 		{
-			LastDetail = "离线模式：不联网更新，使用本地缓存/包内数据（在首页切到「在线」可更新）";
-			LastFailText = "离线模式，没有联网刷新。";
-			return false;
+			if (!forceOnline)
+			{
+				LastDetail = "离线模式：不联网更新，使用本地缓存/包内数据（在首页切到「在线」可更新）";
+				LastFailText = "离线模式，没有联网刷新。";
+				return false;
+			}
+			// 用户明确要拉数据 → 按在线处理并记住（不然下次自动更新还是被离线挡住）
+			AppMode.Online = true;
+			OfflineSwitched = true;
 		}
 
-		// 1) 直连源：网站原始文件，格式变了/网站挂了都只能现场转换
-		if (!string.IsNullOrEmpty(t.FetchUrl))
+		// 直连 → 直连(http) → 仓库 → 镜像，全部走同一个取数入口，失败原因逐条记下来
+		Pulled got = await PullFirstAsync(t, notes);
+		if (got == null || string.IsNullOrEmpty(got.Text))
 		{
-			DrawData.LastError = "";
-			string raw = (t.IsKl8 || t.IsCcPw) ? await DrawData.TryGetAsync(t.FetchUrl) : await DrawData.TryGetLatin1Async(t.FetchUrl);
-			LastTried.Add(t.FetchUrl);
-			if (!string.IsNullOrEmpty(raw))
-			{
-				text = Convert(t, raw);
-				if (!string.IsNullOrEmpty(text)) src = raw.Length + " 字节直连";
-				else notes.Add(t.FetchUrl + " → 拿到 " + raw.Length + " 字节，但解析不出开奖记录（源站格式变了？首行：" + FirstLine(raw) + "）");
-			}
-			else
-			{
-				notes.Add(t.FetchUrl + " → " + (string.IsNullOrEmpty(DrawData.LastError) ? "没有返回内容" : DrawData.LastError));
-			}
-		}
-
-		// 2) 仓库文件 + 3) 国内镜像（手机直连 GitHub 常常取不到，多给一条路）
-		if (string.IsNullOrEmpty(text) && !string.IsNullOrEmpty(t.Remote))
-		{
-			string[] cands = new[] { t.Remote, MirrorOf(t.Remote) };
-			for (int i = 0; i < cands.Length; i++)
-			{
-				string url = cands[i];
-				if (string.IsNullOrEmpty(url)) continue;
-				if (i > 0 && string.Equals(url, cands[0], StringComparison.OrdinalIgnoreCase)) continue;
-				DrawData.LastError = "";
-				string s = await DrawData.TryGetAsync(url);
-				LastTried.Add(url);
-				if (!string.IsNullOrEmpty(s) && s.Length > 1000)
-				{
-					text = s;
-					src = i == 0 ? "仓库文件" : "国内镜像";
-					break;
-				}
-				notes.Add(url + " → " + (string.IsNullOrEmpty(DrawData.LastError) ? "内容过短" : DrawData.LastError));
-			}
-		}
-		if (string.IsNullOrEmpty(text))
-		{
-			LastDetail = "更新失败：没有拿到可用的开奖数据";
+			LastDetail = "更新失败：" + SourceFailHead(notes);
 			LastFailText = BuildFailText(t, notes);
-			LogFail(t, notes);
+			LogEvent("[开奖更新失败] " + (t != null ? t.Name : ""), notes);
 			return false;
 		}
 
-		int lines = 0;
-		string latest = "?";
-		foreach (string line0 in text.Split('\n'))
-		{
-			string s = line0.Trim();
-			if (s.Length < 8) continue;
-			lines++;
-			latest = s;
-		}
-		LastDetail = src + " · " + lines + " 行 · 最新 " + latest.Substring(0, Math.Min(20, latest.Length));
+		string text = got.Text;
+		string src = got.Kind + "（" + got.Bytes + " 字节 · " + got.Rows.Count + " 期）";
+		Draw newestSrc = DrawStore.Latest(got.Rows);
+		LastDetail = (OfflineSwitched ? "已切到在线模式 · " : "") + src
+			+ " · 最新 " + (newestSrc != null ? newestSrc.Date + " 第" + newestSrc.Period + " 期" : "?");
 
 		string old = "";
 		try
@@ -415,7 +385,7 @@ public static class DrawRepo
 		{
 			LastDetail = "写缓存失败：" + ex.Message;
 			LastFailText = "写本地开奖记录失败：" + ex.Message + "\n文件：" + LocalPath(t) + "（已写入 XY\\崩溃日志.txt）";
-			LogFail(t, new List<string> { "写 " + LocalPath(t) + " 失败：" + ex.Message });
+			LogEvent("[开奖写盘失败] " + LocalPath(t), new List<string> { ex.GetType().Name + " " + ex.Message });
 			return false;
 		}
 	}
@@ -448,14 +418,6 @@ public static class DrawRepo
 		return null;
 	}
 
-	/// <summary>仓库文件的国内镜像（手机直连 GitHub 常失败）。</summary>
-	private static string MirrorOf(string url)
-	{
-		if (string.IsNullOrEmpty(url)) return "";
-		if (url.IndexOf("ghproxy", StringComparison.OrdinalIgnoreCase) >= 0) return "";
-		return "https://ghproxy.net/" + url;
-	}
-
 	private static string FirstLine(string text)
 	{
 		try
@@ -473,24 +435,21 @@ public static class DrawRepo
 		return "";
 	}
 
-	/// <summary>失败说明（人话 + 具体地址），历史页顶部红字直接显示这一段。</summary>
+	/// <summary>失败说明（人话 + 具体地址 + 每条为什么没成），历史页顶部红字直接显示这一段。</summary>
 	private static string BuildFailText(DrawType t, List<string> notes)
 	{
 		System.Text.StringBuilder sb = new System.Text.StringBuilder();
-		sb.Append("刷新开奖数据失败（").Append(t.Name).Append("）：");
+		sb.Append("刷新开奖数据失败（").Append(t != null ? t.Name : "?").Append("）：");
 		if (notes == null || notes.Count == 0)
 		{
 			sb.Append("这个彩种没有配置数据源。");
 		}
 		else
 		{
-			sb.Append("\n").Append(notes[0]);
-			for (int i = 1; i < notes.Count; i++) sb.Append("\n").Append(notes[i]);
-		}
-		sb.Append("\n尝试的地址：");
-		if (LastTried.Count == 0) sb.Append("（无）");
-		else
-		{
+			// 一句结论，再逐条列原因：直连/镜像都试过了
+			sb.Append(SourceFailHead(notes));
+			for (int i = 0; i < notes.Count; i++) sb.Append("\n").Append(notes[i]);
+			sb.Append("\n已试地址：");
 			for (int i = 0; i < LastTried.Count; i++)
 			{
 				if (i > 0) sb.Append(" ；");
@@ -501,13 +460,23 @@ public static class DrawRepo
 		return sb.ToString();
 	}
 
-	/// <summary>把失败原因追加到 XY\崩溃日志.txt（同一个原因 10 分钟内只记一次，避免每分钟刷新刷屏）。</summary>
-	private static void LogFail(DrawType t, List<string> notes)
+	/// <summary>一句话结论：到底是「连不上」还是「连上了但解析不出来」。</summary>
+	private static string SourceFailHead(List<string> notes)
+	{
+		if (!LastPullGotBytes) return "源站不可达，已试：直连/镜像，均失败";
+		return "源站能连上，但拿到内容解析不出开奖记录";
+	}
+
+	/// <summary>
+	/// 往 XY\崩溃日志.txt 追加一条（抓取/补齐的成功和失败都记）。
+	/// 同样内容 10 分钟内只记一次，避免每分钟自动刷新把日志刷爆。
+	/// </summary>
+	private static void LogEvent(string title, List<string> lines)
 	{
 		try
 		{
-			string first = (notes != null && notes.Count > 0) ? notes[0] : "";
-			string key = (t != null ? t.Name : "") + "|" + first;
+			string first = (lines != null && lines.Count > 0) ? lines[0] : "";
+			string key = title + "|" + first;
 			DateTime now = DateTime.Now;
 			if (key == _lastLogKey && (now - _lastLogAt).TotalMinutes < 10) return;
 			_lastLogKey = key;
@@ -516,13 +485,12 @@ public static class DrawRepo
 			XyDirs.Ensure();
 			string path = Path.Combine(XyDirs.Root, "崩溃日志.txt");
 			System.Text.StringBuilder sb = new System.Text.StringBuilder();
-			sb.Append(now.ToString("yyyy-MM-dd HH:mm:ss")).Append("  [开奖更新失败] ")
-			  .Append(t != null ? t.Name : "").Append("\r\n");
-			if (notes != null)
+			sb.Append(now.ToString("yyyy-MM-dd HH:mm:ss")).Append("  ").Append(title).Append("\r\n");
+			if (lines != null)
 			{
-				foreach (string n in notes) sb.Append("    ").Append(n).Append("\r\n");
+				foreach (string n in lines) sb.Append("    ").Append(n).Append("\r\n");
 			}
-			sb.Append("    尝试地址：").Append(LastTried.Count == 0 ? "（无）" : string.Join(" ; ", LastTried.ToArray())).Append("\r\n\r\n");
+			sb.Append("    已试地址：").Append(LastTried.Count == 0 ? "（无）" : string.Join(" ; ", LastTried.ToArray())).Append("\r\n\r\n");
 			File.AppendAllText(path, sb.ToString());
 		}
 		catch
@@ -530,9 +498,152 @@ public static class DrawRepo
 		}
 	}
 
-	// ---------- 按需抓单期（历史页「填期号 → 抓取」用） ----------
+	// ---------- 取数管线：直连 → 直连(http) → 仓库 → 国内镜像 ----------
 
-	/// <summary>抓一期开奖的结果。</summary>
+	/// <summary>一个候选地址。</summary>
+	private sealed class Candidate
+	{
+		public string Url = "";
+		public string Kind = "";        // 直连 / 直连(http) / 仓库 / 镜像
+		public bool Latin1;             // 网站原始文件是 GBK，按字节取再逐字节解码
+		public bool NeedConvert;        // 原始 CSV / JSON 需要转换成记录格式
+		public int TimeoutMs = 15000;   // 单个地址最多等这么久，否则手机上一个卡死整页转圈
+	}
+
+	/// <summary>拉回来并解析好的一份记录。</summary>
+	private sealed class Pulled
+	{
+		public List<Draw> Rows = new List<Draw>();
+		public string Text = "";
+		public string Url = "";
+		public string Kind = "";
+		public int Bytes;
+	}
+
+	/// <summary>本次取数是否有任何一个地址真的返回了内容（区分「连不上」和「连上了解析不出」）。</summary>
+	private static bool LastPullGotBytes;
+
+	/// <summary>取数过程中的进度文字（界面可显示「正在试 镜像（3/5）…」）。</summary>
+	public static string PullProgress = "";
+	public static Action<string> PullProgressSink;
+
+	/// <summary>候选地址：直连 https → 直连 http → 仓库 → 国内镜像（多个口子）。</summary>
+	private static List<Candidate> BuildCandidates(DrawType t)
+	{
+		List<Candidate> list = new List<Candidate>();
+		if (t == null) return list;
+		if (!string.IsNullOrEmpty(t.FetchUrl))
+		{
+			bool json = t.IsKl8 || t.IsCcPw;
+			list.Add(new Candidate { Url = t.FetchUrl, Kind = "直连", Latin1 = !json, NeedConvert = true, TimeoutMs = 20000 });
+			// 同一份数据再走 http 试一次：iOS 的 ATS 只约束 NSURLSession，SocketsHttpHandler 走裸 socket
+			if (t.FetchUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+			{
+				list.Add(new Candidate { Url = "http://" + t.FetchUrl.Substring(8), Kind = "直连(http)", Latin1 = !json, NeedConvert = true, TimeoutMs = 15000 });
+			}
+		}
+		if (!string.IsNullOrEmpty(t.Remote))
+		{
+			list.Add(new Candidate { Url = t.Remote, Kind = "仓库", Latin1 = false, NeedConvert = false, TimeoutMs = 15000 });
+			foreach (string m in MirrorsOf(t.Remote))
+			{
+				list.Add(new Candidate { Url = m, Kind = "镜像", Latin1 = false, NeedConvert = false, TimeoutMs = 15000 });
+			}
+		}
+		return list;
+	}
+
+	/// <summary>
+	/// 国内加速镜像（手机直连 GitHub 常被墙，多给几个口子，每个都会试）。
+	/// 实测可用：jsDelivr（cdn/fastly 都能取到仓库文件）、ghfast.top；
+	/// ghproxy.net 现在返回 502、ghproxy.cc / raw.gitmirror.com 已解析不到，所以不再用它们。
+	/// </summary>
+	private static string[] MirrorsOf(string url)
+	{
+		List<string> list = new List<string>();
+		if (string.IsNullOrEmpty(url)) return list.ToArray();
+		const string raw = "https://raw.githubusercontent.com/";
+		if (url.StartsWith(raw, StringComparison.OrdinalIgnoreCase))
+		{
+			string[] seg = url.Substring(raw.Length).Split('/');
+			if (seg.Length >= 4)
+			{
+				string path = string.Join("/", seg, 3, seg.Length - 3);
+				string gh = seg[0] + "/" + seg[1] + "@" + seg[2] + "/" + path;
+				list.Add("https://cdn.jsdelivr.net/gh/" + gh);
+				list.Add("https://fastly.jsdelivr.net/gh/" + gh);
+			}
+		}
+		list.Add("https://ghfast.top/" + url);
+		return list.ToArray();
+	}
+
+	/// <summary>取一个地址，最多等 timeoutMs（超时就算这个地址失败，继续下一个）。</summary>
+	private static async Task<string> FetchRawAsync(string url, bool latin1, int timeoutMs)
+	{
+		try
+		{
+			Task<string> job = latin1 ? DrawData.TryGetLatin1Async(url) : DrawData.TryGetAsync(url);
+			Task done = await Task.WhenAny(job, Task.Delay(timeoutMs));
+			if (done != job)
+			{
+				DrawData.LastError = "超过 " + (timeoutMs / 1000) + " 秒没响应（网络被墙/源站卡住）";
+				return null;
+			}
+			return await job;
+		}
+		catch (Exception ex)
+		{
+			DrawData.LastError = ex.GetType().Name + " " + ex.Message;
+			return null;
+		}
+	}
+
+	/// <summary>按候选顺序挨个试，第一个拿到可用记录的返回；全失败返回 null，原因写进 notes。</summary>
+	private static async Task<Pulled> PullFirstAsync(DrawType t, List<string> notes)
+	{
+		LastPullGotBytes = false;
+		List<Candidate> cands = BuildCandidates(t);
+		for (int i = 0; i < cands.Count; i++)
+		{
+			Candidate c = cands[i];
+			DrawData.LastError = "";
+			LastTried.Add(c.Kind + " " + c.Url);
+			PullProgress = "正在试 " + c.Kind + "（" + (i + 1) + "/" + cands.Count + "）…";
+			if (PullProgressSink != null) { try { PullProgressSink(PullProgress); } catch { } }
+
+			string raw = await FetchRawAsync(c.Url, c.Latin1, c.TimeoutMs);
+			if (string.IsNullOrEmpty(raw))
+			{
+				notes.Add(c.Kind + " " + c.Url + " → " + (string.IsNullOrEmpty(DrawData.LastError) ? "没有返回内容" : DrawData.LastError));
+				continue;
+			}
+			LastPullGotBytes = true;
+			string text = c.NeedConvert ? Convert(t, raw) : raw;
+			List<Draw> rows = string.IsNullOrEmpty(text) ? new List<Draw>() : DrawStore.Parse(text);
+			if (rows.Count == 0) rows = DrawStore.Parse(raw);      // 兜底：Digits 解析器能吃 {0341期}/★04
+			if (rows.Count == 0)
+			{
+				notes.Add(c.Kind + " " + c.Url + " → 拿到 " + raw.Length + " 字节，但解析不出开奖记录（源站格式变了？首行：" + FirstLine(raw) + "）");
+				continue;
+			}
+			Pulled p = new Pulled();
+			p.Rows = rows;
+			p.Text = DrawStore.ToText(rows);
+			p.Url = c.Url;
+			p.Kind = c.Kind;
+			p.Bytes = raw.Length;
+			LastFetchSource = c.Url;
+			PullProgress = "取数成功：" + c.Kind + " · " + rows.Count + " 期";
+			if (PullProgressSink != null) { try { PullProgressSink(PullProgress); } catch { } }
+			return p;
+		}
+		return null;
+	}
+
+	// ---------- 按需抓单期 / 补齐到最新 ----------
+
+	/// <summary>抓取、补齐的结果。</summary>
 	public sealed class FetchResult
 	{
 		public bool Ok;
@@ -545,18 +656,119 @@ public static class DrawRepo
 	public static string LastFetchSource = "";
 
 	/// <summary>
-	/// 按（年份, 期号）去开奖源抓那一期：源站没有「单期查询」接口，只能把整份记录拉回来再筛。
-	/// 年份必须一起比，否则会抓到往年同号的 342 期。
-	/// 抓到了就 DrawStore.SaveDrawAsync 落盘（XY\开奖数据\xxx记录.txt），下次打开还在；
-	/// 抓不到返回失败原因，绝不伪造数据。
+	/// 「补齐到最新」：一次把源站整份记录拉回来，从本地最新那期往后逐期写进开奖库。
+	/// progress 每写一期回调一次（界面显示「已补到第 N 期」）；绝不伪造没抓到的期次。
 	/// </summary>
-	public static async Task<FetchResult> FetchPeriodAsync(int period, int year)
+	public static async Task<FetchResult> FillToLatestAsync(Action<string> progress)
 	{
 		FetchResult r = new FetchResult();
 		DrawType t = Cur;
 		LastTried.Clear();
 		LastFailText = "";
 		LastFetchSource = "";
+		OfflineSwitched = false;
+		PullProgressSink = progress;
+		List<string> notes = new List<string>();
+
+		try
+		{
+			if (!AppMode.Online)
+			{
+				AppMode.Online = true;      // 用户明确点了「补齐到最新」→ 按在线处理并记住
+				OfflineSwitched = true;
+			}
+
+			Pulled got = null;
+			try
+			{
+				got = await PullFirstAsync(t, notes);
+			}
+			catch (Exception ex)
+			{
+				notes.Add("拉取异常：" + ex.GetType().Name + " " + ex.Message);
+			}
+			if (got == null || got.Rows == null || got.Rows.Count == 0)
+			{
+				r.Message = BuildFailText(t, notes);
+				LastFailText = r.Message;
+				LogEvent("[开奖补齐失败] " + (t != null ? t.Name : ""), notes);
+				return r;
+			}
+
+			await DrawStore.LoadAsync(true);
+			Draw localLast = DrawStore.Latest(DrawStore.Rows);
+			int off = t != null ? t.PeriodOffset : 0;
+
+			// 源站里比本地新的那些期，按日期升序逐期写
+			List<Draw> newer = new List<Draw>();
+			foreach (Draw d in got.Rows)
+			{
+				if (d == null || string.IsNullOrEmpty(d.Date)) continue;
+				if (localLast != null && CompareRow(d, localLast) <= 0) continue;
+				newer.Add(d);
+			}
+			newer.Sort(CompareRow);
+
+			if (newer.Count == 0)
+			{
+				r.Ok = true;
+				r.Message = "本地开奖库已经是最新（第 " + (localLast != null ? localLast.Period + off : 0) + " 期），来源：" + got.Kind;
+				LastFailText = "";
+				LogEvent("[开奖补齐] 已是最新", new List<string> { r.Message, "来源：" + got.Url });
+				return r;
+			}
+
+			if (progress != null)
+			{
+				try { progress("源站最新第 " + (newer[newer.Count - 1].Period + off) + " 期，开始逐期写入（共 " + newer.Count + " 期）…"); } catch { }
+			}
+
+			int done = 0;
+			int bad = 0;
+			foreach (Draw d in newer)
+			{
+				bool saved = false;
+				try { saved = await DrawStore.SaveDrawAsync(d); } catch { saved = false; }
+				if (saved) done++; else bad++;
+				if (progress != null)
+				{
+					try { progress("已补到第 " + (d.Period + off) + " 期（" + (done + bad) + "/" + newer.Count + "）"); } catch { }
+				}
+			}
+
+			await DrawStore.LoadAsync(true);
+			Draw now = DrawStore.Latest(DrawStore.Rows);
+			int nowPeriod = now != null ? now.Period + off : 0;
+			r.Ok = done > 0;
+			r.Message = (r.Ok ? "已补到第 " + nowPeriod + " 期" : "补齐失败：一期都没写进开奖库")
+				+ "（本次新增 " + done + " 期" + (bad > 0 ? "，" + bad + " 期写盘失败" : "") + "，来源：" + got.Kind + "）"
+				+ (OfflineSwitched ? "　·　已从离线切到在线" : "");
+			List<string> log = new List<string>();
+			log.Add("来源：" + got.Url);
+			log.Add("本地原最新：" + (localLast != null ? localLast.Date + " 第" + (localLast.Period + off) + "期" : "无"));
+			log.Add("本次新增 " + done + " 期，写盘失败 " + bad + " 期，现在补到第 " + nowPeriod + " 期");
+			LogEvent("[开奖补齐" + (r.Ok ? "" : "失败") + "] " + (t != null ? t.Name : ""), log);
+			LastFailText = r.Ok ? "" : r.Message;
+			return r;
+		}
+		finally
+		{
+			PullProgressSink = null;
+		}
+	}
+
+	/// <summary>
+	/// 按（年份, 期号）去开奖源抓那一期：源站没有「单期查询」接口，只能把整份记录拉回来再筛。
+	/// 年份必须一起比，否则会抓到往年同号的 342 期。抓到就写盘，抓不到如实报，绝不伪造数据。
+	/// </summary>
+	public static async Task<FetchResult> FetchPeriodAsync(int period, int year, bool forceOnline = false)
+	{
+		FetchResult r = new FetchResult();
+		DrawType t = Cur;
+		LastTried.Clear();
+		LastFailText = "";
+		LastFetchSource = "";
+		OfflineSwitched = false;
 
 		if (period <= 0 || period > 999)
 		{
@@ -566,38 +778,39 @@ public static class DrawRepo
 		}
 		if (!AppMode.Online)
 		{
-			r.Message = "现在是离线模式，抓不了。回首页切到「在线」再试。";
-			LastFailText = r.Message;
-			return r;
+			if (!forceOnline)
+			{
+				r.Message = "现在是离线模式，抓不了。点「补齐到最新」会自动切回在线。";
+				LastFailText = r.Message;
+				LogEvent("[开奖抓取未执行] 离线模式", new List<string> { r.Message });
+				return r;
+			}
+			AppMode.Online = true;
+			OfflineSwitched = true;
 		}
 
 		List<string> notes = new List<string>();
-		List<Draw> rows = null;
+		Pulled got = null;
 		try
 		{
-			rows = await PullRowsAsync(t, notes);
+			got = await PullFirstAsync(t, notes);
 		}
 		catch (Exception ex)
 		{
 			notes.Add("拉取异常：" + ex.GetType().Name + " " + ex.Message);
 		}
 
-		if (rows == null || rows.Count == 0)
+		if (got == null || got.Rows == null || got.Rows.Count == 0)
 		{
-			System.Text.StringBuilder sb = new System.Text.StringBuilder();
-			sb.Append("抓取失败：没有任何数据源返回开奖记录。");
-			foreach (string n in notes) sb.Append("\n").Append(n);
-			sb.Append("\n尝试的地址：").Append(LastTried.Count == 0 ? "（无）" : string.Join(" ；", LastTried.ToArray()));
-			sb.Append("\n明细已写入 XY\\崩溃日志.txt");
-			r.Message = sb.ToString();
+			r.Message = BuildFailText(t, notes);
 			LastFailText = r.Message;
-			LogFail(t, notes);
+			LogEvent("[开奖抓取失败] " + (t != null ? t.Name : "") + " 第" + period + "期", notes);
 			return r;
 		}
 
 		int off = t != null ? t.PeriodOffset : 0;
 		Draw hit = null;
-		foreach (Draw d in rows)
+		foreach (Draw d in got.Rows)
 		{
 			if (d == null) continue;
 			if (DrawYearOf(d) != year) continue;          // 年份必须对，否则会拿到去年同号的期
@@ -606,21 +819,21 @@ public static class DrawRepo
 			break;
 		}
 
-		Draw newest = DrawStore.Latest(rows);
+		Draw newest = DrawStore.Latest(got.Rows);
 		if (hit == null)
 		{
 			// 源站自己都没有这一期 —— 如实说，绝不编一条填进去
 			System.Text.StringBuilder sb = new System.Text.StringBuilder();
-			sb.Append("源站没有 ").Append(year).Append(" 年第 ").Append(period).Append(" 期（解析出 ").Append(rows.Count).Append(" 期记录");
+			sb.Append("源站没有 ").Append(year).Append(" 年第 ").Append(period).Append(" 期（解析出 ").Append(got.Rows.Count).Append(" 期记录");
 			if (newest != null)
 				sb.Append("，最新是 ").Append(newest.Date).Append(" 第 ").Append(newest.Period + off).Append(" 期");
 			sb.Append("）。");
-			sb.Append("\n来源：").Append(string.IsNullOrEmpty(LastFetchSource) ? "?" : LastFetchSource);
-			sb.Append("\n等源站出了这一期再抓；明细已写入 XY\\崩溃日志.txt");
+			sb.Append("\n来源：").Append(string.IsNullOrEmpty(got.Url) ? "?" : got.Url);
+			sb.Append("\n等源站出了这一期再点「补齐到最新」；明细已写入 XY\\崩溃日志.txt");
 			r.Message = sb.ToString();
 			LastFailText = r.Message;
-			List<string> n2 = new List<string> { "源站没有 " + year + " 年第 " + period + " 期（共 " + rows.Count + " 期，最新 " + (newest != null ? newest.Date + " 第" + (newest.Period + off) : "?") + " 期）" };
-			LogFail(t, n2);
+			LogEvent("[开奖抓取失败] 源站没有该期",
+				new List<string> { "要抓：" + year + " 年第" + period + "期", "源站最新：" + (newest != null ? newest.Date + " 第" + (newest.Period + off) : "?") + "，共 " + got.Rows.Count + " 期", "来源：" + got.Url });
 			return r;
 		}
 
@@ -629,9 +842,19 @@ public static class DrawRepo
 		r.Draw = hit;
 		r.Message = "已抓到 " + DrawYearOf(hit) + " 年第 " + (hit.Period + off) + " 期（" + hit.Date + "）："
 			+ BallText(hit)
-			+ (saved ? "　已写入开奖库" : "　（写入开奖库失败，重启后可能丢）");
+			+ (saved ? "　已写入开奖库" : "　（写入开奖库失败，重启后可能丢）")
+			+ (OfflineSwitched ? "　·　已从离线切到在线" : "");
+		LogEvent("[开奖抓取成功] " + (t != null ? t.Name : ""), new List<string> { r.Message, "来源：" + got.Url, "写入：" + (saved ? "成功" : "失败") });
 		if (!saved) LastFailText = "抓到了第 " + (hit.Period + off) + " 期，但写本地开奖记录失败（XY\\开奖数据 目录不可写？）";
 		return r;
+	}
+
+	/// <summary>比较两期的先后：先比开奖日期，再比期号。</summary>
+	private static int CompareRow(Draw a, Draw b)
+	{
+		int c = string.CompareOrdinal(a.Date ?? "", b.Date ?? "");
+		if (c != 0) return c;
+		return a.Period.CompareTo(b.Period);
 	}
 
 	/// <summary>把 7 个号码排成「01 02 03 04 05 06 + 07」，历史页确认用。</summary>
@@ -667,55 +890,5 @@ public static class DrawRepo
 		}
 		if (y < 1900 || y > 3000) y = DateTime.Now.Year;
 		return y;
-	}
-
-	/// <summary>
-	/// 逐个数据源把整份开奖记录拉回来并解析成 Draw 列表（第一个成功的就返回）。
-	/// 顺序：直连源（需转换）→ 仓库文件 → 国内镜像。
-	/// </summary>
-	private static async Task<List<Draw>> PullRowsAsync(DrawType t, List<string> notes)
-	{
-		List<string> urls = new List<string>();
-		List<bool> convert = new List<bool>();
-		if (!string.IsNullOrEmpty(t.FetchUrl))
-		{
-			urls.Add(t.FetchUrl);
-			convert.Add(true);
-		}
-		if (!string.IsNullOrEmpty(t.Remote))
-		{
-			urls.Add(t.Remote);
-			convert.Add(false);
-			string mirror = MirrorOf(t.Remote);
-			if (!string.IsNullOrEmpty(mirror))
-			{
-				urls.Add(mirror);
-				convert.Add(false);
-			}
-		}
-		for (int i = 0; i < urls.Count; i++)
-		{
-			string url = urls[i];
-			DrawData.LastError = "";
-			LastTried.Add(url);
-			string raw;
-			if (convert[i]) raw = (t.IsKl8 || t.IsCcPw) ? await DrawData.TryGetAsync(url) : await DrawData.TryGetLatin1Async(url);
-			else raw = await DrawData.TryGetAsync(url);
-			if (string.IsNullOrEmpty(raw))
-			{
-				notes.Add(url + " → " + (string.IsNullOrEmpty(DrawData.LastError) ? "没有返回内容" : DrawData.LastError));
-				continue;
-			}
-			string text = convert[i] ? Convert(t, raw) : raw;
-			List<Draw> rows = string.IsNullOrEmpty(text) ? new List<Draw>() : DrawStore.Parse(text);
-			if (rows.Count == 0)
-			{
-				notes.Add(url + " → 拿到 " + raw.Length + " 字节，但解析不出开奖记录（源站格式变了？首行：" + FirstLine(raw) + "）");
-				continue;
-			}
-			LastFetchSource = url;
-			return rows;
-		}
-		return null;
 	}
 }

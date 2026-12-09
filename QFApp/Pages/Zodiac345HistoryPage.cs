@@ -60,6 +60,8 @@ namespace QFApp.Pages
 		private string _periodText = "";
 		private Button _fetchBtn;
 		private Button _latestBtn;
+		private Button _fillBtn;
+		private Label _localLatestLabel;
 		private Label _fetchLabel;
 		private Label _hintLabel;
 		private Label _refreshLabel;
@@ -111,7 +113,7 @@ namespace QFApp.Pages
 			bool changed = false;
 			try
 			{
-				changed = await DrawRepo.UpdateAsync();
+				changed = await DrawRepo.UpdateAsync(true);
 			}
 			catch (Exception ex)
 			{
@@ -142,7 +144,7 @@ namespace QFApp.Pages
 			DrawRepo.FetchResult r;
 			try
 			{
-				r = await DrawRepo.FetchPeriodAsync(period, year);
+				r = await DrawRepo.FetchPeriodAsync(period, year, true);
 			}
 			catch (Exception ex)
 			{
@@ -174,7 +176,7 @@ namespace QFApp.Pages
 			bool changed = false;
 			try
 			{
-				changed = await DrawRepo.UpdateAsync();
+				changed = await DrawRepo.UpdateAsync(true);
 			}
 			catch (Exception ex)
 			{
@@ -215,7 +217,7 @@ namespace QFApp.Pages
 						if (DateTime.Now.Hour * 60 + DateTime.Now.Minute < sh * 60 + sm) return;   // 各彩种开奖时间之后才补星
 
 						bool missing = MissingCount() > 0;
-						bool changed = await DrawRepo.UpdateAsync();
+						bool changed = await DrawRepo.UpdateAsync();   // 定时补星尊重离线模式
 						await DrawStore.LoadAsync(true);
 						if (changed || missing)
 						{
@@ -255,6 +257,7 @@ namespace QFApp.Pages
 		{
 			VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(12, 6, 12, 20) };
 			root.Children.Add(BuildHead());
+			root.Children.Add(BuildStatusRow());
 			root.Children.Add(BuildFetchRow());
 
 			// 抓取结果（成功绿字 / 失败红字）
@@ -360,6 +363,79 @@ namespace QFApp.Pages
 			return head;
 		}
 
+		/// <summary>
+		/// 「本地开奖库最新第 N 期」+ 显眼的「补齐到最新」按钮：一眼看出库里有多旧，一键补到最新。
+		/// </summary>
+		private View BuildStatusRow()
+		{
+			Grid g = new Grid { ColumnSpacing = 8 };
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+			_localLatestLabel = new Label
+			{
+				Text = "本地开奖库最新第 ? 期",
+				FontSize = FontTitle,
+				FontAttributes = FontAttributes.Bold,
+				TextColor = TitleColor,
+				LineBreakMode = LineBreakMode.WordWrap,
+				VerticalOptions = LayoutOptions.Center
+			};
+			g.Add(_localLatestLabel, 0, 0);
+
+			_fillBtn = new Button
+			{
+				Text = "补齐到最新",
+				FontSize = 13,
+				FontAttributes = FontAttributes.Bold,
+				HeightRequest = 40,
+				Padding = new Thickness(16, 0),
+				CornerRadius = 9,
+				BackgroundColor = Color.FromArgb("#E5533D"),
+				TextColor = Colors.White
+			};
+			_fillBtn.Clicked += async delegate { await FillToLatestAsync(); };
+			g.Add(_fillBtn, 1, 0);
+			return g;
+		}
+
+		/// <summary>
+		/// 一键补齐：从源站把整份记录拉回来，从本地最新那期往后逐期写进开奖库，
+		/// 进度显示在框下面（「已补到第 335 期（7/14）」），补完 342 的卡片立刻带 ★。
+		/// </summary>
+		private async System.Threading.Tasks.Task FillToLatestAsync()
+		{
+			SetBusy(true, false);
+			ShowFetch("正在连接开奖源…", false);
+			DrawRepo.FetchResult r;
+			try
+			{
+				r = await DrawRepo.FillToLatestAsync(delegate (string s)
+				{
+					// 逐期进度：可能在后台线程回调，切回界面线程再写标签
+					try { Dispatcher.Dispatch(delegate { ShowFetch(s, false); }); } catch { }
+				});
+			}
+			catch (Exception ex)
+			{
+				r = new DrawRepo.FetchResult { Ok = false, Message = "补齐异常：" + ex.GetType().Name + " " + ex.Message };
+			}
+			SetBusy(false, false);
+			if (r == null)
+			{
+				ShowFetch("补齐失败：没有返回结果。", true);
+			}
+			else
+			{
+				ShowFetch(r.Message, !r.Ok);
+				_refreshMsg = r.Message;
+				if (r.Ok) _scrollToPeriod = LatestPeriod();
+			}
+			UpdateChrome();
+			RebuildCards();
+			ScrollLatestIntoView();
+		}
+
 		/// <summary>「期号，如 342」输入框 + 抓取 + 刷新最新。</summary>
 		private View BuildFetchRow()
 		{
@@ -417,6 +493,7 @@ namespace QFApp.Pages
 			{
 				if (_fetchBtn != null) _fetchBtn.IsEnabled = !busy;
 				if (_latestBtn != null) _latestBtn.IsEnabled = !busy;
+				if (_fillBtn != null) _fillBtn.IsEnabled = !busy;
 				if (fetch && _fetchBtn != null) _fetchBtn.Text = busy ? "抓取中…" : "抓取";
 			}
 			catch
@@ -467,6 +544,15 @@ namespace QFApp.Pages
 			}
 			try
 			{
+				if (_localLatestLabel != null)
+				{
+					int arch = ArchiveLatestPeriod();
+					string t = "本地开奖库最新第 " + (latest > 0 ? latest.ToString() : "无") + " 期";
+					if (arch > 0) t += "　｜　三肖存档最新第 " + arch + " 期";
+					_localLatestLabel.Text = t;
+					// 库里跟不上存档就标红，一眼看出「旧了，该点补齐」
+					_localLatestLabel.TextColor = (latest <= 0 || (arch > 0 && latest < arch)) ? Hit : TitleColor;
+				}
 				if (_hintLabel != null)
 				{
 					_hintLabel.Text = hintText;
@@ -495,7 +581,6 @@ namespace QFApp.Pages
 			try
 			{
 				if (_cardsHost == null) return;
-				int latest = LatestPeriod();
 				List<Zodiac345Store.Entry> list = Zodiac345Store.List();
 				_cardsHost.Children.Clear();
 
@@ -506,7 +591,7 @@ namespace QFApp.Pages
 					// 自动滚动没生效时的保险：最新一期直接排在最上，不动手指也能看全
 					for (int i = list.Count - 1; i >= 0; i--)
 					{
-						View card = BuildCard(list[i], latest);
+						View card = BuildCard(list[i]);
 						_cardsHost.Children.Add(card);
 						if (i == list.Count - 1) last = card;
 						if (_scrollToPeriod > 0 && PeriodOf(list[i].Qi) == _scrollToPeriod) wanted = card;
@@ -516,7 +601,7 @@ namespace QFApp.Pages
 				{
 					for (int i = 0; i < list.Count; i++)
 					{
-						View card = BuildCard(list[i], latest);
+						View card = BuildCard(list[i]);
 						_cardsHost.Children.Add(card);
 						if (i == list.Count - 1) last = card;
 						if (_scrollToPeriod > 0 && PeriodOf(list[i].Qi) == _scrollToPeriod) wanted = card;
@@ -596,7 +681,7 @@ namespace QFApp.Pages
 		}
 
 		/// <summary>紧凑卡片：标题 13 + 保存时间同行，正文 12，辅助行（校验/人数）10 号灰字。</summary>
-		private View BuildCard(Zodiac345Store.Entry e, int latest)
+		private View BuildCard(Zodiac345Store.Entry e)
 		{
 			Border card = new Border
 			{
@@ -617,9 +702,9 @@ namespace QFApp.Pages
 			string title = period > 0
 				? "第" + QiText(e.Qi) + "期"
 				: "期号 " + (string.IsNullOrEmpty(e.Qi) ? "?" : e.Qi.Trim());
-			if (sx.Length > 0) title += "　开奖特肖：" + sx;
+			if (sx.Length > 0) title += "　已开奖：特肖 " + sx;
 			else if (period <= 0) title += "　（期号认不出来，没法对照开奖）";
-			else title += "　开奖库里没有这一期" + (latest > 0 ? "（本地开奖库最新第 " + latest + " 期）" : "（本地开奖库是空的）");
+			else title += "　开奖库里没有这一期";
 
 			// 标题 + 保存时间挤同一行，省一行高度
 			Grid line1 = new Grid { ColumnSpacing = 6 };
@@ -880,6 +965,24 @@ namespace QFApp.Pages
 			{
 				return 0;
 			}
+		}
+
+		/// <summary>三肖统计存档里最新的期号（用来和本地开奖库对比，看出库有多旧）。</summary>
+		private static int ArchiveLatestPeriod()
+		{
+			int max = 0;
+			try
+			{
+				foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+				{
+					int p = PeriodOf(e.Qi);
+					if (p > max) max = p;
+				}
+			}
+			catch
+			{
+			}
+			return max;
 		}
 
 		/// <summary>开奖库里还查不到的期号（去重、从小到大）；期号认不出来的不算，因为本来就没法查。</summary>

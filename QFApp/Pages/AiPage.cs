@@ -178,7 +178,37 @@ public class AiPage : ContentPage
 			}
 			root.Children.Add(_errBar);
 		}
-		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) });
+		// 顶部小工具条（页面最上面）：把「XY\崩溃日志.txt」直接分享出去，或者一键清空。
+		// 闪退后用户第一件事就是找它，所以放在标题上方、右对齐。
+		HorizontalStackLayout toolRow = new HorizontalStackLayout { Spacing = 6, HorizontalOptions = LayoutOptions.End };
+		Button exportLog = new Button
+		{
+			Text = "📤 导出崩溃日志",
+			FontSize = 10,
+			HeightRequest = 24,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 7,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor
+		};
+		exportLog.Clicked += delegate { RunSafe(ExportCrashLogAsync, "导出崩溃日志"); };
+		Button clearLog = new Button
+		{
+			Text = "🗑 清空日志",
+			FontSize = 10,
+			HeightRequest = 24,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 7,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor
+		};
+		clearLog.Clicked += delegate { RunSync(ClearCrashLog, "清空日志"); };
+		toolRow.Children.Add(exportLog);
+		toolRow.Children.Add(clearLog);
+		root.Children.Add(toolRow);
+
+		Label titleLabel = new Label { Text = "🤖 AI 助手", FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) };
+		root.Children.Add(titleLabel);
 		root.Children.Add(new Label
 		{
 			Text = "接入 DeepSeek 后可对话；它能调用本机的「验证公式 / 开奖数据」自己算，再回答你",
@@ -242,6 +272,14 @@ public class AiPage : ContentPage
 			}
 		};
 		localRow.Children.Add(pickModel);
+		// 默认不勾选：进页面绝不自动加载模型（一进页面就吃掉几百 MB 是最容易被系统杀掉的动作）。
+		// 只有用户手动勾选才会走「内存体检 → 加载 → 生成」。
+		_localCheck.CheckedChanged += delegate (object s2, CheckedChangedEventArgs e)
+		{
+			RunSafe(delegate { return OnLocalCheckedAsync(e.Value); }, "勾选本地模型");
+		};
+		// 设置里可以把这个入口整个隐藏（Preferences 开关，默认显示）
+		try { localRow.IsVisible = !LocalEntryHidden; } catch { }
 		root.Children.Add(localRow);
 		try
 		{
@@ -322,6 +360,24 @@ public class AiPage : ContentPage
 		});
 		form.Children.Add(docs);
 
+		// 「这台机器跑不动本地模型」时，可以把这个入口整个藏掉（只藏 UI，不删模型文件）。
+		CheckBox hideLocal = new CheckBox { IsChecked = LocalEntryHidden, VerticalOptions = LayoutOptions.Center };
+		hideLocal.CheckedChanged += delegate (object s2, CheckedChangedEventArgs e)
+		{
+			try { Microsoft.Maui.Storage.Preferences.Set("ai_local_hidden", e.Value); } catch { }
+			try { localRow.IsVisible = !e.Value; } catch { }
+		};
+		HorizontalStackLayout hideRow = new HorizontalStackLayout { Spacing = 4 };
+		hideRow.Children.Add(hideLocal);
+		hideRow.Children.Add(new Label
+		{
+			Text = "隐藏「本地模型」入口（这台机器跑不动时）",
+			FontSize = 11,
+			TextColor = SubColor,
+			VerticalOptions = LayoutOptions.Center
+		});
+		form.Children.Add(hideRow);
+
 		Button web = Btn("🌐 网页版", false, delegate
 		{
 			RunSafe(() => Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com")), "打开网页版");
@@ -363,7 +419,8 @@ public class AiPage : ContentPage
 		toggle.VerticalOptions = LayoutOptions.Center;
 		modelRow.Add(models, 0, 0);
 		modelRow.Add(toggle, 1, 0);
-		root.Children.Insert(2, modelRow);
+		// 插在标题正下方（不写死索引：上面多了工具条，索引会变）
+		root.Children.Insert(root.Children.IndexOf(titleLabel) + 1, modelRow);
 
 		Border logBox = new Border
 		{
@@ -1639,6 +1696,20 @@ public class AiPage : ContentPage
 		{
 		}
 
+		// 进门先做内存体检：模型文件 + n_ctx 512 的 KV/计算缓冲预算，
+		// 超过可用内存 60% 就根本别加载（之前就是加载成功、生成时被系统杀掉，没有日志）。
+		string why = "";
+		bool admit = false;
+		try { admit = NativeLlama.AdmitLocalModel(out why); }
+		catch (Exception ex) { admit = false; why = "内存体检失败：" + ex.Message; }
+		try { App.LogNote("本地生成 内存体检 => " + (admit ? "通过 " : "拒绝 ") + why); } catch { }
+		if (!admit)
+		{
+			try { if (_localCheck != null) _localCheck.IsChecked = false; } catch { }
+			AddBubble("assistant", "本地模型这次没有运行：\n" + why);
+			return;
+		}
+
 		// 模型 > 800MB：iPhone 内存不够时会在生成阶段被系统直接杀掉（没有任何报错）。
 		// 只提示、不强制阻止——用户点了「仍然生成」就照常走。
 		if (modelMB > 800)
@@ -1667,6 +1738,7 @@ public class AiPage : ContentPage
 		Editor view = AddBubbleOnly("assistant", "🤖 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
+		bool timedOut = false;   // 超时后不能在 finally 里 Unload（原生还在跑，强杀句柄就是段错误）
 		try
 		{
 			try
@@ -1697,7 +1769,22 @@ public class AiPage : ContentPage
 			catch
 			{
 			}
-			string reply = await Task.Run(delegate { return NativeLlama.Generate(prompt, NativeLlama.DefaultMaxTokens, null); });
+			// 生成放后台线程（Task.Run）+ 硬超时 60 秒：qf_generate 是同步原生调用、没法从托管侧取消，
+			// 超时后就不再等它，UI 立刻恢复；但此时千万不能 qf_free（原生还在用这个句柄，
+			// 强杀就是野指针段错误＝又一次「无日志闪退」），等它自己返回后再释放。
+			Task<string> genTask = Task.Run(delegate { return NativeLlama.Generate(prompt, NativeLlama.DefaultMaxTokens, null); });
+			Task first = await Task.WhenAny(genTask, Task.Delay(TimeSpan.FromSeconds(60)));
+			if (first != genTask)
+			{
+				timedOut = true;
+				try { App.LogNote("本地生成 超时(60秒)，放弃等待，模型在后台跑完后释放"); } catch { }
+				SetBubble(view, "本地生成超过 60 秒还没出结果，已放弃这次请求。\n"
+					+ "· 换更小的模型（建议 Qwen2.5-0.5B，约 400 MB）\n"
+					+ "· 生成时别锁屏/切后台，iOS 会降频甚至冻结进程");
+				_ = genTask.ContinueWith(delegate { try { NativeLlama.Unload(); } catch { } });
+				return;
+			}
+			string reply = await genTask;
 			try
 			{
 				App.LogNote("本地生成 返回(字符=" + (reply != null ? reply.Length : 0)
@@ -1726,10 +1813,65 @@ public class AiPage : ContentPage
 		finally
 		{
 			// 每轮结束释放原生句柄：否则第二次提问复用上下文会直接崩（原生 abort，catch 不到）
-			try { App.LogNote("本地生成 结束，释放模型"); } catch { }
-			try { NativeLlama.Unload(); } catch { }
+			try { App.LogNote("本地生成 结束，" + (timedOut ? "超时后等后台跑完再释放" : "释放模型")); } catch { }
+			if (!timedOut) { try { NativeLlama.Unload(); } catch { } }
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
+		}
+	}
+
+	/// <summary>
+	/// 用户手动勾选/取消「本地模型（离线）」。
+	/// 勾选时先做内存体检（模型 + n_ctx 512 的 KV 预算 vs 可用内存），不通过就直接取消勾选、
+	/// 弹提示，绝不尝试 qf_load——之前「加载成功、生成闪退」就是从这一步开始的。
+	/// 通过才后台加载（不占 UI 线程），加载失败也自动取消勾选。
+	/// </summary>
+	private async Task OnLocalCheckedAsync(bool on)
+	{
+		if (!on)
+		{
+			try { App.LogNote("本地模型 取消勾选（不加载）"); } catch { }
+			return;
+		}
+		string why = "";
+		bool admit = false;
+		try { admit = NativeLlama.AdmitLocalModel(out why); }
+		catch (Exception ex) { admit = false; why = "内存体检失败：" + ex.Message; }
+		try { App.LogNote("本地模型 内存体检 => " + (admit ? "通过 " : "拒绝 ") + why); } catch { }
+		if (!admit)
+		{
+			// 体检不通过：把勾去掉，弹提示；这一步完全不碰原生，不可能崩
+			try { if (_localCheck != null) _localCheck.IsChecked = false; } catch { }
+			try { await DisplayAlert("本地模型不可用", why, "好"); } catch { }
+			return;
+		}
+		try { _busy.IsVisible = true; _busy.IsRunning = true; } catch { }
+		bool loaded = false;
+		try
+		{
+			loaded = await NativeLlama.EnsureLoadedAsync(NativeLlama.DefaultContextSize);
+		}
+		catch (Exception ex)
+		{
+			try { App.LogNote("本地模型 加载异常：" + ex.GetType().Name + " " + ex.Message); } catch { }
+		}
+		finally
+		{
+			try { _busy.IsRunning = false; _busy.IsVisible = false; } catch { }
+		}
+		try { App.LogNote("本地模型 加载返回 ok=" + loaded + " 错误=" + (NativeLlama.LastError ?? "")); } catch { }
+		try { RefreshLocalState(); } catch { }
+		if (!loaded)
+		{
+			try { if (_localCheck != null) _localCheck.IsChecked = false; } catch { }
+			try
+			{
+				await DisplayAlert("本地模型加载失败",
+					(NativeLlama.LastError ?? "") + "\n\n建议换更小的模型（Qwen2.5-0.5B，约 400 MB）。", "好");
+			}
+			catch
+			{
+			}
 		}
 	}
 
@@ -1868,6 +2010,82 @@ public class AiPage : ContentPage
 		}
 	}
 
+	/// <summary>设置里的「隐藏本地模型入口」开关（Preferences，默认 false = 显示但默认不勾选）。</summary>
+	private static bool LocalEntryHidden
+	{
+		get
+		{
+			try { return Microsoft.Maui.Storage.Preferences.Get("ai_local_hidden", false); } catch { return false; }
+		}
+	}
+
+	/// <summary>崩溃日志的完整路径（和 App.LogNote 写的是同一个文件）。</summary>
+	private static string CrashLogPath
+	{
+		get
+		{
+			try { return System.IO.Path.Combine(Services.XyDirs.Root, "崩溃日志.txt"); }
+			catch { return ""; }
+		}
+	}
+
+	/// <summary>把崩溃日志用系统分享发出去（用户可以直接发给开发者），失败就说清楚去「文件」App 找。</summary>
+	private async Task ExportCrashLogAsync()
+	{
+		try
+		{
+			string path = CrashLogPath;
+			if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
+			{
+				await DisplayAlert("还没有崩溃日志", "现在没有日志文件。等下次出问题后再点「📤 导出崩溃日志」。", "好");
+				return;
+			}
+			long len = 0;
+			try { len = new System.IO.FileInfo(path).Length; } catch { }
+			if (len == 0)
+			{
+				await DisplayAlert("日志是空的", "现在日志文件里还没有内容。", "好");
+				return;
+			}
+			try { App.LogNote("导出崩溃日志（" + len + " 字节）"); } catch { }
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+				new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFileRequest
+				{
+					Title = "数据大师 崩溃日志",
+					File = new Microsoft.Maui.ApplicationModel.DataTransfer.ShareFile(path)
+				});
+		}
+		catch (Exception ex)
+		{
+			try { App.LogNote("导出崩溃日志 失败：" + ex.GetType().Name + " " + ex.Message); } catch { }
+			try
+			{
+				await DisplayAlert("导出失败",
+					ex.Message + "\n\n也可以在「文件」App 里找到 XY\\崩溃日志.txt 手动发。", "好");
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	/// <summary>清空崩溃日志（只删这一个文件，不动其它数据）。</summary>
+	private void ClearCrashLog()
+	{
+		try
+		{
+			string path = CrashLogPath;
+			if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path)) System.IO.File.Delete(path);
+			App.LogNote("崩溃日志 已清空");
+			RunSafe(() => DisplayAlert("已清空", "崩溃日志已清空，下次记录从空开始。", "好"), "清空日志提示");
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "清空崩溃日志");
+			ShowError("清空日志失败：" + ex.Message);
+		}
+	}
+
 	private void RefreshLocalState()
 	{
 		try { App.LogNote("刷新本地状态 开始"); } catch { }
@@ -1887,8 +2105,9 @@ public class AiPage : ContentPage
 			_localState.TextColor = avail ? Color.FromArgb("#1F9D55") : SubColor;
 			if (_localCheck != null)
 			{
+				// 只控制「能不能勾」，绝不自动帮用户勾上：
+				// 勾上就意味着要加载几百 MB 模型，一进页面就干这个是被系统杀掉的高风险动作。
 				_localCheck.IsEnabled = avail;
-				_localCheck.IsChecked = avail;
 			}
 		}
 		catch (Exception ex)
@@ -1919,6 +2138,16 @@ public class AiPage : ContentPage
 		{
 			LogSoft(ex, "OnAppearing 刷新本地状态");
 			ShowFatal("刷新本地模型状态失败：" + ex.Message);
+		}
+		// 每次进页面都回到「未勾选 + 不占内存」：本地模型必须用户手动勾选才会加载。
+		try
+		{
+			if (_localCheck != null && _localCheck.IsChecked) _localCheck.IsChecked = false;
+			NativeLlama.Unload();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "OnAppearing 复位本地模型");
 		}
 		try { App.LogNote("AI页 OnAppearing 完成"); } catch { }
 #if IOS
@@ -2110,20 +2339,20 @@ public class AiPage : ContentPage
 			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 			if (pick.StartsWith("⟳"))
 			{
+				// 只释放、不自动加载：加载只由「勾选本地模型」触发（那条路会先做内存体检）
 				NativeLlama.Unload();
-				await NativeLlama.EnsureLoadedAsync(NativeLlama.DefaultContextSize);
+				try { if (_localCheck != null) _localCheck.IsChecked = false; } catch { }
 				RefreshLocalState();
-				await DisplayAlert("已重新加载", LocalStateText(), "好");
+				await DisplayAlert("已释放模型", "模型已从内存释放。要重新加载，请勾选「🤖 本地模型（离线）」，勾选时会先做内存体检。", "好");
 				return;
 			}
 			int idx = items.IndexOf(pick);
 			if (idx < 0 || idx >= names.Count) return;
 			Microsoft.Maui.Storage.Preferences.Set("local_model_file", names[idx]);
 			NativeLlama.Unload();
-			bool ok = await NativeLlama.EnsureLoadedAsync(NativeLlama.DefaultContextSize);
+			try { if (_localCheck != null) _localCheck.IsChecked = false; } catch { }
 			RefreshLocalState();
-			await DisplayAlert(ok ? "已切换" : "切换失败",
-				names[idx] + "\n" + LocalStateText(), "好");
+			await DisplayAlert("已切换", names[idx] + "\n要使用它，请勾选「🤖 本地模型（离线）」（勾选时会先做内存体检）。", "好");
 		}
 		catch (Exception ex)
 		{
