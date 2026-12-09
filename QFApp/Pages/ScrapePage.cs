@@ -33,6 +33,8 @@ public class ScrapePage : ContentPage
 	private readonly Entry _stop2 = new() { Placeholder = "终点人名2（留空用规则默认）", FontSize = 12, IsVisible = false };
 	private readonly Entry _qi = new() { Placeholder = "留空抓到底", FontSize = 13, Keyboard = Keyboard.Numeric, HorizontalTextAlignment = TextAlignment.Center };
 	private readonly Label _status = new() { Text = "准备就绪", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
+	// 抓取进度卡：手动模式（已抓 N 页），暂停/中断按钮与其它窗口同一套
+	private CalcProgressCard _calcCard;
 	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11.5F, FontFamily = "Menlo", BackgroundColor = Colors.White };
 	private readonly Editor _urlList = new() { FontSize = 11, HeightRequest = 96, BackgroundColor = Colors.White, Placeholder = "https://.../list.aspx?id=77\nhttps://.../list.aspx?id=78" };
 	private readonly Editor _ruleJson = new() { FontSize = 10.5F, FontFamily = "Menlo", BackgroundColor = Color.FromArgb("#FBFCFE"), HeightRequest = 260, IsVisible = false };
@@ -77,6 +79,9 @@ public class ScrapePage : ContentPage
 		_run = run;
 		root.Children.Add(row);
 
+		root.Children.Add(_calcCard = new CalcProgressCard());
+		// 中断按钮：立刻取消在途请求，循环里的 Checkpoint 也会抛异常退出
+		_calcCard.Interrupted += delegate { try { _cts?.Cancel(); } catch { } };
 		Grid bar = new() { ColumnSpacing = 6 };
 		bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		bar.ColumnDefinitions.Add(new ColumnDefinition { Width = 72 });
@@ -237,9 +242,10 @@ public class ScrapePage : ContentPage
 		Dictionary<string, (int qi, string v)> data = new();
 		if (string.IsNullOrEmpty(startUrl) || !startUrl.StartsWith("http")) return data;
 
+		_calcCard.StartManual("抓取");
 		Log("▶ " + tag + " 开始：" + startUrl);
 		string page = await FetchAsync(startUrl);
-		if (page == null) { Log("❌ " + tag + " 打不开"); return data; }
+		if (page == null) { Log("❌ " + tag + " 打不开"); _calcCard.Finish("抓取失败"); return data; }
 
 		Regex listPat = new(rule.ListPattern, RegexOptions.IgnoreCase);
 		Regex itemPat = string.IsNullOrEmpty(rule.ItemPattern) ? null : new(rule.ItemPattern, RegexOptions.IgnoreCase);
@@ -261,6 +267,18 @@ public class ScrapePage : ContentPage
 
 		while ((queue.Count > 0 || fallback != null) && visited.Count < 200 && !hit)
 		{
+			// 暂停/中断检查点：暂停原地等，中断抛 OperationCanceledException（结果区写「已中断：已抓 N 页」）
+			try
+			{
+				XyProgress.Checkpoint();
+			}
+			catch (OperationCanceledException)
+			{
+				_calcCard.SetManual("已抓 " + visited.Count + " 页 | 数据 " + data.Count + " 条", visited.Count / 200.0);
+				_calcCard.MarkInterrupted();
+				Log("⏹ " + tag + " " + _calcCard.StatusText);
+				return data;
+			}
 			if (fail >= 200) { Log("🛑 连续 200 页无数据，停止 " + tag); break; }
 
 			string url;
@@ -269,6 +287,7 @@ public class ScrapePage : ContentPage
 			if (string.IsNullOrEmpty(url) || !visited.Add(url)) continue;
 
 			_status.Text = "[" + tag + "] 已抓 " + visited.Count + " 页 | 数据 " + data.Count + " 条";
+			_calcCard.SetManual("[" + tag + "] 已抓 " + visited.Count + " 页 | 数据 " + data.Count + " 条", visited.Count / 200.0);
 
 			string p = await FetchAsync(url);
 			if (p == null) { fail++; fallback ??= NextIdUrl(url); continue; }
@@ -351,6 +370,8 @@ public class ScrapePage : ContentPage
 		}
 
 		Log("✅ " + tag + " 完成，共 " + data.Count + " 条\n");
+		if (!XyProgress.CancelRequested)
+			_calcCard.Finish("抓取完成 · 已抓 " + visited.Count + " 页 | 数据 " + data.Count + " 条");
 		return data;
 	}
 
@@ -381,16 +402,20 @@ public class ScrapePage : ContentPage
 			}
 
 			Dictionary<string, (int qi, string v)> m1 = await ScrapeOneAsync(rule, (_url1.Text ?? "").Trim(), stop1, targetQi, "站点1");
+			// 中断后不要再开下一个站点（ScrapeOneAsync 里的 StartManual 会清取消标记，必须先拦住）
+			if (XyProgress.CancelRequested) throw new OperationCanceledException();
 			for (int i = 0; i < extra.Count; i++)
 			{
 				Dictionary<string, (int qi, string v)> mm = await ScrapeOneAsync(rule, extra[i], stop1, targetQi, "站点" + (i + 2));
 				foreach (var kv in mm) m1[kv.Key] = kv.Value;
+				if (XyProgress.CancelRequested) throw new OperationCanceledException();
 			}
 			Dictionary<string, (int qi, string v)> m2 = new();
 			if (!string.IsNullOrEmpty((_url2.Text ?? "").Trim()))
 			{
 				Log("————————————");
 				m2 = await ScrapeOneAsync(rule, (_url2.Text ?? "").Trim(), stop2, targetQi, "站点2");
+				if (XyProgress.CancelRequested) throw new OperationCanceledException();
 			}
 
 			Dictionary<string, (int qi, string v)> all = new();
@@ -480,7 +505,9 @@ public class ScrapePage : ContentPage
 		}
 		catch (OperationCanceledException)
 		{
-			Log("\n已停止。");
+			// 暂停中点中断 / 点中断：结果区写「已中断：已抓 N 页 | 数据 M 条」，和查询/统计同一口径
+			_calcCard.MarkInterrupted();
+			Log("\n" + _calcCard.StatusText);
 		}
 		catch (Exception ex)
 		{
@@ -488,6 +515,7 @@ public class ScrapePage : ContentPage
 		}
 		finally
 		{
+			if (_calcCard.IsWorking) _calcCard.Finish("抓取结束");
 			_cts?.Dispose();
 			_cts = null;
 			_run.IsEnabled = true;

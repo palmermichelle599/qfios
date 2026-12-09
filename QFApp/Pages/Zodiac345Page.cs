@@ -49,6 +49,17 @@ public class Zodiac345Page : ContentPage
 	private Grid _delRow;
 	private readonly Entry _delNo = new() { Placeholder = "删编号，如 1,3,5", FontSize = 12 };
 	private readonly Button _run;
+	/// <summary>
+	/// 抓取进度卡（手动模式）：三肖/四肖/五肖按「第 N/40 页」，一肖/七尾按「第 i/n 个来源」。
+	/// 和查询/统计/方案用同一张 CalcProgressCard，暂停靠 XyProgress.Paused + 循环里的
+	/// XyProgress.Checkpoint() 真的停，中断靠 CTS + Checkpoint 抛异常真的断。
+	/// </summary>
+	private CalcProgressCard _calcCard;
+	private int _pageNo;
+	/// <summary>三四五肖列表页上限：源码列表地址 /p/{0}.html 从 1 翻到 40。</summary>
+	private const int MaxListPages = 40;
+	private int _srcDone;
+	private int _srcTotal;
 	/// <summary>多源（一肖/七尾）最近一次的结果，重绘统计时要用。</summary>
 	private MultiStatResult _last;
 
@@ -145,6 +156,12 @@ public class Zodiac345Page : ContentPage
 		bar.Add(copy, 1, 0);
 		root.Children.Add(bar);
 
+		// 抓取进度（和查询/统计/方案同一张卡）：进度条 + 暂停/继续 + 中断；
+		// 中断后结果区固定写「已中断：已抓 N/M 页」（三四五肖）或「已中断：已抓 i/n 个来源」（一肖/七尾）。
+		_calcCard = new CalcProgressCard();
+		_calcCard.Interrupted += delegate { try { _cts?.Cancel(); } catch { } };
+		root.Children.Add(_calcCard);
+
 		// 历史统计（含开奖特肖对照）
 		Button hist = new() { Text = "📜 历史统计（看特肖有没有中）", FontSize = 12, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
 		hist.Clicked += async delegate
@@ -198,6 +215,16 @@ public class Zodiac345Page : ContentPage
 	private void ApplyMode()
 	{
 		bool multi = IsMultiMode;
+		// 换类型/清空时收起上一次的进度卡，并清掉可能残留的暂停/中断标记
+		try
+		{
+			XyProgress.ResetCancel();
+			XyProgress.SetPaused(false);
+		}
+		catch
+		{
+		}
+		if (_calcCard != null) _calcCard.Hide();
 		try
 		{
 			_kind.IsEnabled = !multi;
@@ -334,6 +361,19 @@ public class Zodiac345Page : ContentPage
 	{
 		if (period <= 0) return "最新";
 		return (year > 0 ? year + "年" : "") + period + "期";
+	}
+
+	/// <summary>解析 SourceScraper 的进度行「来源 3/8：xxx」→ (3, 8)，给进度卡算 i/n。</summary>
+	private static bool TryParseSourceProgress(string s, out int i, out int n)
+	{
+		i = 0;
+		n = 0;
+		if (string.IsNullOrEmpty(s)) return false;
+		Match m = Regex.Match(s, @"来源\s*(\d+)\s*/\s*(\d+)");
+		if (!m.Success) return false;
+		int.TryParse(m.Groups[1].Value, out i);
+		int.TryParse(m.Groups[2].Value, out n);
+		return i > 0 && n > 0;
 	}
 
 	private static int KindOf(int index)
@@ -535,20 +575,42 @@ public class Zodiac345Page : ContentPage
 		_out.Text = _ql + " " + kind + "：开始抓取（" + rules.Count + " 个来源）…";
 		_status.TextColor = Color.FromArgb("#8A97A5");
 
+		// 进度卡：手动模式，总数 = 勾选的来源数（进度行是「来源 i/n」，抓到哪儿一目了然）
+		_srcTotal = rules.Count;
+		_srcDone = 0;
+		_calcCard.StartManual(kind + "抓取");
+		_calcCard.SetManual("已抓 0/" + _srcTotal + " 个来源", 0);
+
 		try
 		{
 			Progress<string> progress = new(delegate (string s)
 			{
-				try { _status.Text = s; } catch { }
+				try
+				{
+					_status.Text = s;
+					int i, n;
+					if (TryParseSourceProgress(s, out i, out n))
+					{
+						_srcTotal = n;
+						if (i - 1 > _srcDone) _srcDone = i - 1;
+					}
+					_calcCard.SetManual("已抓 " + _srcDone + "/" + _srcTotal + " 个来源 · " + (s ?? "").Trim(),
+						_srcTotal > 0 ? _srcDone / (double)_srcTotal : -1);
+				}
+				catch
+				{
+				}
 			});
 			MultiStatResult r = await SourceScraper.FetchAsync(rules, period, progress, _cts.Token);
 			_last = r;
+			_srcDone = _srcTotal;
 
 			if (!string.IsNullOrEmpty(r.Error))
 			{
 				_out.Text = "❌ " + kind + "抓取失败：\n" + r.Error;
 				_status.Text = "抓取失败";
 				_status.TextColor = Color.FromArgb("#FF3B30");
+				_calcCard.Finish("抓取失败 · 已抓 " + _srcDone + "/" + _srcTotal + " 个来源");
 				await DisplayAlert(kind + "抓取失败", r.Error, "好");
 				return;
 			}
@@ -576,6 +638,7 @@ public class Zodiac345Page : ContentPage
 					await DisplayAlert("没有第 " + r.Period + " 期",
 						string.IsNullOrEmpty(r.MissingPeriodNote) ? "这些来源里没有第 " + r.Period + " 期。" : r.MissingPeriodNote, "好");
 				}
+				_calcCard.Finish("抓取结束 · 已抓 " + _srcDone + "/" + _srcTotal + " 个来源");
 				return;
 			}
 
@@ -591,6 +654,7 @@ public class Zodiac345Page : ContentPage
 			_status.Text += "　已复制";
 			if (!string.IsNullOrEmpty(saved)) _status.Text += "　已存档";
 			_status.TextColor = fails > 0 ? Color.FromArgb("#E5A000") : Color.FromArgb("#34C759");
+			_calcCard.Finish("抓取完成 · 已抓 " + _srcDone + "/" + _srcTotal + " 个来源 · " + rows + " 条");
 
 			if (fails > 0)
 			{
@@ -610,17 +674,24 @@ public class Zodiac345Page : ContentPage
 		}
 		catch (OperationCanceledException)
 		{
-			_status.Text = "已停止";
+			_status.Text = "已中断";
+			_status.TextColor = Color.FromArgb("#E5A000");
+			_calcCard.SetManual("已抓 " + _srcDone + "/" + _srcTotal + " 个来源",
+				_srcTotal > 0 ? _srcDone / (double)_srcTotal : 0);
+			_calcCard.MarkInterrupted();
+			_out.Text = _calcCard.StatusText;
 		}
 		catch (Exception ex)
 		{
 			_out.Text = "❌ " + kind + "抓取出错：\n" + ex.GetType().Name + "：" + ex.Message;
 			_status.Text = "抓取出错";
 			_status.TextColor = Color.FromArgb("#FF3B30");
+			_calcCard.Finish("抓取出错");
 			await DisplayAlert(kind + "抓取出错", ex.GetType().Name + "：" + ex.Message, "好");
 		}
 		finally
 		{
+			if (_calcCard.IsWorking) _calcCard.Finish("抓取结束");
 			_cts?.Dispose();
 			_cts = null;
 			_run.IsEnabled = true;
@@ -642,6 +713,11 @@ public class Zodiac345Page : ContentPage
 		_out.Text = _ql + " 统计中…";
 		foreach (int c in new[] { 3, 4, 5 }) { _data[c].Clear(); _idx[c].Clear(); _deleted[c].Clear(); }
 
+		// 进度卡：手动模式，总数 = 列表页上限 40（源码列表地址 /p/{0}.html 从 1 翻到 40）
+		_pageNo = 0;
+		_calcCard.StartManual("三/四/五肖抓取");
+		_calcCard.SetManual("第 0/" + MaxListPages + " 页", 0);
+
 		try
 		{
 			string tpl = Regex.IsMatch(start, "/p/\\d+\\.html")
@@ -650,10 +726,14 @@ public class Zodiac345Page : ContentPage
 
 			HashSet<string> seen = new();
 			int empty = 0;
-			for (int page = 1; page <= 40; page++)
+			for (int page = 1; page <= MaxListPages; page++)
 			{
+				XyProgress.Checkpoint();   // 暂停：停在这里等；中断：抛 OperationCanceledException
+				_pageNo = page;
 				string listUrl = tpl.Replace("{0}", page.ToString());
 				_status.Text = _ql + "｜第 " + page + " 页…";
+				_calcCard.SetManual("第 " + page + "/" + MaxListPages + " 页 · 三" + _data[3].Count
+					+ "/四" + _data[4].Count + "/五" + _data[5].Count, (page - 1) / (double)MaxListPages);
 				string listHtml = await FetchAsync(listUrl);
 				if (listHtml == null) continue;
 
@@ -672,6 +752,7 @@ public class Zodiac345Page : ContentPage
 
 				foreach (string u in urls)
 				{
+					XyProgress.Checkpoint();   // 每篇文章之间也检查（暂停/中断在这里停）
 					if (!seen.Add(u)) continue;
 					string html = await FetchAsync(u);
 					if (html == null) continue;
@@ -689,6 +770,8 @@ public class Zodiac345Page : ContentPage
 						}
 					}
 					_status.Text = _ql + "｜三" + _data[3].Count + "/四" + _data[4].Count + "/五" + _data[5].Count;
+					_calcCard.SetManual("第 " + page + "/" + MaxListPages + " 页 · 三" + _data[3].Count
+						+ "/四" + _data[4].Count + "/五" + _data[5].Count, (page - 1) / (double)MaxListPages);
 					await Task.Delay(120, _cts.Token);
 				}
 				await Task.Delay(220, _cts.Token);
@@ -702,6 +785,7 @@ public class Zodiac345Page : ContentPage
 					: (_ql + " 无数据，检查网址/期数");
 				_status.Text = "无数据";
 				_status.TextColor = Color.FromArgb("#FF3B30");
+				_calcCard.Finish("抓取结束 · 无数据");
 				return;
 			}
 
@@ -718,10 +802,18 @@ public class Zodiac345Page : ContentPage
 			_status.Text = "✓ " + _ql + " 三" + _data[3].Count + "/四" + _data[4].Count + "/五" + _data[5].Count + " 已复制";
 			if (!string.IsNullOrEmpty(saved)) _status.Text += "　已存档";
 			_status.TextColor = Color.FromArgb("#34C759");
+			_calcCard.Finish("抓取完成 · 已抓 " + _pageNo + "/" + MaxListPages + " 页 · 三"
+				+ _data[3].Count + "/四" + _data[4].Count + "/五" + _data[5].Count);
 		}
 		catch (OperationCanceledException)
 		{
-			_status.Text = "已停止";
+			// 暂停中点中断 / 点中断：内核不再往下抓，结果区固定写「已中断：已抓 N/M 页」
+			_status.Text = "已中断";
+			_status.TextColor = Color.FromArgb("#E5A000");
+			_calcCard.SetManual("已抓 " + _pageNo + "/" + MaxListPages + " 页 · 三" + _data[3].Count
+				+ "/四" + _data[4].Count + "/五" + _data[5].Count, _pageNo / (double)MaxListPages);
+			_calcCard.MarkInterrupted();
+			_out.Text = _calcCard.StatusText;
 		}
 		catch (Exception ex)
 		{
@@ -729,6 +821,7 @@ public class Zodiac345Page : ContentPage
 		}
 		finally
 		{
+			if (_calcCard.IsWorking) _calcCard.Finish("抓取结束");
 			_cts?.Dispose();
 			_cts = null;
 			_run.IsEnabled = true;

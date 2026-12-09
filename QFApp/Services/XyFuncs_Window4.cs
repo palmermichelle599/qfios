@@ -838,17 +838,22 @@ public static class XyWindow4Ops
 		int start = a > 0 ? Math.Max(0, end - a + 1) : 0;
 		int dmin, dmax;
 		XyWindow4Core.DirRange(ctx.Dir, out dmin, out dmax);
+		// 进度总数：本期统计按「期块数 × 属性值数」计（每期 Bump(mod) 一次，口径与 Bump 一致）。
+		// 只在窗口4 页面自己跑（XyProgress.StatsRun）时启用；只影响进度卡，不参与任何结果计算。
+		int periods = end - start + 1;
+		if (XyProgress.StatsRun) XyProgress.SetTotal(Math.Max(1, periods * Math.Max(1, mod)));
 
 		int[] field = new int[mod + 1];
 		for (int i = start; i <= end; i++)
 		{
 			XyVerify.Row r = ctx.Rows[i];
-			if (!XyWindow4Core.HasBalls(r)) continue;
+			if (!XyWindow4Core.HasBalls(r)) { if (XyProgress.StatsRun) XyProgress.Bump(mod); continue; }
 			for (int d = dmin; d <= dmax; d++)
 			{
 				int v = XyWindow4Core.ValueOf(cls, r.Balls[d], r.Year);
 				if (v >= 1 && v <= mod) field[v]++;
 			}
+			if (XyProgress.StatsRun) XyProgress.Bump(mod);
 		}
 		int[] cur = KaichuField(ctx, cls, mod, dmin, dmax, end);
 
@@ -902,6 +907,9 @@ public static class XyWindow4Ops
 		int[] cur = new int[mod + 1];
 		int[] bestIdx = new int[mod + 1];
 		bool[] present = new bool[mod + 1];
+		// 进度总数：连中/连错极限按「期块数 × 属性值数」计（每期 Bump(mod) 一次），
+		// 与循环里的实际工作量同口径；只在窗口4 页面自己跑时启用，不改结果。
+		if (XyProgress.StatsRun) XyProgress.SetTotal(Math.Max(1, (end - start + 1) * Math.Max(1, mod)));
 
 		for (int i = start; i <= end; i++)
 		{
@@ -932,6 +940,7 @@ public static class XyWindow4Ops
 					cur[v] = 0;
 				}
 			}
+			if (XyProgress.StatsRun) XyProgress.Bump(mod);   // 这一期算完（暂停/中断在这里生效），口径与 SetTotal 一致
 		}
 
 		int[] pickField = new int[mod + 1];
@@ -988,9 +997,12 @@ public static class XyWindow4Ops
 
 		string span = a > 0 ? a + "期" : "整个历史";
 		sb.Append("过去").Append(span).Append("有同样特号的下期出码情况").Append(NL);
+		// 进度总数：历史同出按「期块数」计（每期 Bump() 一次），只在窗口4 页面自己跑时启用
+		if (XyProgress.StatsRun) XyProgress.SetTotal(Math.Max(1, end - startRow));
 
 		for (int i = startRow; i < end; i++)
 		{
+			if (XyProgress.StatsRun) XyProgress.Bump();
 			XyVerify.Row r = ctx.Rows[i];
 			if (!XyWindow4Core.HasBalls(r)) continue;
 			if (r.Balls[6] != target) continue;

@@ -246,6 +246,18 @@ public class VerifyPage : ContentPage
 		{
 			await DrawStore.LoadAsync(true);
 		}
+		// 窗口1「公式添入验证窗口」（源码 IDD_XY_DIALOG1 COMBO5 分支）→ 追加到公式输入框
+		List<string> inbox = FormulaInbox.Consume(2);
+		if (inbox.Count > 0)
+		{
+			// 追加口径统一在 FormulaInbox.Append（已有行保留、重复公式跳过），
+			// _hint 直接给出「N 行 → M 行」，条数变化看得见。
+			int added, skipped;
+			string before = _input.Text ?? "";
+			_input.Text = FormulaInbox.Append(before, inbox, out added, out skipped);
+			_hint.Text = "窗口1 已添入 " + added + " 条公式" + (skipped > 0 ? "（重复 " + skipped + " 条已跳过）" : "")
+				+ "：公式输入框 " + FormulaInbox.LineCount(before) + " 行 → " + FormulaInbox.LineCount(_input.Text) + " 行";
+		}
 		FillPeriods();
 		UpdateCount();
 	}

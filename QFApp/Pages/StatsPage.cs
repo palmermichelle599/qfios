@@ -31,6 +31,8 @@ public class StatsPage : ContentPage
 	private readonly Editor _input = new Editor { Placeholder = "平五波, 平三波, 平五肖", HeightRequest = 110, FontSize = 13, BackgroundColor = Colors.White };
 	private readonly Picker _dir = new Picker { Title = "计算方向", WidthRequest = 110 };
 	private readonly Picker _period = new Picker { Title = "期次", WidthRequest = 140 };
+	// 源码窗口4 IDC_XIAOYAO4_LIST1「公式属性类」：m_anXy4SetValue[4]，默认 0（IninCtrl4 6160-6162）
+	private readonly Picker _class = new Picker { Title = "公式属性类", WidthRequest = 150 };
 	private readonly CheckBox _force = new CheckBox();
 	private readonly CheckBox _split = new CheckBox { IsChecked = true };
 	private readonly CheckBox _maCi = new CheckBox { IsChecked = true };
@@ -38,8 +40,12 @@ public class StatsPage : ContentPage
 	private readonly Entry _paramA = new Entry { Text = "", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Entry _paramB = new Entry { Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
+	/// <summary>结果头第一行：基准 2026-343（最新开出）→ 算 344 期（开奖没补上会标红）。</summary>
+	private readonly Label _basis = new Label { FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
+	// 统一进度卡：计算中… N/M 组合 + 暂停/中断（XyProgress 计数）
+	private CalcProgressCard _calcCard;
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Border _pickPanel;
 	private Border _formPanel;
@@ -108,6 +114,11 @@ public class StatsPage : ContentPage
 		r1.Add(Cb("强制号码", _force), 2, 0);
 		formBody.Children.Add(r1);
 
+		Grid r1b = new Grid { ColumnSpacing = 6 };
+		r1b.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		r1b.Add(F("公式属性类", _class), 0, 0);
+		formBody.Children.Add(r1b);
+
 		Grid r2 = new Grid { ColumnSpacing = 6 };
 		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -154,8 +165,11 @@ public class StatsPage : ContentPage
 		outEx.Clicked += delegate { ResultPanel.ToggleFullscreen(_root, _outBox); };
 		outMore.Clicked += delegate { _ = ShowResultMenu(); };
 		outIn.Children.Add(outHead);
+		outIn.Children.Add(_basis);
+		_calcCard = new CalcProgressCard();
+		outIn.Children.Add(_calcCard);
 		outIn.Children.Add(_busy);
-		outIn.Children.Add(_pbar);
+		// 旧的细进度条不放进界面：进度条 + 暂停/中断统一由 _calcCard 提供（统一样式）
 		outIn.Children.Add(_hint);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
@@ -173,6 +187,10 @@ public class StatsPage : ContentPage
 		_dir.SelectedIndex = 0;
 		foreach (string f in WindowSpecs.Of("stats").Funcs) _func.Items.Add(f);
 		_func.SelectedIndex = 0;
+		// 公式属性类：照源码 LIST1 的写法「名称公式[模NN]」，默认第 0 项
+		for (int ci = 0; ci < MxyEngine.ClassNames.Length; ci++)
+			_class.Items.Add(MxyEngine.ClassNames[ci] + "公式[模" + MxyEngine.ClassMods[ci].ToString("00") + "]");
+		_class.SelectedIndex = 0;
 	}
 
 	/// <summary>
@@ -338,26 +356,17 @@ public class StatsPage : ContentPage
 	{
 		base.OnAppearing();
 		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
+		RefreshBasis();
 		_period.Items.Clear();
 		List<Draw> rows = DrawStore.Rows;
 		if (rows.Count > 0)
 		{
+			// 源码窗口4 IninCtrl4 6140-6148：期次 = g_nTxRecordTotal - 1（最新记录），
+			// 范围 [min(total-1,100), total-1]，没有「下一期」这一项。
 			int from = Math.Max(0, rows.Count - 60);
 			for (int i = from; i < rows.Count; i++)
 			{
 				_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
-			}
-			// 末尾加「下一期」并默认选中（最新已开奖 + 1）
-			if (_period.Items.Count > 0)
-			{
-				string lastP = _period.Items[_period.Items.Count - 1];
-				System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(lastP, "(\\d+)(?!.*\\d)");
-				int lastNo;
-				if (mm.Success && int.TryParse(mm.Value, out lastNo))
-				{
-					string nextP = lastP.Substring(0, mm.Index) + (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0') + lastP.Substring(mm.Index + mm.Length);
-					if (!_period.Items.Contains(nextP)) _period.Items.Add(nextP);
-				}
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
@@ -391,6 +400,7 @@ public class StatsPage : ContentPage
 			Rows = rows,
 			EndIndex = end,
 			Terms = 10,
+			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
 			Dir = _dir.SelectedIndex <= 0 ? 6 : (_dir.SelectedIndex <= 6 ? _dir.SelectedIndex - 1 : _dir.SelectedIndex),
 			ParamA = ParseInt(_paramA.Text, 0),
 			ParamB = ParseInt(_paramB.Text, 0),
@@ -400,17 +410,51 @@ public class StatsPage : ContentPage
 
 		Stopwatch sw = Stopwatch.StartNew();
 		string outp;
+		// 告诉统计内核「这是窗口4 页面自己跑」：它才会写 Total/Bump，进度卡上的 N/M 才是真的；
+		// 方案运算里跑同样的统计步骤时不置位，免得冲掉方案卡片的总数。
+		XyProgress.StatsRun = true;
+		_calcCard.Start("统计");
 		try
 		{
 			_busy.IsVisible = true; _busy.IsRunning = true; _pbar.IsVisible = true; _pbar.Progress = 0.15;
 			outp = await XyFuncRegistry.RunOffThreadAsync(func.Replace("(1)", "").Replace("(2)", ""), ctx);
 			if (string.IsNullOrEmpty(outp)) outp = "该功能没有输出。";
+			if (XyProgress.CancelRequested)
+			{
+				_calcCard.MarkInterrupted();
+				outp = _calcCard.StatusText;   // 已中断：已算 N/M 组合（与卡片同一句话）
+			}
+			else
+			{
+				_calcCard.Finish("计算完成");
+			}
 		}
-		catch (Exception ex) { outp = "执行出错：" + ex.Message; }
+		catch (OperationCanceledException)
+		{
+			_calcCard.MarkInterrupted();
+			outp = _calcCard.StatusText;
+		}
+		catch (Exception ex) { _calcCard.Finish("执行出错"); outp = "执行出错：" + ex.Message; }
+		finally { XyProgress.StatsRun = false; }
 		sw.Stop();
 		_busy.IsRunning = false; _busy.IsVisible = false; _pbar.IsVisible = false;
 		_hint.Text = func + " · 耗时 " + sw.ElapsedMilliseconds + " 毫秒";
 		ResultPanel.Set(_out, ResultFormat.Tidy(outp));
+		RefreshBasis();
+	}
+
+	/// <summary>结果头：基准 2026-343（最新开出）→ 算 344 期；开奖数据没补上就标红。</summary>
+	private void RefreshBasis()
+	{
+		try
+		{
+			_basis.Text = DrawStore.BasisLine();
+			_basis.TextColor = DrawStore.AutoStale ? Color.FromArgb("#E53935") : SubColor;
+			_basis.IsVisible = _basis.Text.Length > 0;
+		}
+		catch
+		{
+		}
 	}
 
 	private async System.Threading.Tasks.Task ShowInputMenu()

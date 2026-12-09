@@ -1429,6 +1429,8 @@ internal static class XyFanganOps
 		int okPeriods = 0;
 
 		XyProgress.Begin();
+		try
+		{
 		for (int pos = start; pos <= end && pos < (rows == null ? 0 : rows.Count); pos++)
 		{
 			run.Gaps.Clear();
@@ -1484,7 +1486,13 @@ internal static class XyFanganOps
 				last = cur;
 			}
 		}
-		XyProgress.End();
+		}
+		finally
+		{
+			// 中断会从 run.Run 里抛 OperationCanceledException 直接跳出循环：
+			// End 必须放 finally，否则 depth 永远 >0，下一次 Begin 清不掉计数
+			XyProgress.End();
+		}
 
 		sb.Append('\n');
 		if (maxFenXi >= 0)

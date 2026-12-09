@@ -913,6 +913,21 @@ internal static class W1Kit
 			LastConstCount = d.P.UseNumber ? consts.Count : 1;
 		}
 
+		// 进度总数（对齐逍遥状态栏「正进行 N 次计算」的口径）：
+		//   总数 = 参数组合数 C(有效参数数, 项数) × 常数档 × 级期数合计(TermTotal) × 历史块数
+		// 截图那组：48 参数、二项、强制使用参数（不排除）→ C(48,2)=1128；不取数值项 → 常数档 1；
+		// 级别期数合计 21 → 1128 × 1 × 21 = 23688（与逍遥一致）。
+		// 内核每枚举一条候选就 Bump(TermTotal) 次（一条候选要和 TermTotal 期比对）。
+		try
+		{
+			long nCombos = CombCount(act.Count, k);
+			long total = nCombos * Math.Max(1, LastConstCount) * Math.Max(1, d.P.TermTotal) * Math.Max(1, XyProgress.Blocks);
+			XyProgress.SetTotal((int)Math.Min(int.MaxValue, total));
+		}
+		catch
+		{
+		}
+
 		long guard = 0;
 		List<int[]> combos = new List<int[]>();
 		{
@@ -983,8 +998,19 @@ internal static class W1Kit
 		f.Number = number;
 		f.Sort = d.P.Sort;
 		f.Type = d.P.Type;
-		XyProgress.Bump();
+		// 进度按「候选 × 级期数合计」计（与 SetTotal 的口径一致）
+		XyProgress.Bump(Math.Max(1, d.P.TermTotal));
 		return f;
+	}
+
+	/// <summary>组合数 C(n,k)（long，够进度估算用）。</summary>
+	private static long CombCount(int n, int k)
+	{
+		if (n < 0 || k < 0 || n < k) return 0;
+		if (k > n - k) k = n - k;
+		long r = 1;
+		for (int i = 1; i <= k; i++) r = r * (n - k + i) / i;
+		return r;
 	}
 
 
@@ -1560,6 +1586,8 @@ internal static class W1Run
 		// 池子直接错了 9 期；也已经没有按字符截断的余地了 —— 段内公式行必须完整。
 		List<string> parts = new List<string>();
 		int blocks = 0;
+		// 历史分析会按块重复枚举，进度总数要乘块数（窗口1 的 N/M 口径 = 组合数 × 期块数）
+		XyProgress.Blocks = Math.Max(1, Math.Min(60, end - from + 1));
 		XyProgress.Begin();
 		try
 		{
@@ -1592,6 +1620,7 @@ internal static class W1Run
 		finally
 		{
 			XyProgress.End();
+			XyProgress.Blocks = 1;
 		}
 		if (blocks == 0) return "期数不够，无法查询。";
 		StringBuilder sb = new StringBuilder();

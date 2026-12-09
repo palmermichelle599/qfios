@@ -88,21 +88,267 @@ public static class DrawStore
 	/// <summary>当前 Rows 属于哪个彩种（下标）。换了彩种就要重载。</summary>
 	public static int LoadedType = -1;
 
-	/// <summary>装载开奖记录：本地缓存（XY\开奖数据\xxx记录.txt）优先，其次包内数据。绝不用没抓到的期次凑数。</summary>
+	/// <summary>调试/自测用时钟（默认 DateTime.Now）；自测里设成 21:40 之类即可模拟开奖前后。</summary>
+	public static Func<DateTime> Clock;
+
+	/// <summary>现在几点（走 Clock，方便自测模拟时间）。</summary>
+	public static DateTime Now
+	{
+		get
+		{
+			try
+			{
+				Func<DateTime> c = Clock;
+				if (c != null) return c();
+			}
+			catch
+			{
+			}
+			return DateTime.Now;
+		}
+	}
+
+	/// <summary>
+	/// 开奖时间阈值（分钟）：新澳大约 21:35。晚场彩种（比如 22:05 的）按它自己声明的开奖时间，
+	/// 取两者里较晚的，免得新一期还没开就去抓。
+	/// </summary>
+	public static int DrawThresholdMinutes()
+	{
+		int t = 21 * 60 + 35;
+		try
+		{
+			DrawType c = DrawRepo.Cur;
+			if (c != null)
+			{
+				int own = c.StarHour * 60 + c.StarMinute;
+				if (own > t) t = own;
+			}
+		}
+		catch
+		{
+		}
+		return t;
+	}
+
+	/// <summary>「应该已经开出的那一期」是哪一天：开奖时间之后算今天，之前算昨天。</summary>
+	public static DateTime ExpectedDrawDate()
+	{
+		DateTime now = Now;
+		int minutes = now.Hour * 60 + now.Minute;
+		return minutes >= DrawThresholdMinutes() ? now.Date : now.Date.AddDays(-1);
+	}
+
+	/// <summary>当前「应开期号」：期号每年从 001 重来，所以就是那一天的年内第几天（2026-12-09 = 343）。</summary>
+	public static int ExpectedPeriod()
+	{
+		return ExpectedDrawDate().DayOfYear;
+	}
+
+	/// <summary>最近一次「开奖时间后自动读最新」的说明（给人看的话，正常为空）。</summary>
+	public static string AutoNote = "";
+	/// <summary>开奖时间过了、但库里最新一期还没到应开的那一期（界面要红字提示，不能静默用旧数据）。</summary>
+	public static bool AutoStale;
+
+	private static bool _ensuring;
+	private static string _autoTriedKey = "";
+	private static DateTime _autoLastTry = DateTime.MinValue;
+	private static bool _autoLastFailed;
+	/// <summary>自动抓取最多让调用方等这么久（毫秒），超时就让它在后台继续，别把界面卡死。</summary>
+	private const int AutoWaitMs = 12000;
+
+	/// <summary>
+	/// 装载开奖记录：本地缓存（XY\开奖数据\xxx记录.txt）优先，其次包内数据。绝不用没抓到的期次凑数。
+	/// 装载前会先按「开奖时间后自动读最新」规则补一次（节流，见 EnsureAfterDrawTimeAsync）。
+	/// </summary>
 	public static async Task<List<Draw>> LoadAsync(bool force)
 	{
 		if (Rows.Count > 0 && !force)
 		{
+			// 内存里已有数据也要过一遍（带节流的）自动补最新检查
+			if (await EnsureAfterDrawTimeAsync().ConfigureAwait(false))
+			{
+				SetRows(await ReadLocalAsync().ConfigureAwait(false));
+			}
 			return Rows;
 		}
-		string text = await DrawRepo.LoadAsync();
+		SetRows(await ReadLocalAsync().ConfigureAwait(false));
+		if (await EnsureAfterDrawTimeAsync().ConfigureAwait(false))
+		{
+			SetRows(await ReadLocalAsync().ConfigureAwait(false));
+		}
+		return Rows;
+	}
+
+	/// <summary>只读本地文件 + 解析（不触发自动抓取，避免递归）。</summary>
+	private static async Task<List<Draw>> ReadLocalAsync()
+	{
+		string text = await DrawRepo.LoadAsync().ConfigureAwait(false);
 		// 换彩种后如果拿不到数据，list 为空 → Rows 必须清空，否则会显示上一个彩种的旧记录
 		List<Draw> list = string.IsNullOrWhiteSpace(text) ? new List<Draw>() : Parse(text);
 		ApplyOffset(list);
+		return list;
+	}
+
+	private static void SetRows(List<Draw> list)
+	{
 		Rows.Clear();
-		Rows.AddRange(list);
+		if (list != null) Rows.AddRange(list);
 		LoadedType = DrawRepo.Current;
-		return Rows;
+	}
+
+	/// <summary>
+	/// 开奖时间之后自动读最新：过了 21:35（或该彩种自己的开奖时间），
+	/// 库里最新一期还不到「应开的那一期」时，自动抓一次最新开奖并落库，让查询/统计/方案运算直接拿到新数据。
+	/// 节流：同一次启动内同一期只尝试一次；失败后 5 分钟内不重复抓（避免卡界面、避免猛轰源站）。
+	/// 返回 true = 这次真的补到了新数据（调用方要重读）；false = 不需要补、或没补上（原因在 AutoNote）。
+	/// </summary>
+	public static async Task<bool> EnsureAfterDrawTimeAsync()
+	{
+		if (_ensuring) return false;
+
+		DateTime expected = ExpectedDrawDate();
+		Draw latest = Latest(Rows);
+		if (!IsOlder(latest, expected))
+		{
+			AutoStale = false;
+			AutoNote = "";
+			return false;
+		}
+
+		// 节流：同一期一次启动内只试一次；失败过的话 5 分钟内不再试
+		string key = expected.ToString("yyyy-MM-dd") + "|" + DrawRepo.Current;
+		double mins = (Now - _autoLastTry).TotalMinutes;
+		if (key == _autoTriedKey && (!_autoLastFailed || mins < 5))
+		{
+			StaleText(latest, expected);
+			return false;
+		}
+		if (_autoLastFailed && mins < 5)
+		{
+			StaleText(latest, expected);
+			return false;
+		}
+
+		_ensuring = true;
+		_autoTriedKey = key;
+		_autoLastTry = Now;
+		bool finished = false;
+		try
+		{
+			// 抓取整体丢到线程池跑：即使调用方在 UI 线程同步等待，也不会死锁
+			Task<DrawRepo.FetchResult> job = Task.Run(delegate () { return DrawRepo.FillToLatestAsync(null); });
+			Task done = await Task.WhenAny(job, Task.Delay(AutoWaitMs)).ConfigureAwait(false);
+			finished = (done == job);
+			if (finished)
+			{
+				try { await job.ConfigureAwait(false); } catch { }
+			}
+
+			List<Draw> fresh = await ReadLocalAsync().ConfigureAwait(false);
+			Draw nowLatest = Latest(fresh);
+			bool reached = !IsOlder(nowLatest, expected);
+			_autoLastFailed = !reached;
+			AutoStale = !reached;
+			if (reached) AutoNote = "";
+			else StaleText(nowLatest, expected);
+			return reached;
+		}
+		catch (Exception ex)
+		{
+			_autoLastFailed = true;
+			AutoStale = true;
+			AutoNote = "开奖数据自动更新失败：" + ex.GetType().Name + " " + ex.Message;
+			return false;
+		}
+		finally
+		{
+			_ensuring = false;
+		}
+	}
+
+	/// <summary>库里最新一期是不是比「应开的那一期」旧（空库、解析不出日期都算旧）。</summary>
+	private static bool IsOlder(Draw latest, DateTime expected)
+	{
+		try
+		{
+			if (latest == null || string.IsNullOrEmpty(latest.Date)) return true;
+			DateTime d;
+			if (!DateTime.TryParseExact(latest.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d)) return true;
+			return d.Date < expected.Date;
+		}
+		catch
+		{
+			return true;
+		}
+	}
+
+	/// <summary>抓不到时的红字文案（用户指定的措辞）+ 标记 AutoStale。</summary>
+	private static void StaleText(Draw latest, DateTime expected)
+	{
+		AutoStale = true;
+		string cur = "无";
+		try
+		{
+			if (latest != null && latest.Date != null && latest.Date.Length >= 4)
+				cur = latest.Date.Substring(0, 4) + "-" + latest.Period;
+		}
+		catch
+		{
+		}
+		// 文案按用户要求一字不改（后台若还在抓，下次进入会再判断）
+		AutoNote = "开奖数据未更新到 " + expected.DayOfYear + " 期（当前最新 " + cur + "），请检查网络或稍后重试";
+	}
+
+	/// <summary>短提示：「开奖数据未更新到 343 期」（结果头拼一行用；没出状况返回空串）。</summary>
+	public static string StaleShortText()
+	{
+		try
+		{
+			if (!AutoStale) return "";
+			string n = AutoNote ?? "";
+			int cut = n.IndexOf('（');
+			if (cut > 0) n = n.Substring(0, cut);
+			return n;
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	/// <summary>结果头后缀：「　｜　⚠ 开奖数据未更新到 343 期」；没出状况返回空串。</summary>
+	public static string StaleSuffix()
+	{
+		string s = StaleShortText();
+		return string.IsNullOrEmpty(s) ? "" : "　｜　⚠ " + s;
+	}
+
+	/// <summary>整行（基准 + 警示）：查询/统计/方案的结果头直接用这个。</summary>
+	public static string BasisLine()
+	{
+		string b = BasisText();
+		string s = StaleSuffix();
+		if (b.Length == 0) return s.Length > 0 ? "⚠ " + StaleShortText() : "";
+		return b + s;
+	}
+
+	/// <summary>
+	/// 结果头统一口径：「基准 2026-343（最新开出）→ 算 344 期」。
+	/// 基准 = 本地库里最新已开出的那一期；算的期 = 基准 + 1。
+	/// </summary>
+	public static string BasisText()
+	{
+		try
+		{
+			Draw latest = Latest(Rows);
+			if (latest == null || string.IsNullOrEmpty(latest.Date) || latest.Date.Length < 4) return "";
+			int p = latest.Period;
+			return "基准 " + latest.Date.Substring(0, 4) + "-" + p + "（最新开出）→ 算 " + (p + 1) + " 期";
+		}
+		catch
+		{
+			return "";
+		}
 	}
 
 	/// <summary>显示期号对齐网站：源期号 + 该彩种的偏移（写入本地文件的一律是源期号，不带偏移）。</summary>

@@ -495,6 +495,16 @@ public class HomePage : ContentPage
 		_drawSlots.Children.Add(hs);
 		_drawTitle.Text = string.Format("{0} · 最新 {1} · 总分 {2}",
 			DrawRepo.Cur.Name, d1.Label, d1.Total);
+		// 统一基准口径：「基准 2026-343（最新开出）→ 算 344 期」；开奖时间后没补上就红字提示，不静默用旧数据
+		try
+		{
+			string basis = DrawStore.BasisText();
+			if (basis.Length > 0) _drawTitle.Text += "　·　" + basis;
+			if (DrawStore.AutoStale && !string.IsNullOrEmpty(DrawStore.AutoNote)) _drawTitle.Text += "\n⚠ " + DrawStore.AutoNote;
+		}
+		catch
+		{
+		}
 		// CC 源（澳5/天六）把官网原始期号也亮出来：
 		// 官网 202612070116 = 12-07 第 116 场 = 我们显示的 1207116，一眼能看出是「进位」还是「日期取错」。
 		if (DrawRepo.Cur.IsCcPw && DrawData.LastCcSourceIssue.Length > 0)

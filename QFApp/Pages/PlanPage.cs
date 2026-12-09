@@ -85,6 +85,8 @@ public class PlanPage : ContentPage
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
 	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
 	private IDispatcherTimer _progTimer;
+	// 统一进度卡：计算中… N/M 组合 + 暂停/中断（XyProgress 计数；方案运算按 步骤×期数 估总数）
+	private CalcProgressCard _calcCard;
 	private bool _running;
 	private System.Threading.CancellationTokenSource _cts;
 
@@ -122,7 +124,16 @@ public class PlanPage : ContentPage
 		_busy.IsRunning = false;
 		_busy.IsVisible = false;
 		_progress.IsVisible = false;
-		_result.Text = "已停止。";
+		// 结果区口径统一（和查询/统计一样）：中断后写「已中断：已算 N/M 组合」，不是干巴巴的「已停止。」
+		if (_calcCard != null)
+		{
+			_calcCard.MarkInterrupted();
+			_result.Text = _calcCard.StatusText;
+		}
+		else
+		{
+			_result.Text = "已停止。";
+		}
 		EndProgress();
 	}
 
@@ -347,8 +358,10 @@ public class PlanPage : ContentPage
 		shareRow.Children.Add(shareRes);
 		_ops.Children.Add(shareRow);
 
+		_calcCard = new CalcProgressCard();
+		_ops.Children.Add(_calcCard);
+		// 旧的细进度条不再放进界面：进度条 + 暂停/中断统一由 _calcCard 提供（统一样式）
 		_progress.IsVisible = false;
-		_ops.Children.Add(_progress);
 		_ops.Children.Add(_progText);
 
 		_emptyHint = new Label
@@ -2926,6 +2939,9 @@ public class PlanPage : ContentPage
 			System.Threading.CancellationToken token = _cts.Token;
 			// 方案运算不设超时（timeoutMs = 0）：重方案（数字循环套幸运同位）单期就要十几分钟，
 			// 只靠「停止」按钮中断（StopRun → XyProgress.RequestCancel）。
+			// 进度总数按「步骤数 × 连算期数」估（内核每个步骤 Bump 一次，见 XyFuncs_Window7.cs 561 行）
+			int steps = _current != null ? Math.Max(1, _current.Steps.Count) : 1;
+			_calcCard.Start("方案运算", steps * terms);
 			outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx, 0);
 			if (token.IsCancellationRequested) outp = "已停止。";
 			_progress.Progress = 1.0;
@@ -2942,6 +2958,17 @@ public class PlanPage : ContentPage
 		{
 			sw.Stop();
 			EndProgress();
+			if (XyProgress.CancelRequested)
+			{
+				_calcCard.MarkInterrupted();
+				string head = _calcCard.StatusText;
+				if (!outp.StartsWith("已中断"))
+					outp = (string.IsNullOrEmpty(head) ? "已中断。" : head) + "\r\n" + outp;
+			}
+			else
+			{
+				_calcCard.Finish("计算完成");
+			}
 			_running = false;
 			if (_execBtn != null) _execBtn.Text = "执行";
 			_busy.IsRunning = false;
@@ -2953,7 +2980,7 @@ public class PlanPage : ContentPage
 		{
 			outp = "[注意] 方案含无效步骤（见「管理」页 ✗），按原版规则整个方案无效，以下结果仅供参考。\n" + outp;
 		}
-		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + "\n") + ResultFormat.Tidy(outp));
+		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + DrawStore.StaleSuffix() + "\n") + ResultFormat.Tidy(outp));
 	}
 
 

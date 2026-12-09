@@ -202,6 +202,15 @@ public static class XyProgress
 	private static readonly object Gate = new object();
 	private static DateTime _start = DateTime.Now;
 	private static int _cancel;
+	private static int _paused;
+	private static int _statsRun;
+	/// <summary>历史分析时外层按块重复枚举，总数估算要乘块数（ChaXunMulti 设置，默认 1）。</summary>
+	private static int _blocks = 1;
+	public static int Blocks
+	{
+		get { return System.Threading.Volatile.Read(ref _blocks); }
+		set { System.Threading.Volatile.Write(ref _blocks, value < 1 ? 1 : value); }
+	}
 
 	public static bool Running { get { return System.Threading.Volatile.Read(ref _running) == 1; } }
 	private static int _total;
@@ -215,6 +224,37 @@ public static class XyProgress
 	public static void RequestCancel() { System.Threading.Volatile.Write(ref _cancel, 1); }
 	public static void ResetCancel() { System.Threading.Volatile.Write(ref _cancel, 0); }
 
+	/// <summary>暂停：Bump 在暂停期间原地等待（可被「中断」打断），继续后接着算。</summary>
+	public static bool Paused { get { return System.Threading.Volatile.Read(ref _paused) == 1; } }
+	public static void SetPaused(bool on) { System.Threading.Volatile.Write(ref _paused, on ? 1 : 0); }
+
+	/// <summary>
+	/// 窗口4「号码统计」页面自己在跑统计时为 true：统计内核此时才 SetTotal/Bump（进度卡显示 N/M）。
+	/// 方案运算里执行统计步骤时是 false —— 否则会把这个方案卡片的「步骤×期数」总数冲掉。
+	/// </summary>
+	public static bool StatsRun
+	{
+		get { return System.Threading.Volatile.Read(ref _statsRun) == 1; }
+		set { System.Threading.Volatile.Write(ref _statsRun, value ? 1 : 0); }
+	}
+
+	/// <summary>
+	/// 开始新一轮（进度卡 Start 调用）：强制把计数 / 总数 / 暂停 / 中断清零。
+	/// 和 Begin 的区别：Begin 只在最外层（depth 0）清，万一上次内核里 End 没配对
+	/// （异常直接跳出），depth 会一直大于 0，Begin 就再也清不动计数；Restart 不看 depth。
+	/// </summary>
+	public static void Restart()
+	{
+		lock (Gate)
+		{
+			System.Threading.Interlocked.Exchange(ref _count, 0);
+			_start = DateTime.Now;
+			System.Threading.Volatile.Write(ref _cancel, 0);
+			System.Threading.Volatile.Write(ref _paused, 0);
+			System.Threading.Volatile.Write(ref _running, 0);   // 新一轮开始，旧的「正在算」状态作废
+		}
+	}
+
 	public static void Begin()
 	{
 		lock (Gate)
@@ -224,6 +264,7 @@ public static class XyProgress
 				System.Threading.Interlocked.Exchange(ref _count, 0);
 				_start = DateTime.Now;
 				System.Threading.Volatile.Write(ref _cancel, 0);
+				System.Threading.Volatile.Write(ref _paused, 0);
 			}
 			_depth++;
 			System.Threading.Volatile.Write(ref _running, 1);
@@ -235,17 +276,37 @@ public static class XyProgress
 		lock (Gate)
 		{
 			if (_depth > 0) _depth--;
-			if (_depth == 0) System.Threading.Volatile.Write(ref _running, 0);
+			if (_depth == 0)
+			{
+				System.Threading.Volatile.Write(ref _running, 0);
+				System.Threading.Volatile.Write(ref _paused, 0);
+			}
+		}
+	}
+
+	/// <summary>
+	/// 抓取这类「没有候选计数」的循环每圈调一次：只做暂停/中断检查，不加计数。
+	/// 暂停期间原地等，点「中断」立刻抛 OperationCanceledException；和 Bump 共用同一对标志，
+	/// 所以进度卡上的「暂停 / 中断」在所有窗口都是同一套行为。
+	/// </summary>
+	public static void Checkpoint()
+	{
+		// 暂停：原地等，期间点「中断」也能马上退出
+		while (System.Threading.Volatile.Read(ref _paused) == 1)
+		{
+			if (System.Threading.Volatile.Read(ref _cancel) == 1) throw new OperationCanceledException("已停止");
+			System.Threading.Thread.Sleep(40);
+		}
+		if (System.Threading.Volatile.Read(ref _cancel) == 1)
+		{
+			throw new OperationCanceledException("已停止");
 		}
 	}
 
 	/// <summary>内核里每算一条候选就调一次（Interlocked，开销可忽略）。</summary>
 	public static void Bump(long n = 1)
 	{
-		if (System.Threading.Volatile.Read(ref _cancel) == 1)
-		{
-			throw new OperationCanceledException("已停止");
-		}
+		Checkpoint();
 		System.Threading.Interlocked.Add(ref _count, n);
 	}
 

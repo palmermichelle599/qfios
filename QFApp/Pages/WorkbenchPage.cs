@@ -27,6 +27,8 @@ public class WorkbenchPage : ContentPage
 	private readonly Picker _level = new Picker { Title = "公式级别" };
 	private readonly Picker _period = new Picker { Title = "查询期" };
 	private readonly Picker _display = new Picker { Title = "显示方式" };
+	/// <summary>「公式显示和保存」当前项的去向提示（6 项各写到哪儿）。</summary>
+	private Label _displayNote;
 	private readonly CheckBox _saveFormula = new CheckBox { IsChecked = true };
 	private readonly CheckBox _zyk = new CheckBox();
 	private readonly CheckBox _excludeSame = new CheckBox();
@@ -48,6 +50,8 @@ public class WorkbenchPage : ContentPage
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
 	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
+	// 统一的「计算中… N/M 组合 + 暂停/中断」进度卡（见 Pages/CalcProgressCard.cs）
+	private CalcProgressCard _calcCard;
 	private IDispatcherTimer _progTimer;
 	private readonly Entry _termsN = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 80 };
 	private readonly Entry _groupSize = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 70 };
@@ -145,15 +149,12 @@ public class WorkbenchPage : ContentPage
 		_stage.SelectedIndexChanged += delegate { s_stageKind = _stage.SelectedIndex; };
 		_stageN.TextChanged += delegate { int v; if (int.TryParse((_stageN.Text ?? "").Trim(), out v) && v > 0) s_stageN = v; };
 
-		// 公式显示和保存
-		_display.Items.Add("带数值带结果");
-		_display.Items.Add("带数值无结果");
-		_display.Items.Add("无数值带结果");
-		_display.Items.Add("无数值无结果");
-		_display.Items.Add("不显示公式");
-		_display.Items.Add("只分析不显示");
-		_display.SelectedIndex = 3;
-		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; };
+		// 公式显示和保存：照源码窗口1 IDD_XY_DIALOG1 COMBO5（Dth742.rc 253）的 6 个选项，
+		// 文案一字不差（原版就是「批里窗口」）。index 与源码 SetCurSel 的 0..5 对齐；
+		// 文案集中在 Services/FormulaOutput.cs（同一个数组既用来建下拉，也用来分派去向，避免两处抄偏）。
+		foreach (string name in FormulaOutput.Names) _display.Items.Add(name);
+		_display.SelectedIndex = 0;
+		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; UpdateDisplayNote(); };
 
 		// 参数按钮
 		_pickParams.Clicked += delegate { _ = Navigation.PushAsync(new ParamSelectPage()); };
@@ -239,6 +240,9 @@ public class WorkbenchPage : ContentPage
 		};
 		VerticalStackLayout showIn = new VerticalStackLayout { Spacing = 8 };
 		showIn.Children.Add(Field("公式显示和保存", _display));
+		// 去向提示：6 个选项各写到哪儿，选完立刻显示，避免「以为选了但悄悄按第一项处理」
+		_displayNote = new Label { FontSize = 10, TextColor = Color.FromArgb("#7A8794"), LineBreakMode = LineBreakMode.WordWrap };
+		showIn.Children.Add(_displayNote);
 		Grid opt = new Grid
 		{
 			ColumnDefinitions =
@@ -252,6 +256,7 @@ public class WorkbenchPage : ContentPage
 		showIn.Children.Add(opt);
 		showBox.Content = showIn;
 		form.Children.Add(showBox);
+		UpdateDisplayNote();
 
 		// ⑤ 排除相同 / 强制使用参数；只需要找到 / 历史分析
 		Grid r5 = new Grid
@@ -430,8 +435,10 @@ public class WorkbenchPage : ContentPage
 		outIn.Children.Add(outHead);
 		_baseNote = new Label { FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
 		outIn.Children.Add(_baseNote);
+		_calcCard = new CalcProgressCard();
+		outIn.Children.Add(_calcCard);
 		outIn.Children.Add(_busy);
-		outIn.Children.Add(_pbar);
+		// 旧的细进度条不再显示：进度条 + 暂停/中断统一由 _calcCard 提供（统一样式）
 		outIn.Children.Add(_progText);
 		outIn.Children.Add(_out);
 		outBox.Content = outIn;
@@ -503,7 +510,7 @@ public class WorkbenchPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set(Sk("stage"), _stage.SelectedIndex);
 			// 查询期故意不做跨会话记忆：基准期永远默认「最新开出」，旧期次会把基准带回老日期
 			Microsoft.Maui.Storage.Preferences.Set(Sk("terms"), _terms.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("display"), _display.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("display2"), _display.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("func"), _func.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("stageN"), _stageN.Text ?? "");
 			Microsoft.Maui.Storage.Preferences.Set(Sk("exN"), _excludeN.Text ?? "");
@@ -537,7 +544,7 @@ public class WorkbenchPage : ContentPage
 			_stage.SelectedIndex = Math.Min(_stage.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("stage"), _stage.SelectedIndex)));
 			// 查询期不恢复（见 SaveSettings 注释），默认由 FillPickers 选中最新开出那一期
 			_terms.SelectedIndex = Math.Min(_terms.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("terms"), _terms.SelectedIndex)));
-			_display.SelectedIndex = Math.Min(_display.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("display"), _display.SelectedIndex)));
+			_display.SelectedIndex = Math.Min(_display.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("display2"), _display.SelectedIndex)));
 			_func.SelectedIndex = Math.Min(_func.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("func"), _func.SelectedIndex)));
 			_stageN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("stageN"), _stageN.Text ?? "");
 			_excludeN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("exN"), _excludeN.Text ?? "");
@@ -740,6 +747,9 @@ public class WorkbenchPage : ContentPage
 			_baseNote.Text += "  ·  " + _periodNotice;
 			_periodNotice = "";
 		}
+		// 开奖时间过了但库里没补上：同一行后面标红提示，不静默用旧数据
+		_baseNote.Text += DrawStore.StaleSuffix();
+		_baseNote.TextColor = DrawStore.AutoStale ? Color.FromArgb("#E53935") : SubColor;
 	}
 
 
@@ -1205,17 +1215,23 @@ public class WorkbenchPage : ContentPage
 			ResultPanel.Set(_out, "计算中…");
 			ShowBusy(true);
 			BeginProgress();
+			_calcCard.Start("查询");
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
+				outp = ApplyDisplayChoice(outp);
 				ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + outp));
 			}
 			catch (OperationCanceledException)
 			{
-				ResultPanel.Set(_out, "已停止（你点了「停止」）。");
+				_calcCard.MarkInterrupted();
+				// 结果区和进度卡同一句话（已中断：已算 N/M 组合），口径由 CalcProgressCard 统一
+				ResultPanel.Set(_out, _calcCard.StatusText);
 			}
 			finally
 			{
+				if (XyProgress.CancelRequested) _calcCard.MarkInterrupted();
+				else _calcCard.Finish("计算完成 · 已算 " + XyProgress.Count.ToString("N0") + " 组合");
 				EndProgress();
 				ShowBusy(false);
 			}
@@ -1244,6 +1260,7 @@ public class WorkbenchPage : ContentPage
 		ResultPanel.Set(_out, "计算中…");
 		ShowBusy(true);
 		BeginProgress();
+		_calcCard.Start("查询");
 		Task<string> work = Task.Run(delegate
 		{
 			switch (_mode)
@@ -1268,9 +1285,11 @@ public class WorkbenchPage : ContentPage
 		Task done = await Task.WhenAny(work, Task.Delay(180000));
 		if (done != (Task)work)
 		{
+			_calcCard.MarkInterrupted();
 			EndProgress();
 			ShowBusy(false);
-			ResultPanel.Set(_out, "计算超过 180 秒已放弃等待（后台可能仍在跑）。\n请把期数或参数数量调小后重试。");
+			ResultPanel.Set(_out, _calcCard.StatusText
+				+ "\r\n计算超过 180 秒已放弃等待（后台可能仍在跑）。\r\n请把期数或参数数量调小后重试。");
 			return;
 		}
 		bool cancelled = XyProgress.CancelRequested;
@@ -1278,19 +1297,24 @@ public class WorkbenchPage : ContentPage
 		ShowBusy(false);
 		if (cancelled)
 		{
-			ResultPanel.Set(_out, "已停止（你点了「停止」）。");
+			_calcCard.MarkInterrupted();
+			ResultPanel.Set(_out, _calcCard.StatusText);
 			return;
 		}
 		try
 		{
-			ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + work.Result));
+			string res = _mode == "query" ? ApplyDisplayChoice(work.Result) : work.Result;
+			ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + res));
+			_calcCard.Finish("计算完成");
 		}
 		catch (OperationCanceledException)
 		{
-			ResultPanel.Set(_out, "已停止（你点了「停止」）。");
+			_calcCard.MarkInterrupted();
+			ResultPanel.Set(_out, _calcCard.StatusText);
 		}
 		catch (Exception ex)
 		{
+			_calcCard.Finish("执行出错");
 			ResultPanel.Set(_out, "执行出错：" + ex.GetType().Name + " " + ex.Message);
 		}
 	}
@@ -1398,6 +1422,31 @@ public class WorkbenchPage : ContentPage
 	}
 
 	/// <summary>按界面当前状态构造功能上下文。</summary>
+	/// <summary>
+	/// 窗口1「公式显示和保存」6 项的去向（源码 IDD_XY_DIALOG1 COMBO5，Dth742.rc 253；
+	/// 分支语义照 XiaoYaoDlg.cpp 的 0..5 选项）。具体分派见 Services/FormulaOutput.cs：
+	///   0 公式在结果框显示 → 原样输出（结果区就是"结果框"）
+	///   1 公式强制文本输出 → 不走结果清单，只写公式文本
+	///   2 公式直接文本输出 → 直接输出公式文本（不带说明）
+	///   3 公式添入分组窗口 → FormulaInbox 给窗口6（GroupPage 追加到公式输入框）
+	///   4 公式添入批里窗口 → 窗口3（BatchPage）
+	///   5 公式添入验证窗口 → 窗口2（VerifyPage）
+	/// </summary>
+	private string ApplyDisplayChoice(string outp)
+	{
+		return FormulaOutput.Apply(_display.SelectedIndex, outp);
+	}
+
+	/// <summary>刷新「公式显示和保存」下面的去向提示（选项 → 写到哪个窗口）。</summary>
+	private void UpdateDisplayNote()
+	{
+		if (_displayNote == null) return;
+		int mode = _display.SelectedIndex;
+		string s = FormulaOutput.Describe(mode);
+		_displayNote.Text = s;
+		_displayNote.TextColor = Color.FromArgb("#7A8794");
+	}
+
 	private XyFuncContext BuildContext(int from, int to, string func)
 	{
 		List<XyVerify.Row> rows = new List<XyVerify.Row>(DrawStore.Rows.Count);

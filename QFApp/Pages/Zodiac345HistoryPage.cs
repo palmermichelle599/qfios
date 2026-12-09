@@ -67,6 +67,8 @@ namespace QFApp.Pages
 		private Label _hintLabel;
 		private Label _refreshLabel;
 		private Label _failLabel;
+		private Label _basisLabel;
+		private Label _staleLabel;
 		private VerticalStackLayout _cardsHost;
 		/// <summary>当前类型："" = 3-5肖，一肖，七尾。三个类型分目录存档、分开显示。</summary>
 		private string _kind = "";
@@ -264,6 +266,11 @@ namespace QFApp.Pages
 			root.Children.Add(BuildHead());
 			root.Children.Add(BuildKindRow());
 			root.Children.Add(BuildStatusRow());
+
+			// 「基准 2026-343（最新开出）→ 算 344 期」：统一口径（查询/统计/方案都按这个基准算）
+			_basisLabel = new Label { FontSize = FontAux, TextColor = TitleColor, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
+			root.Children.Add(_basisLabel);
+
 			root.Children.Add(BuildFetchRow());
 
 			// 抓取结果（成功绿字 / 失败红字）
@@ -279,6 +286,10 @@ namespace QFApp.Pages
 			// 刷新失败（网络/解析/源站变更）的具体原因 + 尝试过的地址
 			_failLabel = new Label { FontSize = FontTiny, TextColor = Hit, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
 			root.Children.Add(_failLabel);
+
+			// 开奖时间已过、但库里还没补到应开的那一期：醒目红字，绝不静默用旧数据
+			_staleLabel = new Label { FontSize = FontAux, TextColor = Hit, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
+			root.Children.Add(_staleLabel);
 
 			_cardsHost = new VerticalStackLayout { Spacing = 4 };
 			root.Children.Add(_cardsHost);
@@ -686,6 +697,18 @@ namespace QFApp.Pages
 				{
 					_failLabel.Text = DrawRepo.LastFailText ?? "";
 					_failLabel.IsVisible = !string.IsNullOrEmpty(DrawRepo.LastFailText);
+				}
+				if (_basisLabel != null)
+				{
+					string basis = DrawStore.BasisText();
+					_basisLabel.Text = basis;
+					_basisLabel.IsVisible = basis.Length > 0;
+				}
+				if (_staleLabel != null)
+				{
+					bool stale = DrawStore.AutoStale && !string.IsNullOrEmpty(DrawStore.AutoNote);
+					_staleLabel.Text = stale ? DrawStore.AutoNote : "";
+					_staleLabel.IsVisible = stale;
 				}
 			}
 			catch

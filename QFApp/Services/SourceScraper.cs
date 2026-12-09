@@ -157,6 +157,8 @@ public static class SourceScraper
 				await gate.WaitAsync(ct);
 				try
 				{
+					// 进度卡的暂停/中断：暂停在这里原地等，中断抛 OperationCanceledException
+					XyProgress.Checkpoint();
 					progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name);
 					slots[idx] = await ScrapeSourceAsync(rule, progress, ct);
 				}
@@ -580,6 +582,8 @@ public static class SourceScraper
 
 	private static async Task<string> GetAsync(string url, CancellationToken ct, string what)
 	{
+		// 每次请求前过一个「暂停/中断」检查点（多源抓取的暂停就是停在这里，继续后接着抓）
+		XyProgress.Checkpoint();
 		if (string.IsNullOrEmpty(url)) throw new Exception("地址为空");
 		Exception last = null;
 		for (int attempt = 0; attempt < 2; attempt++)
