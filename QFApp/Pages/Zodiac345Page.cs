@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
+using QFApp.Services;
 
 namespace QFApp.Pages;
 
@@ -38,12 +39,17 @@ public class Zodiac345Page : ContentPage
 	private readonly Label _status = new() { Text = "准备就绪", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") };
 	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11, FontFamily = "Menlo", BackgroundColor = Colors.White, HeightRequest = 420 };
 	private readonly Picker _kind = new() { Title = "肖数" };
-	/// <summary>统计类型：三/四/五肖（ar_list 全量）或 一肖（澳门①肖中特）。</summary>
+	/// <summary>统计类型：三/四/五肖（ar_list 全量）、一肖（多源）、七尾（多源）。</summary>
 	private readonly Picker _mode = new() { Title = "统计类型" };
+	/// <summary>「来源」按钮：展开/收起多选；多源模式下才显示。</summary>
+	private readonly Button _srcBtn = new() { Text = "来源：", FontSize = 11, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+	private readonly VerticalStackLayout _srcPanel = new() { Spacing = 2, IsVisible = false };
+	private readonly List<(ScrapeRule rule, CheckBox box)> _srcChecks = new();
+	private Grid _delRow;
 	private readonly Entry _delNo = new() { Placeholder = "删编号，如 1,3,5", FontSize = 12 };
 	private readonly Button _run;
-	/// <summary>一肖那一次的完整结果（成功/失败清单），重绘统计时要用。</summary>
-	private QFApp.Services.YiXiaoResult _one;
+	/// <summary>多源（一肖/七尾）最近一次的结果，重绘统计时要用。</summary>
+	private MultiStatResult _last;
 
 	private readonly Dictionary<int, Dictionary<string, string>> _data = new()
 	{
@@ -99,10 +105,16 @@ public class Zodiac345Page : ContentPage
 		modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		modeRow.Add(new Label { Text = "类型", FontSize = 12, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		_mode.Items.Add("三/四/五肖（ar_list）");
-		_mode.Items.Add("一肖（澳门①肖中特）");
+		_mode.Items.Add("一肖（多源）");
+		_mode.Items.Add("七尾（多源）");
 		_mode.SelectedIndex = 0;
 		modeRow.Add(_mode, 1, 0);
 		root.Children.Add(modeRow);
+
+		// 多源模式：来源多选（勾选要合并统计的站点/专栏）
+		_srcBtn.Clicked += delegate { _srcPanel.IsVisible = !_srcPanel.IsVisible; };
+		root.Children.Add(_srcBtn);
+		root.Children.Add(_srcPanel);
 
 		root.Children.Add(_url);
 
@@ -167,6 +179,7 @@ public class Zodiac345Page : ContentPage
 			_status.TextColor = Color.FromArgb("#34C759");
 		};
 		del.Add(doReset, 3, 0);
+		_delRow = del;
 		root.Children.Add(del);
 
 		root.Children.Add(_out);
@@ -176,39 +189,139 @@ public class Zodiac345Page : ContentPage
 		ApplyMode();
 	}
 
-	/// <summary>当前是不是「一肖」模式。</summary>
-	private bool IsOneMode => _mode.SelectedIndex == 1;
+	/// <summary>当前类型：0=三/四/五肖，1=一肖（多源），2=七尾（多源）。</summary>
+	private string CurrentKind => _mode.SelectedIndex == 1 ? "一肖" : (_mode.SelectedIndex == 2 ? "七尾" : "");
 
-	/// <summary>切换三/四/五肖 与 一肖：换数据源、换删除下拉、清空旧结果。</summary>
+	private bool IsMultiMode => _mode.SelectedIndex >= 1;
+
+	/// <summary>切换类型：换数据源、换来源清单、换删除行可见性，清空旧结果。</summary>
 	private void ApplyMode()
 	{
-		bool one = IsOneMode;
+		bool multi = IsMultiMode;
 		try
 		{
-			_kind.IsEnabled = !one;
-			_kind.SelectedIndex = one ? 3 : 0;
-			_url.IsVisible = !one;
-			_qi.Placeholder = one ? "留空=列表最新一期" : "留空=抓到底";
+			_kind.IsEnabled = !multi;
+			_kind.SelectedIndex = 0;
+			_url.IsVisible = !multi;
+			_qi.Placeholder = multi ? "期号，如 343（留空=各源最新一期）" : "留空=抓到底";
+			_delRow.IsVisible = !multi;
 		}
 		catch
 		{
 		}
-		if (one)
-		{
-			string src = QFApp.Services.YiXiaoScraper.SourceUrl;
-			_url.Text = src;
-			_status.Text = "一肖：源 " + (src.Length > 0 ? src : "（没找到「一肖」抓取规则）");
-			_status.TextColor = Color.FromArgb("#8A97A5");
-			_out.Text = "一肖模式：填期号（留空 = 列表页最新一期），点「开始抓取」。\n"
-				+ "抓 am1x 列表里的全部「①肖中特」条目，按生肖统计被推荐了多少次。";
-		}
-		else
+
+		if (!multi)
 		{
 			_url.Text = Default345Url;
+			_srcBtn.IsVisible = false;
+			_srcPanel.IsVisible = false;
 			_status.Text = "准备就绪";
 			_status.TextColor = Color.FromArgb("#8A97A5");
 			_out.Text = "";
+			return;
 		}
+
+		RebuildSources();
+		string kind = CurrentKind;
+		_status.Text = "来源：" + SourceScraper.RulesOf(kind).Count + " 个（可多选）";
+		_status.TextColor = Color.FromArgb("#8A97A5");
+		_out.Text = kind + "模式：先选来源（默认全部），再填期号（留空=各源最新一期），点「开始抓取」。\n"
+			+ "只统计框里填的那一期；结果按来源分组显示每条来源贡献多少条。";
+	}
+
+	/// <summary>按当前类型重建来源勾选清单（全部默认勾选）。</summary>
+	private void RebuildSources()
+	{
+		_srcChecks.Clear();
+		_srcPanel.Children.Clear();
+		string kind = CurrentKind;
+		if (kind.Length == 0)
+		{
+			_srcBtn.IsVisible = false;
+			_srcPanel.IsVisible = false;
+			return;
+		}
+		_srcBtn.IsVisible = true;
+		_srcPanel.IsVisible = false;
+
+		Grid tools = new() { ColumnSpacing = 6 };
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		tools.Add(new Label { Text = kind + "来源（勾选后合并统计）", FontSize = 10.5F, TextColor = Color.FromArgb("#8A97A5"), VerticalOptions = LayoutOptions.Center }, 0, 0);
+		Button all = new() { Text = "全选", FontSize = 10.5F, HeightRequest = 28, Padding = new Thickness(8, 0), CornerRadius = 6, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B") };
+		Button none = new() { Text = "全不选", FontSize = 10.5F, HeightRequest = 28, Padding = new Thickness(8, 0), CornerRadius = 6, BackgroundColor = Color.FromArgb("#F1F3F5"), TextColor = Color.FromArgb("#6B7A8A") };
+		tools.Add(all, 1, 0);
+		tools.Add(none, 2, 0);
+		_srcPanel.Children.Add(tools);
+
+		List<ScrapeRule> rules = SourceScraper.RulesOf(kind);
+		foreach (ScrapeRule rule in rules)
+		{
+			CheckBox cb = new() { IsChecked = true, VerticalOptions = LayoutOptions.Center };
+			cb.CheckedChanged += delegate { UpdateSrcButton(); };
+			HorizontalStackLayout row = new() { Spacing = 4 };
+			row.Children.Add(cb);
+			row.Children.Add(new Label { Text = rule.Name, FontSize = 11, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center });
+			_srcPanel.Children.Add(row);
+			_srcChecks.Add((rule, cb));
+		}
+		all.Clicked += delegate
+		{
+			foreach (var it in _srcChecks) it.box.IsChecked = true;
+			UpdateSrcButton();
+		};
+		none.Clicked += delegate
+		{
+			foreach (var it in _srcChecks) it.box.IsChecked = false;
+			UpdateSrcButton();
+		};
+		UpdateSrcButton();
+	}
+
+	private void UpdateSrcButton()
+	{
+		int total = _srcChecks.Count;
+		int sel = _srcChecks.Count(x => x.box.IsChecked);
+		_srcBtn.Text = "来源：已选 " + sel + "/" + total + (sel == total && total > 0 ? "（全部）" : "") + " ▾";
+	}
+
+	/// <summary>
+	/// 期号输入：接受 343 / 343期 / 第343期 / 2026-343 / 2026年343期。
+	/// 返回 343（1~999）；有 20xx 年份时带出 year。留空返回 0（=各源最新一期）。
+	/// </summary>
+	private static int ParsePeriodInput(string text, out int year)
+	{
+		year = 0;
+		if (string.IsNullOrEmpty(text)) return 0;
+		MatchCollection ms = Regex.Matches(text, @"\d+");
+		if (ms.Count == 0) return 0;
+		int period = 0;
+		foreach (Match m in ms)
+		{
+			string s = m.Value;
+			if (s.Length >= 4 && s.StartsWith("20", StringComparison.Ordinal))
+			{
+				if (int.TryParse(s.Substring(0, 4), out int y) && y >= 2000 && y <= 2099)
+				{
+					year = y;
+					s = s.Length > 4 ? s.Substring(4) : "";
+				}
+			}
+			if (s.Length == 0) continue;
+			if (int.TryParse(s, out int p) && p > 0)
+			{
+				if (p > 999) p = p % 1000;
+				if (p > 0) period = p;
+			}
+		}
+		return period;
+	}
+
+	private static string PeriodLabel(int period, int year)
+	{
+		if (period <= 0) return "最新";
+		return (year > 0 ? year + "年" : "") + period + "期";
 	}
 
 	private static int KindOf(int index)
@@ -343,9 +456,9 @@ public class Zodiac345Page : ContentPage
 
 	private void Render()
 	{
-		if (IsOneMode)
+		if (IsMultiMode)
 		{
-			_out.Text = OneStatText();
+			_out.Text = MultiStatText();
 			return;
 		}
 		List<string> parts = new();
@@ -354,52 +467,94 @@ public class Zodiac345Page : ContentPage
 	}
 
 	/// <summary>
-	/// 一肖统计：按「〖N次〗:鼠,牛,…(M码)」版式（和历史页/抓取工具一致），
-	/// 附带总条目数、成功/解析失败条数与失败标题清单。
+	/// 多源（一肖/七尾）结果：按生肖/尾数分组统计 + 每个来源贡献几条 + 失败清单。
+	/// 一肖版式 〖N次〗:鼠,牛…,(M码)；七尾版式 〖N次〗:0尾,2尾…,(M码)。
 	/// </summary>
-	private string OneStatText()
+	private string MultiStatText()
 	{
-		List<(int idx, string name, string z)> recs = Visible(1);
-		int total = recs.Count;
-		Dictionary<char, int> zc = new();
-		foreach (char c in Zodiac) zc[c] = 0;
+		MultiStatResult r = _last;
+		if (r == null) return "";
+		string kind = r.Kind;
+		int period = r.Period;
+		List<StatRow> rows = new();
+		foreach (SourceResult s in r.Sources) rows.AddRange(s.Rows.Where(x => x.Period == period));
+		int total = rows.Count;
+
+		List<string> lines = new();
+		lines.Add("📊 " + r.PeriodLabel + " " + kind + "统计｜" + total + " 条（"
+			+ r.Sources.Count(s => s.Rows.Any(x => x.Period == period)) + " 个源有数据）");
+		if (r.PeriodFromBlank) lines.Add("说明：期号留空 → 用了最新 " + period + " 期");
+
 		int check = 0;
-		foreach (var r in recs)
+		if (kind == "七尾")
 		{
-			foreach (char c in r.z)
+			Dictionary<int, int> tc = new();
+			for (int i = 0; i < 10; i++) tc[i] = 0;
+			foreach (StatRow row in rows)
 			{
-				if (!zc.ContainsKey(c)) continue;
-				zc[c]++;
+				foreach (string part in (row.Value ?? "").Split(','))
+				{
+					if (!int.TryParse(part, out int t) || !tc.ContainsKey(t)) continue;
+					tc[t]++;
+					check++;
+				}
+			}
+			lines.Add("校验 " + total + "×7=" + (total * 7) + " 实际 " + check + " " + (check == total * 7 ? "✅" : "⚠️"));
+			foreach (var g in tc.GroupBy(x => x.Value).OrderByDescending(g2 => g2.Key))
+			{
+				List<int> ts = g.Select(x => x.Key).OrderBy(x => x).ToList();
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
+			}
+		}
+		else
+		{
+			Dictionary<string, int> zc = new();
+			foreach (char c in Zodiac) zc[c.ToString()] = 0;
+			foreach (StatRow row in rows)
+			{
+				if (string.IsNullOrEmpty(row.Value) || row.Value.Length != 1) continue;
+				if (!zc.ContainsKey(row.Value)) continue;
+				zc[row.Value]++;
 				check++;
+			}
+			lines.Add("校验 " + total + "×1=" + total + " 实际 " + check + " " + (check == total ? "✅" : "⚠️"));
+			foreach (var g in zc.GroupBy(x => x.Value).OrderByDescending(g2 => g2.Key))
+			{
+				List<string> zs = g.Select(x => x.Key).OrderBy(z => Zodiac.IndexOf(z[0])).ToList();
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", zs) + ",(" + zs.Count + "码)");
 			}
 		}
 
-		List<string> lines = new()
+		// 每个源贡献几条（失败的源单独标出来）
+		lines.Add("");
+		lines.Add("来源明细：");
+		foreach (SourceResult s in r.Sources)
 		{
-			"📊 " + _ql + " 一肖统计｜共 " + total + " 人",
-			"校验 " + total + "×1=" + total + " 实际 " + check + " " + (total == check ? "✅" : "⚠️")
-		};
-		foreach (var g in zc.GroupBy(x => x.Value).OrderByDescending(g2 => g2.Key))
-		{
-			List<char> zs = g.Select(x => x.Key).OrderBy(c => Zodiac.IndexOf(c)).ToList();
-			lines.Add("〖" + g.Key + "次〗:" + string.Join(",", zs) + ",(" + zs.Count + "码)");
+			int n = s.Rows.Count(x => x.Period == period);
+			int f = s.Fails.Count(x => x.Period == period);
+			string state = "";
+			if (n == 0)
+			{
+				if (!string.IsNullOrEmpty(s.Error)) state = "｜" + s.Error;
+				else if (s.IsListSource || s.MarkerSeen) state = "｜该源没有第 " + period + " 期";
+				else state = "｜该源没有" + kind + "（页面里没有该标记）";
+			}
+			lines.Add("· " + s.Name + "：" + kind + " " + n + " 条｜"
+				+ (kind == "一肖" ? "七尾" : "一肖") + " —（该源不提供）｜失败 " + f + state);
 		}
 
-		if (_one != null)
+		List<StatFail> fails = new();
+		foreach (SourceResult s in r.Sources) fails.AddRange(s.Fails.Where(x => x.Period == period));
+		if (fails.Count > 0)
 		{
 			lines.Add("");
-			lines.Add("总条目 " + _one.TargetItemCount + " 条｜成功 " + _one.OkCount + " 条｜解析失败 " + _one.FailCount + " 条");
-			if (!string.IsNullOrEmpty(_one.Note)) lines.Add("说明：" + _one.Note);
-			if (_one.FailCount > 0)
+			lines.Add("⚠ 解析失败 " + fails.Count + " 条：");
+			for (int i = 0; i < fails.Count; i++)
 			{
-				lines.Add("⚠ 解析失败 " + _one.FailCount + " 条：");
-				for (int i = 0; i < _one.Fails.Count; i++)
-				{
-					QFApp.Services.YiXiaoFail f = _one.Fails[i];
-					lines.Add((i + 1) + ". " + f.Title);
-					if (!string.IsNullOrEmpty(f.Url)) lines.Add("   地址：" + f.Url);
-					lines.Add("   原因：" + f.Reason);
-				}
+				StatFail f = fails[i];
+				lines.Add((i + 1) + ". " + f.Source + " · " + f.Title);
+				if (!string.IsNullOrEmpty(f.Url)) lines.Add("   地址：" + f.Url);
+				lines.Add("   原因：" + f.Reason);
 			}
 		}
 		return string.Join("\n", lines);
@@ -427,24 +582,33 @@ public class Zodiac345Page : ContentPage
 
 	private async Task RunAsync()
 	{
-		if (IsOneMode) await RunOneAsync();
+		if (IsMultiMode) await RunMultiAsync();
 		else await Run345Async();
 	}
 
-	/// <summary>一肖模式：am1x 列表 → 该期全部 ①肖中特 → 并发抓详情（失败逐条计数）。</summary>
-	private async Task RunOneAsync()
+	/// <summary>
+	/// 多源模式（一肖 / 七尾）：勾选的来源逐个抓，合并统计；
+	/// 期号只认框里填的那一期（留空时才用各源最新一期，并在结果里写明）。
+	/// </summary>
+	private async Task RunMultiAsync()
 	{
 		if (_cts != null) return;
-		int period = int.TryParse((_qi.Text ?? "").Trim(), out int q) ? q : 0;
-		_ql = period > 0 ? period + "期" : "最新";
+		string kind = CurrentKind;
+		int year;
+		int period = ParsePeriodInput(_qi.Text, out year);
+		_ql = PeriodLabel(period, year);
+
+		List<ScrapeRule> rules = _srcChecks.Where(x => x.box.IsChecked).Select(x => x.rule).ToList();
+		if (rules.Count == 0)
+		{
+			await DisplayAlert("提示", "先在「来源」里勾选至少一个来源", "好");
+			return;
+		}
 
 		_cts = new CancellationTokenSource();
 		_run.IsEnabled = false;
-		_one = null;
-		_data[1].Clear();
-		_idx[1].Clear();
-		_deleted[1].Clear();
-		_out.Text = _ql + " 一肖：开始抓取…";
+		_last = null;
+		_out.Text = _ql + " " + kind + "：开始抓取（" + rules.Count + " 个来源）…";
 		_status.TextColor = Color.FromArgb("#8A97A5");
 
 		try
@@ -453,53 +617,48 @@ public class Zodiac345Page : ContentPage
 			{
 				try { _status.Text = s; } catch { }
 			});
-			QFApp.Services.YiXiaoResult r = await QFApp.Services.YiXiaoScraper.FetchDetailedAsync(period, progress, _cts.Token);
-			_one = r;
+			MultiStatResult r = await SourceScraper.FetchAsync(rules, period, progress, _cts.Token);
+			_last = r;
 
 			if (!string.IsNullOrEmpty(r.Error))
 			{
-				_out.Text = "❌ 一肖抓取失败：\n" + r.Error;
+				_out.Text = "❌ " + kind + "抓取失败：\n" + r.Error;
 				_status.Text = "抓取失败";
 				_status.TextColor = Color.FromArgb("#FF3B30");
-				await DisplayAlert("一肖抓取失败", r.Error, "好");
+				await DisplayAlert(kind + "抓取失败", r.Error, "好");
 				return;
 			}
 
-			_ql = r.Period > 0 ? r.Period + "期" : _ql;
-			foreach (QFApp.Services.YiXiaoRow row in r.Rows)
-			{
-				if (string.IsNullOrEmpty(row.Source) || string.IsNullOrEmpty(row.Zodiac)) continue;
-				if (_data[1].ContainsKey(row.Source)) continue;
-				_data[1][row.Source] = row.Zodiac;
-				_idx[1][row.Source] = _idx[1].Count + 1;
-			}
-
-			string text = OneStatText();
+			_ql = r.PeriodLabel.Length > 0 ? r.PeriodLabel : _ql;
+			string text = MultiStatText();
 			_out.Text = text;
-			if (r.OkCount == 0)
+
+			int rows = r.RowCount(r.Period);
+			int fails = r.FailCount(r.Period);
+			if (rows == 0)
 			{
-				_status.Text = "0 条成功（失败 " + r.FailCount + "）";
+				_status.Text = "0 条成功（失败 " + fails + "）";
 				_status.TextColor = Color.FromArgb("#FF3B30");
-				await DisplayAlert("没有抓到一肖",
-					_ql + " 的 " + r.TargetItemCount + " 条「①肖中特」全部解析失败，原因见结果区。", "好");
+				await DisplayAlert("没有抓到" + kind,
+					_ql + " 的 " + kind + " 全部解析失败（" + fails + " 条），原因见结果区。", "好");
 				return;
 			}
 
 			try { await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(text); } catch { }
 
-			// 一肖单独一个文件名前缀，和三肖/四肖/五肖的存档混不起来（同目录 XY\三肖统计\）
-			string saved = QFApp.Services.Zodiac345Store.Save(_ql, text, "一肖");
+			// 一肖/七尾各自一个文件名前缀，和三肖/四肖/五肖的存档混不起来（同目录 XY\三肖统计\）
+			string saved = Zodiac345Store.Save(_ql, text, kind);
 
-			_status.Text = "✓ " + _ql + " 成功 " + r.OkCount + "/" + r.TargetItemCount + " 条";
-			if (r.FailCount > 0) _status.Text += "（失败 " + r.FailCount + "）";
+			_status.Text = "✓ " + _ql + " " + kind + " " + rows + " 条";
+			if (fails > 0) _status.Text += "（失败 " + fails + "）";
 			_status.Text += "　已复制";
 			if (!string.IsNullOrEmpty(saved)) _status.Text += "　已存档";
-			_status.TextColor = r.FailCount > 0 ? Color.FromArgb("#E5A000") : Color.FromArgb("#34C759");
+			_status.TextColor = fails > 0 ? Color.FromArgb("#E5A000") : Color.FromArgb("#34C759");
 
-			if (r.FailCount > 0)
+			if (fails > 0)
 			{
-				await DisplayAlert("一肖抓取完成（有失败）",
-					"成功 " + r.OkCount + " 条，解析失败 " + r.FailCount + " 条。\n失败条目的标题和原因列在结果区（可以上滑看）。", "好");
+				await DisplayAlert(kind + "抓取完成（有失败）",
+					"成功 " + rows + " 条，解析失败 " + fails + " 条。\n失败条目的标题和原因列在结果区（可以上滑看）。", "好");
 			}
 		}
 		catch (OperationCanceledException)
@@ -508,10 +667,10 @@ public class Zodiac345Page : ContentPage
 		}
 		catch (Exception ex)
 		{
-			_out.Text = "❌ 一肖抓取出错：\n" + ex.GetType().Name + "：" + ex.Message;
+			_out.Text = "❌ " + kind + "抓取出错：\n" + ex.GetType().Name + "：" + ex.Message;
 			_status.Text = "抓取出错";
 			_status.TextColor = Color.FromArgb("#FF3B30");
-			await DisplayAlert("一肖抓取出错", ex.GetType().Name + "：" + ex.Message, "好");
+			await DisplayAlert(kind + "抓取出错", ex.GetType().Name + "：" + ex.Message, "好");
 		}
 		finally
 		{

@@ -19,7 +19,7 @@ public class BallHistoryPage : ContentPage
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
 
 	private readonly int _ball;
-	private int _cap = 60;   // 每次最多列多少期；点「显示完整历史」后放开
+	private int _cap = 100;   // 每次最多列多少期（统一按 100 期）；点「显示完整历史」后放开
 
 	// 顶部「列出全部期」开关的记忆：键名固定，默认关（与原默认值一致）
 	private const string ShowAllKey = "ballhist_show_all";
@@ -89,7 +89,7 @@ public class BallHistoryPage : ContentPage
 		VerticalStackLayout list = new VerticalStackLayout { Spacing = 6 };
 		root.Children.Add(list);
 
-		// 列表底部：看完整历史（解除 60 期上限）
+		// 列表底部：看完整历史（解除 100 期上限）
 		Button more = new Button
 		{
 			Text = "📜 显示完整历史（全部期）",
@@ -110,10 +110,11 @@ public class BallHistoryPage : ContentPage
 				if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
 				List<Draw> rows = DrawStore.Rows;
 				bool showAll = _allSwitch.IsToggled;
+				int cap = _cap == int.MaxValue ? rows.Count : _cap;   // 默认 100 期，点「显示完整历史」后不设限
 				int shown = 0;
 				int scanned = 0;
 				bool specialOnly = false;
-				// 从最新往旧列：只看出现过的最多 60 次；全列模式则最多 60 期
+				// 从最新往旧列：只看出现过的最多 100 次；全列模式则最多 100 期
 				for (int i = rows.Count - 1; i >= 0; i--)
 				{
 					Draw d = rows[i];
@@ -121,14 +122,14 @@ public class BallHistoryPage : ContentPage
 					bool has = pos >= 0;
 					if (has && pos == 6) specialOnly = true;
 					if (!has && !showAll) continue;
-					if (showAll) { if (scanned >= _cap) break; scanned++; }
-					else if (shown >= _cap) break;
+					if (showAll) { if (scanned >= cap) break; scanned++; }
+					else if (shown >= cap) break;
 					list.Children.Add(BuildRow(d, d.Balls, has ? pos : -1, ball, typeName, has));
 					if (has) shown++;
 				}
 				if (shown == 0 && !showAll)
-					list.Children.Add(new Label { Text = "最近 60 期里没出过这个号码。", FontSize = 12, TextColor = SubColor });
-				hint.Text = typeName + " · 最近 " + (showAll ? scanned : 60) + " 期里出过 " + shown + " 次"
+					list.Children.Add(new Label { Text = "最近 " + cap + " 期里没出过这个号码。", FontSize = 12, TextColor = SubColor });
+				hint.Text = typeName + " · 最近 " + (showAll ? scanned : cap) + " 期里出过 " + shown + " 次"
 					+ (specialOnly ? "（含特码）" : "") + " · 黄框 = 这个号码";
 			}
 			catch (Exception ex)

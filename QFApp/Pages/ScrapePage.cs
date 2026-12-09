@@ -40,18 +40,21 @@ public class ScrapePage : ContentPage
 	private CancellationTokenSource _cts;
 	private string _last = "";
 	private List<ScrapeRule> _rules;
+	/// <summary>抓取工具只列旧版「人名:取值」规则；一肖/七尾（Kind 非空）在统计页里多源跑。</summary>
+	private List<ScrapeRule> _pickRules;
 
 	public ScrapePage()
 	{
 		Title = "抓取工具";
 		BackgroundColor = Color.FromArgb("#F5F6F8");
 		_rules = ScrapeRule.Load();
+		_pickRules = _rules.Where(r => r != null && !r.IsMultiSource).ToList();
 
 		VerticalStackLayout root = new() { Spacing = 8, Padding = new Thickness(12, 8, 12, 12) };
 		root.Children.Add(new Label { Text = "🧲 抓取工具", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36") });
 		root.Children.Add(new Label { Text = "按规则抓「人名 : 取值」并统计；一条规则可配两个站点合并", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") });
 
-		foreach (ScrapeRule r in _rules) _rulePick.Items.Add(r.Name);
+		foreach (ScrapeRule r in _pickRules) _rulePick.Items.Add(r.Name);
 		if (_rulePick.Items.Count > 0) _rulePick.SelectedIndex = 0;
 		_rulePick.SelectedIndexChanged += delegate { ApplyRule(); };
 		root.Children.Add(_rulePick);
@@ -133,8 +136,9 @@ public class ScrapePage : ContentPage
 				if (list == null || list.Count == 0) { await DisplayAlert("保存失败", "规则为空", "好"); return; }
 				ScrapeRule.Save(list);
 				_rules = list;
+				_pickRules = _rules.Where(r => r != null && !r.IsMultiSource).ToList();
 				_rulePick.Items.Clear();
-				foreach (ScrapeRule r in _rules) _rulePick.Items.Add(r.Name);
+				foreach (ScrapeRule r in _pickRules) _rulePick.Items.Add(r.Name);
 				_rulePick.SelectedIndex = 0;
 				ApplyRule();
 				await DisplayAlert("已保存", "共 " + _rules.Count + " 条规则", "好");
@@ -155,7 +159,7 @@ public class ScrapePage : ContentPage
 	}
 
 	private ScrapeRule Current =>
-		_rulePick.SelectedIndex >= 0 && _rulePick.SelectedIndex < _rules.Count ? _rules[_rulePick.SelectedIndex] : null;
+		_rulePick.SelectedIndex >= 0 && _rulePick.SelectedIndex < _pickRules.Count ? _pickRules[_rulePick.SelectedIndex] : null;
 
 	private void ApplyRule()
 	{

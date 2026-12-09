@@ -35,7 +35,7 @@ public class WorkbenchPage : ContentPage
 	private readonly CheckBox _history = new CheckBox();
 	private readonly Entry _excludeN = new Entry { Text = "10", WidthRequest = 60, Keyboard = Keyboard.Numeric };
 	private readonly Entry _findN = new Entry { Text = "200", WidthRequest = 70, Keyboard = Keyboard.Numeric };
-	private readonly Entry _historyN = new Entry { Text = "20", WidthRequest = 60, Keyboard = Keyboard.Numeric };
+	private readonly Entry _historyN = new Entry { Text = "100", WidthRequest = 60, Keyboard = Keyboard.Numeric };
 	private readonly Button _pickParams = new Button { Text = "已选 0 个", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Color.FromArgb("#F1F6FF"), TextColor = Color.FromArgb("#1E4FD8") };
 	private static bool s_sortSize = false;   // false=落球序，true=大小序
 	private static int s_level = 0;
@@ -267,7 +267,7 @@ public class WorkbenchPage : ContentPage
 			}
 		};
 		r6.Add(InlineCheck("只需要找到", _limitFind, _findN, "条"), 0, 0);
-		r6.Add(InlineCheck("历史分析", _history, _historyN, "期"), 1, 0);
+		r6.Add(InlineCheck("历史分析", _history, _historyN, "期（最多100）"), 1, 0);
 		form.Children.Add(r6);
 
 		// ⑥ 左界 / 右界
@@ -401,6 +401,12 @@ public class WorkbenchPage : ContentPage
 			foreach (Picker p in picks) p.SelectedIndexChanged += delegate { SaveSettings(); };
 			Entry[] edits = { _stageN, _excludeN, _findN, _historyN, _left, _right };
 			foreach (Entry e in edits) e.TextChanged += delegate { SaveSettings(); };
+			// 历史分析期数：输入超过 100 就立刻夹回 100（最多 100 期）
+			_historyN.TextChanged += delegate
+			{
+				int v;
+				if (int.TryParse((_historyN.Text ?? "").Trim(), out v) && v > 100) _historyN.Text = "100";
+			};
 			CheckBox[] checks = { _saveFormula, _zyk, _excludeSame, _forceParam, _limitFind, _history };
 			foreach (CheckBox c in checks) c.CheckedChanged += delegate { SaveSettings(); };
 			LoadSettings();
@@ -837,8 +843,10 @@ public class WorkbenchPage : ContentPage
 		int baseFrom = Math.Max(0, total - 60);
 		int b = _period.SelectedIndex >= 0 ? Math.Min(total - 1, baseFrom + _period.SelectedIndex) : total - 1;
 		if (b < 0) b = 0;
-		int nTerms = _history.IsChecked ? ParseInt(_historyN.Text, 20) : 10;
+		// 历史分析期数：默认 100、上限 100（超过就夹回 100）
+		int nTerms = _history.IsChecked ? ParseInt(_historyN.Text, 100) : 100;
 		if (nTerms < 1) nTerms = 1;
+		if (nTerms > 100) nTerms = 100;
 		int a = Math.Max(0, b - nTerms + 1);
 
 		// 原版功能清单里本版没做的，直接说明，不要用一个笼统按钮糊过去

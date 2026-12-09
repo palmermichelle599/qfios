@@ -78,7 +78,7 @@ public class PlanPage : ContentPage
 	private Border _listBox;
 	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
-	private readonly Entry _opTerms = new Entry { Text = "10", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
+	private readonly Entry _opTerms = new Entry { Text = "100", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
 	private readonly Picker _opTongwei = new Picker { Title = "同位" };
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
@@ -264,7 +264,7 @@ public class PlanPage : ContentPage
 		Grid op1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 3; i++) op1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		op1.Add(F("期次", _opPeriod), 0, 0);
-		op1.Add(F("连算N期", _opTerms), 1, 0);
+		op1.Add(F("连算N期（最多100）", _opTerms), 1, 0);
 		op1.Add(F("方向", _opDir), 2, 0);
 		_ops.Children.Add(op1);
 
@@ -415,6 +415,12 @@ public class PlanPage : ContentPage
 		_opCalc.SelectedIndex = 0;
 
 		// 上面是「没存过」时的默认值；存过就用上次的，再挂上「一改就存」的监听
+		// 连算期数默认/上限都是 100 期（超过就夹回 100；输入时立刻纠正）
+		_opTerms.TextChanged += delegate
+		{
+			int v;
+			if (int.TryParse((_opTerms.Text ?? "").Trim(), out v) && v > 100) _opTerms.Text = "100";
+		};
 		RestoreUiPrefs();
 		HookUiPrefs();
 
@@ -514,7 +520,7 @@ public class PlanPage : ContentPage
 		_restoringPrefs = true;
 		try
 		{
-			_opTerms.Text = PrefText(PrefRounds, "10");
+			_opTerms.Text = PrefText(PrefRounds, "100");
 			_opDir.SelectedIndex = PrefIndex(PrefDir, 0, _opDir.Items.Count);
 			_opTongwei.SelectedIndex = PrefIndex(PrefTongwei, 0, _opTongwei.Items.Count);
 			_opCalc.SelectedIndex = PrefIndex(PrefCalc, 0, _opCalc.Items.Count);
@@ -882,6 +888,8 @@ public class PlanPage : ContentPage
 		}
 		int p1 = st.Params.Length > 0 ? st.Params[0] : 0;
 		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
+		// 历史分析期数（窗口1 动作37）：空/0 时按默认 100 期回显（不点保存不会落盘）
+		if (st.Sub == 1 && st.Act == 37 && p1 <= 0) p1 = 100;
 		_dNum1.Text = p1.ToString();
 		_dNum2.Text = p2.ToString();
 		// Params[2]=结果提取(m_bResultMake 0..14)，Params[3]=上交方式(0 父步骤 / 1..11 暂存器)
@@ -932,7 +940,16 @@ public class PlanPage : ContentPage
 			if (int.TryParse(s, out act)) st.Act = act;
 		}
 		int v1, v2;
-		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1)) _current.SetParam(_sel, 0, v1);
+		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1))
+		{
+			// 历史分析期数（窗口1 动作37）：上限 100 期；超过就夹到 100 并回显
+			if (st.Sub == 1 && st.Act == 37 && v1 > 100)
+			{
+				v1 = 100;
+				if ((_dNum1.Text ?? "").Trim() != "100") _dNum1.Text = "100";
+			}
+			_current.SetParam(_sel, 0, v1);
+		}
 		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(_sel, 1, v2);
 		if (_dTiqu.SelectedIndex >= 0) _current.SetParam(_sel, 2, _dTiqu.SelectedIndex);
 		if (_dSubmit.SelectedIndex >= 0) _current.SetParam(_sel, 3, _dSubmit.SelectedIndex);
@@ -1002,6 +1019,12 @@ public class PlanPage : ContentPage
 		}
 		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
 		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
+		// 历史分析期数（窗口1 动作37）：界面上默认/上限都按 100 期
+		if (window == 1 && act == 37)
+		{
+			if (h1 <= 0) h1 = 100;
+			if (h1 > 100) h1 = 100;
+		}
 		int rm = _dTiqu.SelectedIndex < 0 ? 0 : _dTiqu.SelectedIndex;
 		int rs = _dSubmit.SelectedIndex < 0 ? 0 : _dSubmit.SelectedIndex;
 
@@ -1333,6 +1356,12 @@ public class PlanPage : ContentPage
 		int h1 = 0, h2 = 0;
 		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
 		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
+		// 历史分析期数（窗口1 动作37）：上限 100 期，超过夹到 100 并回显
+		if (sub == 1 && act == 37 && h1 > 100)
+		{
+			h1 = 100;
+			if ((_dNum1.Text ?? "").Trim() != "100") _dNum1.Text = "100";
+		}
 		int rm = _dTiqu.SelectedIndex < 0 ? 0 : _dTiqu.SelectedIndex;
 		int rs = _dSubmit.SelectedIndex < 0 ? 0 : _dSubmit.SelectedIndex;
 		int n = 0;
@@ -2508,7 +2537,8 @@ public class PlanPage : ContentPage
 			await System.Threading.Tasks.Task.Yield();
 
 			int terms;
-			if (!int.TryParse((termsText ?? "").Trim(), out terms) || terms < 1) terms = 10;
+			if (!int.TryParse((termsText ?? "").Trim(), out terms) || terms < 1) terms = 100;
+			if (terms > 100) terms = 100;   // 历史/连算期数统一上限 100 期
 
 			int total = DrawStore.Rows.Count;
 			List<XyVerify.Row> rows = new List<XyVerify.Row>(total);

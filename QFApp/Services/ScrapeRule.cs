@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -9,14 +10,22 @@ namespace QFApp.Services;
 /// <summary>
 /// 抓取规则（脚本化）：一条规则描述「抓哪个站、怎么找链接、怎么取条目、遇到什么停、怎么统计」。
 /// 存在 App 数据目录 scrape_rules.json，可增删改，不用改代码。
+///
+/// 多源统计（一肖 / 七尾）用的字段：
+///   Kind            = "一肖" 或 "七尾"；空 = 旧规则，不进多源统计的「来源」列表。
+///   ListPattern     第 1 组 href、第 2 组标题；空 = Url 本身就是一个内容页（不再点详情）。
+///   ItemPattern     该源的取值正则（按行匹配）：一肖用命名组 zodiac，七尾用命名组 tails，
+///                   可选命名组 period（行内没有期号时用上一行的期号）。
+///   ContentPattern  可选：先从 HTML 里切出正文（第 1 组），避免标题/导航里的字被误判。
+///   Marker          「有标记但解析失败」判定用的关键词，多个用 | 分隔；空则按 Kind 给默认值。
 /// </summary>
 public sealed class ScrapeRule
 {
 	public string Name { get; set; } = "";
 	public string Url { get; set; } = "";
-	/// <summary>列表页里链接的正则（第 1 组是 href）</summary>
+	/// <summary>列表页里链接的正则（第 1 组是 href，第 2 组可选是标题）</summary>
 	public string ListPattern { get; set; } = "";
-	/// <summary>正文条目正则：第 1 组期号、第 2 组人名、第 3 组取值</summary>
+	/// <summary>正文条目正则：旧版按 第1组期号/第2组人名/第3组取值；多源版用命名组 period/zodiac/tails</summary>
 	public string ItemPattern { get; set; } = "";
 	/// <summary>兜底条目正则：第 1 组人名、第 2 组取值</summary>
 	public string ItemPattern2 { get; set; } = "";
@@ -41,8 +50,20 @@ public sealed class ScrapeRule
 	public string Url2 { get; set; } = "";
 	public string StopKeyword2 { get; set; } = "";
 
+	/// <summary>多源统计类型："一肖" / "七尾"；空 = 不进多源来源列表。</summary>
+	public string Kind { get; set; } = "";
+	/// <summary>可选：先从 HTML 里切出正文（第 1 组）；不填就用整页。</summary>
+	public string ContentPattern { get; set; } = "";
+	/// <summary>来源显示名（留空用规则名；列表页的每条用标题里的【专栏名】）。</summary>
+	public string SourceName { get; set; } = "";
+	/// <summary>「有标记但解析失败」的关键词，多个用 | 分隔。</summary>
+	public string Marker { get; set; } = "";
+
 	[JsonIgnore]
 	public bool StatsZodiac => !string.IsNullOrEmpty(Universe);
+
+	[JsonIgnore]
+	public bool IsMultiSource => !string.IsNullOrEmpty(Kind);
 
 	public static string FilePath
 	{
@@ -62,22 +83,45 @@ public sealed class ScrapeRule
 
 	public static List<ScrapeRule> Load()
 	{
+		List<ScrapeRule> list = null;
 		try
 		{
 			string f = FilePath;
 			if (File.Exists(f))
 			{
 				string s = File.ReadAllText(f);
-				List<ScrapeRule> list = JsonSerializer.Deserialize<List<ScrapeRule>>(s);
-				if (list != null && list.Count > 0) return list;
+				list = JsonSerializer.Deserialize<List<ScrapeRule>>(s);
 			}
 		}
 		catch
 		{
 		}
-		List<ScrapeRule> builtin = Builtin();
-		Save(builtin);
-		return builtin;
+		if (list == null || list.Count == 0)
+		{
+			list = Builtin();
+			Save(list);
+			return list;
+		}
+
+		// 老存档里没有后来新增的源：按名字把内置规则补进去（用户改过的同名规则保留原样），
+		// 并且给空 Kind 的内置规则补上 Kind（否则升级后「一肖」源会从下拉里消失）。
+		bool changed = false;
+		foreach (ScrapeRule b in Builtin())
+		{
+			ScrapeRule hit = list.FirstOrDefault(x => x != null && x.Name == b.Name);
+			if (hit == null)
+			{
+				list.Add(b);
+				changed = true;
+			}
+			else if (string.IsNullOrEmpty(hit.Kind) && !string.IsNullOrEmpty(b.Kind))
+			{
+				hit.Kind = b.Kind;
+				changed = true;
+			}
+		}
+		if (changed) Save(list);
+		return list;
 	}
 
 	public static void Save(List<ScrapeRule> list)
@@ -242,20 +286,162 @@ public sealed class ScrapeRule
 			{
 				// 澳门资料站的「①肖中特」：列表页只有最新一期，每个条目链到一个专栏详情页，
 				// 详情页里一行一个历史期（343期:『专栏①肖』【兔】开 ?? 准），取该期那一行即可。
-				// 统计在「三/四/五肖统计」页里选「一肖」模式，用 Services/YiXiaoScraper.cs 跑；
-				// 这里的 Url / ListPattern 就是抓取源，页面不写死地址。
-				Name = "一肖（澳门①肖中特 am1x）",
+				// 统计在「三/四/五/一肖统计」页里选「一肖（多源）」，用 Services/SourceScraper.cs 跑；
+				// Url / ListPattern / ContentPattern 都在规则里，页面不写死地址。
+				Name = "一肖（澳门 am1x ①肖中特）",
+				Kind = "一肖",
 				Url = "https://aa.5705755.com/Article/am1x",
 				ListPattern = "href=[\"']([^\"']*?/am1xinfo/id/\\d+\\.html)[\"'][^>]*>([^<]{0,160})</a>",
-				ItemPattern = @"(\d+)\s*期\s*[:：]\s*『([^』]{1,16}?)①肖』\s*[【\[]?\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				// 一行一个「N期…①肖…【兔】」；正文里三种写法（『专栏①肖』/【专栏】①肖/《专栏》①肖）都能命中
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,30}?(?:①肖|一肖|主肖)[^\\n]{0,14}?(?<zodiac>[鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				Marker = "①肖|一肖",
 				ItemPattern2 = "",
 				StopKeyword = "",
-				PeriodPattern = @"(\d+)\s*期",
+				PeriodPattern = "(\\d+)\\s*期",
 				ValueLength = 1,
 				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
 				StatsTitle = "一肖出场概率",
 				TheoryPct = 8.33,
 				TheoryLabel = "12选1"
+			},
+			// ---------------- 七尾来源（澳门资料站 ar_content 六个专栏） ----------------
+			new ScrapeRule
+			{
+				// 343期 (7尾) : 【6尾,9尾,1尾,3尾,0尾,7尾,4尾】开 ?? 准
+				Name = "七尾（澳门 923 西门庆）",
+				Kind = "七尾",
+				Url = "https://aa.5705755.com/Article/ar_content/id/923/tid/70.html",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,16}?[（(]\\s*7\\s*尾\\s*[)）]\\s*[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "7尾",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 343期 『 王中王』七尾 : 【2尾,7尾,8尾,4尾,0尾,3尾,5尾】开 ?? 准
+				Name = "七尾（澳门 822 王中王）",
+				Kind = "七尾",
+				Url = "https://aa.5705755.com/Article/ar_content/id/822/tid/58.html",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,30}?七尾\\s*[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "七尾",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 343期 〖刘伯温〗七尾中特 : 【3尾,4尾,1尾,5尾,0尾,7尾,6尾】开 ?? 准
+				Name = "七尾（澳门 647 刘伯温）",
+				Kind = "七尾",
+				Url = "https://aa.5705755.com/Article/ar_content/id/647/tid/43.html",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,30}?七尾中特\\s*[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "七尾中特",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 343期 赛玛会七尾 : 【5尾,3尾,1尾,4尾,0尾,8尾,7尾】开 ?? 准
+				Name = "七尾（澳门 588 赛玛会）",
+				Kind = "七尾",
+				Url = "https://aa.5705755.com/Article/ar_content/id/588/tid/39.html",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,30}?七尾\\s*[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "七尾",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 343期 必中特码尾数 : 【1尾,6尾,4尾,7尾,5尾,2尾,0尾】开 ?? 准
+				Name = "七尾（澳门 447 十虎）",
+				Kind = "七尾",
+				Url = "https://aa.5705755.com/Article/ar_content/id/447/tid/30.html",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,30}?特码尾数\\s*[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "尾数",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 343期 赛玛会提供:《必中尾数》 : 【0尾,8尾,5尾,1尾,7尾,6尾,4尾】开 ?? 准
+				Name = "七尾（澳门 232 赛玛会必中尾）",
+				Kind = "七尾",
+				Url = "https://aa.5705755.com/Article/ar_content/id/232/tid/2.html",
+				ContentPattern = "<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,40}?必中尾数[^\\n:：]{0,6}[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "尾数",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			// ---------------- 七尾来源（站外论坛，页面结构各不相同） ----------------
+			new ScrapeRule
+			{
+				// 343期七尾中特【1.5.6.4.2.0.7】开:？00准（尾数用点分隔，无「尾」字）
+				// 本机 curl/.NET 的 TLS 握手被源站拒绝（SEC_E_ILLEGAL_MESSAGE），内容用 web_fetch 核对过；
+				// iOS 的 NSUrlSession 走系统网络栈，真机上应能打开，规则按网页实际文本写。
+				Name = "七尾（193b 王中王）",
+				Kind = "七尾",
+				Url = "https://b.193b.com/gsb.aspx?id=gs034",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期\\s*七尾中特\\s*[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "七尾中特",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 论坛帖：343期 赛玛会提供:《必中尾数》 : 【0尾,8尾,5尾,1尾,7尾,6尾,4尾】
+				Name = "七尾（485599 赛玛会）",
+				Kind = "七尾",
+				Url = "https://b.485599.com/article/show/907530.html",
+				ContentPattern = "<div[^>]*id=[\"']read_tpc[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,40}?必中尾数[^\\n:：]{0,6}[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "尾数",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
+			},
+			new ScrapeRule
+			{
+				// 论坛帖：343期七尾中特【7.1.9.8.6.2.0】&开 ？00 准（点分隔）
+				Name = "七尾（646699 刘半仙）",
+				Kind = "七尾",
+				Url = "https://b.646699.com/gao.aspx?id=gao09",
+				ContentPattern = "<div[^>]*class=[\"']neirong-txt[\"'][^>]*>([\\s\\S]*?)</div>",
+				ItemPattern = "(?<period>\\d{1,4})\\s*期\\s*七尾中特\\s*[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
+				Marker = "七尾中特",
+				ValueLength = 7,
+				Universe = "0123456789",
+				StatsTitle = "七尾出现次数",
+				TheoryPct = 58.33,
+				TheoryLabel = "12选7尾"
 			},
 			new ScrapeRule
 			{
