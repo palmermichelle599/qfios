@@ -697,6 +697,12 @@ internal static class XyW2Pick
 
 	public static string Run(XyFuncContext ctx)
 	{
+		return Run(ctx, XyVerify.Mode.Xiaoyao);
+	}
+
+	/// <param name="mode">计算方式：逍遥 / 球模 / 区域（原版三个 MakeXy2…Ms/Qy 函数）。</param>
+	public static string Run(XyFuncContext ctx, XyVerify.Mode mode)
+	{
 		if (ctx == null) return "公式挑选：上下文为空。";
 		StringBuilder sb = new StringBuilder();
 
@@ -742,10 +748,17 @@ internal static class XyW2Pick
 		int dir = XyW2Engine.NormDir(ctx.Dir);
 		int cls = (ctx.ClassIdx >= 0 && ctx.ClassIdx < XyClassValue.Count) ? ctx.ClassIdx : 0;
 		int year = rows[end] == null ? 0 : rows[end].Year;
+		// 区域口径的左右界（来自窗口2 设置 [53]/[33]，和「区域验证」同一套）
+		int left = ctx.Left < 0 ? 0 : ctx.Left;
+		int right = ctx.Right < 0 ? 0 : ctx.Right;
 
 		// 表头（源码：公式挑选条件:%s,查询%d期,%s）
 		sb.Append("公式挑选条件:").Append(conds.Text())
 		  .Append(",查询").Append(totalTerms).Append("期,").Append(XyW2Engine.DirName(dir)).Append("方向");
+		// 计算方式跟着写进表头：三种口径的结果不一样，不能让人猜是哪种（逍遥的老格式保持原样）
+		if (mode == XyVerify.Mode.Qiumo) sb.Append(",计算方式:球模");
+		else if (mode == XyVerify.Mode.Dingwei)
+			sb.Append(",计算方式:区域(左界").Append(left).Append(",右界").Append(right).Append(')');
 		if (bad > 0) sb.Append(",跳过").Append(bad).Append("行");
 		sb.Append('\n');
 
@@ -759,7 +772,7 @@ internal static class XyW2Pick
 		Dictionary<int, int> dist = new Dictionary<int, int>();
 		foreach (FormulaParser.Formula f in list)
 		{
-			XyW2Stats st = XyW2Engine.Run(f, rows, end, totalTerms, dir, XyVerify.Mode.Xiaoyao, 0, 0, false);
+			XyW2Stats st = XyW2Engine.Run(f, rows, end, totalTerms, dir, mode, left, right, false);
 			if (!st.Valid) continue;
 			ZuheData data = FromHits(st.Hits);
 			if (!conds.Eval(data)) continue;
@@ -771,9 +784,13 @@ internal static class XyW2Pick
 				if (fcls < 0) fcls = cls;
 				if (fcls == cls)
 				{
-					int v = PredictedValue(f, rows[end], cls);
-					if (v >= 1)
+					// 汇总口径必须和验证口径一致：球模先 %49 再折属性值，区域展开成一段；
+					// 原来这里写死逍遥，球模/区域挑选出来的公式会汇总成另一套号码。
+					List<int> vals = PredictedValues(f, rows, end, cls, mode, left, right);
+					for (int vi = 0; vi < vals.Count; vi++)
 					{
+						int v = vals[vi];
+						if (v < 1) continue;
 						int n;
 						dist.TryGetValue(v, out n);
 						dist[v] = n + 1;
@@ -876,15 +893,21 @@ internal static class XyW2Pick
 	}
 
 	/// <summary>
-	/// 批量口径的「本期结果值」：各项属性值 + 常数，按公式类模数取模（&lt;=0 补模）。
-	/// 与 XyW2Engine.Run 的 Pyz 分支一致，用来把挑选出的公式汇总成方案可用的次数表。
+	/// 批量口径的「本期结果值」：各项属性值 + 常数，按所选计算方式折算（与 XyW2Engine.Run 完全同一套）：
+	///   逍遥  Σ % 模数（&lt;=0 补模数）
+	///   球模  Σ % 49 得号码，再取该号码在本类下的属性值
+	///   区域  逍遥的基点 ± 左右界（按模数环绕），返回区域内全部取值
 	/// </summary>
-	private static int PredictedValue(FormulaParser.Formula f, XyVerify.Row row, int cls)
+	private static List<int> PredictedValues(FormulaParser.Formula f, List<XyVerify.Row> rows, int end,
+		int cls, XyVerify.Mode mode, int left, int right)
 	{
-		if (f == null || row == null) return -1;
-		if (cls < 0 || cls >= XyClassTables.Count) return -1;
+		List<int> list = new List<int>();
+		if (f == null || rows == null || end < 0 || end >= rows.Count) return list;
+		if (cls < 0 || cls >= XyClassTables.Count) return list;
 		int mog = XyClassTables.Mods[cls];
-		if (mog <= 0) return -1;
+		if (mog <= 0) return list;
+		XyVerify.Row row = rows[end];
+		if (row == null) return list;
 		int[] items = f.Terms == null ? new int[0] : f.Terms;
 		int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1);
 		int result = f.Const;
@@ -894,9 +917,41 @@ internal static class XyW2Pick
 			if (item < 0 || item >= MxyEngine.Names.Length) continue;
 			result += attrs[item];
 		}
+		if (mode == XyVerify.Mode.Qiumo)
+		{
+			result %= 49;
+			if (result <= 0) result += 49;
+			int yearNext = (end + 1 < rows.Count && rows[end + 1] != null) ? rows[end + 1].Year : row.Year;
+			int mapped = XyClassValue.Of(cls, result, yearNext);
+			if (mapped > 0) result = mapped;
+			list.Add(result);
+			return list;
+		}
 		result %= mog;
 		if (result <= 0) result += mog;
-		return result;
+		if (mode != XyVerify.Mode.Dingwei)
+		{
+			list.Add(result);
+			return list;
+		}
+		int zuo = Math.Max(0, left);
+		int you = Math.Max(0, right);
+		// 和 XyW2Engine.Run 一样先把左右界收缩到 左+右+1 < 模数
+		while (zuo + you + 1 >= mog)
+		{
+			if (you > 0) you--;
+			else zuo--;
+			if (zuo < 0 && you <= 0) break;
+		}
+		if (zuo < 0) zuo = 0;
+		for (int k = result - zuo; k <= result + you; k++)
+		{
+			int v = k;
+			if (v < 1) v += mog;
+			else if (v > mog) v -= mog;
+			if (v >= 1 && v <= mog && !list.Contains(v)) list.Add(v);
+		}
+		return list;
 	}
 
 	/// <summary>
@@ -1514,7 +1569,29 @@ public sealed class XyFuncPickFormulas : IXyFunc
 
 	public string Run(XyFuncContext ctx)
 	{
-		return XyW2Pick.Run(ctx);
+		return XyW2Pick.Run(ctx, XyVerify.Mode.Xiaoyao);
+	}
+}
+
+/// <summary>球模公式挑选(1) —— 动作码 2016（原来落到「公式挑选」，按逍遥口径算）。</summary>
+public sealed class XyFuncPickFormulasM49 : IXyFunc
+{
+	public string Name { get { return "球模公式挑选"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return XyW2Pick.Run(ctx, XyVerify.Mode.Qiumo);
+	}
+}
+
+/// <summary>区域公式挑选(1) —— 动作码 2017（左右界取窗口2 设置 [53]/[33]）。</summary>
+public sealed class XyFuncPickFormulasDawei : IXyFunc
+{
+	public string Name { get { return "区域公式挑选"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return XyW2Pick.Run(ctx, XyVerify.Mode.Dingwei);
 	}
 }
 

@@ -11,15 +11,28 @@ namespace QFApp.Services;
 /// </summary>
 public static class Zodiac345Store
 {
+	/// <summary>三肖/四肖/五肖存档目录（保持原路径：XY\三肖统计\）。</summary>
 	public static string Dir
 	{
 		get
 		{
-			XyDirs.Ensure();
-			string d = Path.Combine(XyDirs.Root, "三肖统计");
-			try { Directory.CreateDirectory(d); } catch { }
-			return d;
+			return DirOf("");
 		}
+	}
+
+	/// <summary>
+	/// 按类型分目录：3-5肖 → XY\三肖统计\，一肖 → XY\一肖统计\，七尾 → XY\尾数统计\。
+	/// kind 支持「三四五」「3-5」「一肖」「七尾」「尾数」。
+	/// </summary>
+	public static string DirOf(string kind)
+	{
+		XyDirs.Ensure();
+		string sub = "三肖统计";
+		if (kind == "一肖") sub = "一肖统计";
+		else if (kind == "七尾" || kind == "尾数") sub = "尾数统计";
+		string d = Path.Combine(XyDirs.Root, sub);
+		try { Directory.CreateDirectory(d); } catch { }
+		return d;
 	}
 
 	/// <summary>存一份统计结果。文件名用「日期_期号」，同一期重复保存会覆盖。</summary>
@@ -40,7 +53,7 @@ public static class Zodiac345Store
 			if (safe.Length == 0) safe = DateTime.Now.ToString("yyyyMMdd-HHmm");
 			string head = string.IsNullOrEmpty(prefix) ? "" : prefix.Trim() + "_";
 			string name = DateTime.Now.ToString("yyyyMMdd") + "_" + head + safe + ".txt";
-			string path = Path.Combine(Dir, name);
+			string path = Path.Combine(DirOf(prefix), name);
 			StringBuilder sb = new StringBuilder();
 			sb.Append("期号=").Append(qiText ?? "").Append("\r\n");
 			if (!string.IsNullOrEmpty(prefix)) sb.Append("类型=").Append(prefix.Trim()).Append("\r\n");
@@ -68,11 +81,22 @@ public static class Zodiac345Store
 
 	public static List<Entry> List()
 	{
+		return List("");
+	}
+
+	/// <summary>按类型列存档：kind = 「一肖」/「七尾」/ 其它（3-5肖）。</summary>
+	public static List<Entry> List(string kind)
+	{
+		return ListIn(DirOf(kind));
+	}
+
+	private static List<Entry> ListIn(string dir)
+	{
 		List<Entry> list = new List<Entry>();
 		try
 		{
-			if (!Directory.Exists(Dir)) return list;
-			string[] files = Directory.GetFiles(Dir, "*.txt");
+			if (!Directory.Exists(dir)) return list;
+			string[] files = Directory.GetFiles(dir, "*.txt");
 			Array.Sort(files, StringComparer.OrdinalIgnoreCase);
 			foreach (string f in files)
 			{
@@ -193,7 +217,29 @@ public static class Zodiac345Store
 		return "";
 	}
 
-	/// <summary>该期特码（开奖库没有返回 0）。</summary>
+	/// <summary>该期特码（特别号那个球；开奖库没有这一期返回 0）。和 SpecialZodiac 同一口径。</summary>
+	public static int SpecialBall(int period, int preferYear)
+	{
+		try
+		{
+			Draw d = FindDraw(period, preferYear);
+			if (d == null || d.Balls == null) return 0;
+			int ball = d.Balls.Length > 6 ? d.Balls[6] : 0;
+			return ball > 0 ? ball : 0;
+		}
+		catch
+		{
+			return 0;
+		}
+	}
+
+	/// <summary>该期特码尾数（0-9）；拿不到该期开奖返回 -1（历史页据此不标星）。</summary>
+	public static int SpecialTail(int period, int preferYear)
+	{
+		int ball = SpecialBall(period, preferYear);
+		return ball > 0 ? ball % 10 : -1;
+	}
+
 	/// <summary>料记录：存到 XY\三肖统计\料记录\NNN期.txt（与三肖统计分开）。</summary>
 	public static string SaveMaterial(int period, string text)
 	{

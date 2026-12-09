@@ -102,14 +102,14 @@ public class MainPage : ContentPage
 	}
 
 	/// <summary>
-	/// 第 0 行：34pt 薄顶栏。系统 NavigationPage 标题栏已经关掉，
+	/// 第 0 行：32pt 薄顶栏。系统 NavigationPage 标题栏已经关掉，
 	/// 这里自己做「‹ 返回 + 统计器 + 菜单/记事/开奖图标」，比系统栏省 10~15pt。
 	/// </summary>
 	private Grid CreateTopBar()
 	{
 		Grid bar = new Grid
 		{
-			HeightRequest = 34.0,
+			HeightRequest = 32.0,
 			Margin = new Thickness(8.0, 0.0, 8.0, 0.0),
 			ColumnSpacing = 6.0,
 			HorizontalOptions = LayoutOptions.Fill,
@@ -118,10 +118,10 @@ public class MainPage : ContentPage
 		bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
 		bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
 		bar.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-		// 左：‹ 返回（整个 64x34 都是点击区）
+		// 左：‹ 返回（整个 64x32 都是点击区）
 		Grid backBox = new Grid
 		{
-			HeightRequest = 34.0,
+			HeightRequest = 32.0,
 			MinimumWidthRequest = 64.0,
 			Padding = new Thickness(4.0, 0.0, 8.0, 0.0),
 			VerticalOptions = LayoutOptions.Center
@@ -224,8 +224,8 @@ public class MainPage : ContentPage
 	{
 		Grid box = new Grid
 		{
-			WidthRequest = 34.0,
-			HeightRequest = 34.0,
+			WidthRequest = 32.0,
+			HeightRequest = 32.0,
 			VerticalOptions = LayoutOptions.Center
 		};
 		Image image = new Image
@@ -252,8 +252,8 @@ public class MainPage : ContentPage
 	{
 		Grid box = new Grid
 		{
-			WidthRequest = 34.0,
-			HeightRequest = 34.0,
+			WidthRequest = 32.0,
+			HeightRequest = 32.0,
 			VerticalOptions = LayoutOptions.Center
 		};
 		Image image = new Image

@@ -68,6 +68,10 @@ namespace QFApp.Pages
 		private Label _refreshLabel;
 		private Label _failLabel;
 		private VerticalStackLayout _cardsHost;
+		/// <summary>当前类型："" = 3-5肖，一肖，七尾。三个类型分目录存档、分开显示。</summary>
+		private string _kind = "";
+		private int _kindIndex;
+		private Label _titleLabel;
 
 		public Zodiac345HistoryPage()
 		{
@@ -258,6 +262,7 @@ namespace QFApp.Pages
 		{
 			VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(12, 6, 12, 20) };
 			root.Children.Add(BuildHead());
+			root.Children.Add(BuildKindRow());
 			root.Children.Add(BuildStatusRow());
 			root.Children.Add(BuildFetchRow());
 
@@ -312,14 +317,16 @@ namespace QFApp.Pages
 				}
 			};
 			head.Add(back, 0, 0);
-			head.Add(new Label
+			_titleLabel = new Label
 			{
-				Text = "肖统计历史（三/四/五·一肖·七尾　★ = 本期特肖）",
+				Text = "肖统计历史 · " + KindLabel,
 				FontSize = 15,
 				FontAttributes = FontAttributes.Bold,
 				TextColor = TitleColor,
-				VerticalOptions = LayoutOptions.Center
-			}, 1, 0);
+				VerticalOptions = LayoutOptions.Center,
+				LineBreakMode = LineBreakMode.TailTruncation
+			};
+			head.Add(_titleLabel, 1, 0);
 			// 右上角刷新：强制联网重新拉最新（失败原因会显示在下面红字里）
 			Button refresh = new Button
 			{
@@ -373,7 +380,7 @@ namespace QFApp.Pages
 				CornerRadius = 8,
 				BackgroundColor = Color.FromArgb("#F1F3F5"),
 				TextColor = SubColor,
-				IsEnabled = Zodiac345Store.List().Count > 0
+				IsEnabled = CurrentEntries().Count > 0
 			};
 			_clearBtn = clear;
 			clear.Clicked += async delegate { await ClearHistoryAsync(); };
@@ -381,15 +388,49 @@ namespace QFApp.Pages
 			return head;
 		}
 
+		/// <summary>分段选择：3-5肖 / 一肖 / 尾数（七尾），三个目录分开显示。</summary>
+		private View BuildKindRow()
+		{
+			Grid g = new Grid { ColumnSpacing = 8 };
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			g.Add(new Label { Text = "类型", FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+			Picker pick = new Picker { Title = "类型", FontSize = 12, HorizontalOptions = LayoutOptions.Fill };
+			pick.Items.Add("3-5肖");
+			pick.Items.Add("一肖");
+			pick.Items.Add("尾数（七尾）");
+			pick.SelectedIndex = _kindIndex;
+			pick.SelectedIndexChanged += delegate
+			{
+				_kindIndex = pick.SelectedIndex;
+				_kind = _kindIndex == 1 ? "一肖" : (_kindIndex == 2 ? "七尾" : "");
+				if (_titleLabel != null) _titleLabel.Text = "肖统计历史 · " + KindLabel;
+				_scrollToPeriod = 0;
+				_newestFirst = false;
+				UpdateChrome();
+				RebuildCards();
+				ScrollLatestIntoView();
+			};
+			g.Add(pick, 1, 0);
+			return g;
+		}
+
+		private string KindLabel => _kind == "一肖" ? "一肖" : (_kind == "七尾" ? "尾数（七尾）" : "3-5肖");
+
+		/// <summary>当前类型的存档（3-5肖 → 三肖统计；一肖 → 一肖统计；七尾 → 尾数统计）。</summary>
+		private List<Zodiac345Store.Entry> CurrentEntries()
+		{
+			return Zodiac345Store.List(_kind);
+		}
 		/// <summary>
-		/// 清空历史：只删 XY\三肖统计\ 下那些「N 期存档」文件（就是 Zodiac345Store.List() 列出来的），
-		/// 开奖数据（XY\开奖数据）、三肖统计\料记录\ 子目录、统计器/挑码的数据一律不动。
+		/// 清空历史：只删当前类型目录（XY\三肖统计\ / XY\一肖统计\ / XY\尾数统计\）下那些「N 期存档」文件，
+		/// 开奖数据（XY\开奖数据）、料记录子目录、统计器/挑码的数据一律不动。
 		/// </summary>
 		private async System.Threading.Tasks.Task ClearHistoryAsync()
 		{
 			try
 			{
-				List<Zodiac345Store.Entry> list = Zodiac345Store.List();
+				List<Zodiac345Store.Entry> list = CurrentEntries();
 				int n = list.Count;
 				if (n <= 0)
 				{
@@ -411,7 +452,7 @@ namespace QFApp.Pages
 
 				int cleared = 0;
 				int failed = 0;
-				foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+				foreach (Zodiac345Store.Entry e in CurrentEntries())
 				{
 					try
 					{
@@ -426,7 +467,7 @@ namespace QFApp.Pages
 				}
 
 				if (failed > 0) ShowFetch("已清空 " + cleared + " 期，" + failed + " 个文件删不掉（权限？）", true);
-				else ShowFetch("已清空 " + cleared + " 期（开奖数据没动，存档目录 " + Zodiac345Store.Dir + "）", false);
+				else ShowFetch("已清空 " + cleared + " 期（开奖数据没动，存档目录 " + Zodiac345Store.DirOf(_kind) + "）", false);
 				_refreshMsg = "已清空 " + cleared + " 期存档";
 				UpdateChrome();
 				RebuildCards();
@@ -595,14 +636,14 @@ namespace QFApp.Pages
 		/// <summary>更新顶部提示文字（不重建控件，抓取后原地刷新）。</summary>
 		private void UpdateChrome()
 		{
-			List<Zodiac345Store.Entry> list = Zodiac345Store.List();
+			List<Zodiac345Store.Entry> list = CurrentEntries();
 			int missing = MissingCount();
 			int latest = LatestPeriod();
 
 			string hintText;
 			if (list.Count == 0)
 			{
-				hintText = "还没有保存过统计。回到「三肖统计」跑一次，结果会自动存下来。";
+				hintText = "还没有保存过「" + KindLabel + "」统计。回到「三肖统计」页跑一次，结果会自动存下来。";
 			}
 			else if (missing > 0)
 			{
@@ -625,7 +666,7 @@ namespace QFApp.Pages
 				{
 					int arch = ArchiveLatestPeriod();
 					string t = "本地开奖库最新第 " + (latest > 0 ? latest.ToString() : "无") + " 期";
-					if (arch > 0) t += "　｜　三肖存档最新第 " + arch + " 期";
+					if (arch > 0) t += "　｜　" + KindLabel + "存档最新第 " + arch + " 期";
 					_localLatestLabel.Text = t;
 					// 库里跟不上存档就标红，一眼看出「旧了，该点补齐」
 					_localLatestLabel.TextColor = (latest <= 0 || (arch > 0 && latest < arch)) ? Hit : TitleColor;
@@ -658,7 +699,7 @@ namespace QFApp.Pages
 			try
 			{
 				if (_cardsHost == null) return;
-				List<Zodiac345Store.Entry> list = Zodiac345Store.List();
+				List<Zodiac345Store.Entry> list = CurrentEntries();
 				_cardsHost.Children.Clear();
 
 				View last = null;
@@ -773,22 +814,37 @@ namespace QFApp.Pages
 			// 存档期号是「342期」这种写法，先取出数字；年份用存档年份，避免拿去年同号的那一期
 			int period = PeriodOf(e.Qi);
 			int year = SavedYear(e.SavedAt);
-			// 特肖 = 特码（第 7 个球 / T 球）那一个球的生肖；标题和标星都用它，口径一致
-			string sx = period > 0 ? Zodiac345Store.SpecialZodiac(period, year) : "";
-			// ★ 只标特肖：最多 1 个 ★，6 个平码的生肖一律不标。
-			// （用户反馈：原来把 7 个球的生肖并成一组，几乎每个肖都被标上了。）
-			// 特肖换算不出来（开奖库里没这一期 / 特码异常）就不标星，绝不退化成“全体都标”。
+			bool tailKind = _kind == "七尾";
+			// 3-5肖/一肖：特肖 = 特码（第 7 个球）的生肖；七尾：特码尾数 = 特码 % 10。
+			// 都用 Zodiac345Store 的口径（MxyEngine.ShengXiaoOf / SpecialZodiac），拿不到就不标星。
+			string sx = "";
+			int specialTail = -1;
+			if (period > 0)
+			{
+				if (tailKind) specialTail = Zodiac345Store.SpecialTail(period, year);
+				else sx = Zodiac345Store.SpecialZodiac(period, year);
+			}
+			// ★ 最多 1 个：只标本期特肖（一肖/3-5肖）或本期特码尾（七尾），不标平码、不标全部。
 			HashSet<string> drawn = new HashSet<string>();
 			if (sx.Length > 0) drawn.Add(sx);
 
 			string title = period > 0
 				? "第" + QiText(e.Qi) + "期"
 				: "期号 " + (string.IsNullOrEmpty(e.Qi) ? "?" : e.Qi.Trim());
-			// 一份存档标了类型（例如「一肖」）就在期号前戴上，和三肖/四肖/五肖的存档一眼分开
+			// 一份存档标了类型（例如「一肖」「七尾」）就在期号前戴上，和别的类型一眼分开
 			if (!string.IsNullOrEmpty(e.Type)) title = "【" + e.Type + "】" + title;
-			if (sx.Length > 0) title += "　已开奖：特肖 " + sx;
-			else if (period <= 0) title += "　（期号认不出来，没法对照开奖）";
-			else title += "　开奖库里没有这一期";
+			if (tailKind)
+			{
+				if (specialTail >= 0) title += "　已开奖：特码尾 " + specialTail;
+				else if (period <= 0) title += "　（期号认不出来，没法对照开奖）";
+				else title += "　开奖库里没有这一期";
+			}
+			else
+			{
+				if (sx.Length > 0) title += "　已开奖：特肖 " + sx;
+				else if (period <= 0) title += "　（期号认不出来，没法对照开奖）";
+				else title += "　开奖库里没有这一期";
+			}
 
 			// 标题 + 保存时间挤同一行，省一行高度
 			Grid line1 = new Grid { ColumnSpacing = 6 };
@@ -799,7 +855,7 @@ namespace QFApp.Pages
 				Text = title,
 				FontSize = FontTitle,
 				FontAttributes = FontAttributes.Bold,
-				TextColor = sx.Length > 0 ? Hit : TitleColor,
+				TextColor = (tailKind ? specialTail >= 0 : sx.Length > 0) ? Hit : TitleColor,
 				LineBreakMode = LineBreakMode.WordWrap
 			}, 0, 0);
 			line1.Add(new Label
@@ -816,7 +872,7 @@ namespace QFApp.Pages
 			{
 				string line = raw.TrimEnd();
 				if (line.Length == 0) continue;
-				string shown = Mark(line, drawn);
+				string shown = tailKind ? MarkTail(line, specialTail) : Mark(line, drawn);
 				bool aux = IsAux(line);      // 校验/人数这类辅助行：小字灰字，不占主角
 				v.Children.Add(new Label
 				{
@@ -901,7 +957,26 @@ namespace QFApp.Pages
 		}
 
 		/// <summary>非统计行：只把特肖前面补 ★（不改变别的字符、不影响任何计数）。</summary>
-		private static string MarkInline(string line, HashSet<string> drawn)
+				/// <summary>
+		/// 七尾存档标星：只在统计行（〖N次〗:…）里，把本期特码尾前面加 ★（最多 1 个，如 ★7尾）。
+		/// 拿不到该期特码（tail &lt; 0）就原样返回，不标空星、不标全部。
+		/// </summary>
+		private static string MarkTail(string line, int tail)
+		{
+			try
+			{
+				if (tail < 0 || string.IsNullOrEmpty(line)) return line;
+				if (!Regex.IsMatch(line, @"^\s*〖?\d+次〗?\s*[：:]")) return line;
+				string token = tail + "尾";
+				if (line.Contains("★" + token)) return line;
+				return Regex.Replace(line, "(?<!\\d)" + token, "★" + token);
+			}
+			catch
+			{
+				return line;
+			}
+		}
+private static string MarkInline(string line, HashSet<string> drawn)
 		{
 			try
 			{
@@ -962,13 +1037,13 @@ namespace QFApp.Pages
 		/// 这一期属于哪一年：优先用「三肖统计存档」里同一期的存档年份（例如存档是 2026 年 342 期），
 		/// 没存过就按今年 —— 保证抓的是 2026 年的 342，不会抓到往年同号的 342。
 		/// </summary>
-		private static int GuessYear(int period)
+		private int GuessYear(int period)
 		{
 			try
 			{
 				if (period > 0)
 				{
-					foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+					foreach (Zodiac345Store.Entry e in CurrentEntries())
 					{
 						if (PeriodOf(e.Qi) != period) continue;
 						int y = SavedYear(e.SavedAt);
@@ -1052,12 +1127,12 @@ namespace QFApp.Pages
 		}
 
 		/// <summary>三肖统计存档里最新的期号（用来和本地开奖库对比，看出库有多旧）。</summary>
-		private static int ArchiveLatestPeriod()
+		private int ArchiveLatestPeriod()
 		{
 			int max = 0;
 			try
 			{
-				foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+				foreach (Zodiac345Store.Entry e in CurrentEntries())
 				{
 					int p = PeriodOf(e.Qi);
 					if (p > max) max = p;
@@ -1070,12 +1145,12 @@ namespace QFApp.Pages
 		}
 
 		/// <summary>开奖库里还查不到的期号（去重、从小到大）；期号认不出来的不算，因为本来就没法查。</summary>
-		private static List<int> MissingPeriods()
+		private List<int> MissingPeriods()
 		{
 			List<int> list = new List<int>();
 			try
 			{
-				foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+				foreach (Zodiac345Store.Entry e in CurrentEntries())
 				{
 					int period = PeriodOf(e.Qi);
 					if (period <= 0) continue;

@@ -58,8 +58,10 @@ public sealed class MultiStatResult
 	public string PeriodLabel { get; set; } = "";
 	public string Kind { get; set; } = "";
 	public List<SourceResult> Sources { get; } = new List<SourceResult>();
-	/// <summary>致命错误（全部源都打不开 / 这些源里没有该期 / 没选来源）。</summary>
+	/// <summary>致命错误（全部源都打不开 / 没选来源）。</summary>
 	public string Error { get; set; } = "";
+	/// <summary>「这些来源里没有第 N 期」的详细说明（不是失败，只是该期还没发布）。</summary>
+	public string MissingPeriodNote { get; set; } = "";
 
 	public int RowCount(int period)
 	{
@@ -78,7 +80,7 @@ public sealed class MultiStatResult
 
 /// <summary>
 /// 多来源统计（一肖 / 七尾）：按 ScrapeRule 里每条来源规则抓页面，宽进严出地解析，
-/// 只保留用户指定期号（留空时用各源最新一期），并把「按源贡献条数 / 失败清单」一起返回。
+/// 只保留用户指定期号（留空时用各源最新一期），并把「按源计数 / 失败清单」一起返回。
 ///
 /// 规则怎么驱动：
 ///   - ListPattern 非空 → 先抓列表页，再逐条抓详情（如 am1x 的 ①肖中特专栏列表）；
@@ -90,6 +92,8 @@ public static class SourceScraper
 {
 	/// <summary>列表源里并发抓详情的上限（用户要求 6~8）。</summary>
 	private const int MaxDetailParallel = 8;
+	/// <summary>来源之间的并发数：某个站点被墙/超时不会拖住别的源。</summary>
+	private const int MaxSourceParallel = 3;
 	private const string ZodiacChars = "鼠牛虎兔龙蛇马羊猴鸡狗猪";
 	private static readonly Regex PeriodRe = new Regex(@"(?<!\d)(\d{1,4})\s*期", RegexOptions.Compiled);
 
@@ -140,9 +144,9 @@ public static class SourceScraper
 			return result;
 		}
 
-		// 来源之间并发 3 个：某个站点被墙/超时不会拖住别的源
+		// 来源之间并发 MaxSourceParallel 个：某个站点被墙/超时不会拖住别的源
 		SourceResult[] slots = new SourceResult[rules.Count];
-		SemaphoreSlim gate = new SemaphoreSlim(3);
+		SemaphoreSlim gate = new SemaphoreSlim(MaxSourceParallel);
 		List<Task> tasks = new List<Task>(rules.Count);
 		for (int i = 0; i < rules.Count; i++)
 		{
@@ -204,15 +208,19 @@ public static class SourceScraper
 		if (rows == 0)
 		{
 			int fails = result.FailCount(chosen);
-			if (fails > 0) return result;   // 有该期内容但全解析失败 → 交给页面展示失败清单
+			if (fails > 0) return result;   // 有该期内容但全解析失败 → 页面只报失败条数
 
+			// 所有源都打不开 → 算抓取失败；只是「这一期还没发布」→ 归到「没有第 N 期」，不算失败
+			bool allBroken = result.Sources.Count > 0
+				&& result.Sources.All(s => !string.IsNullOrEmpty(s.Error));
 			System.Text.StringBuilder sb = new System.Text.StringBuilder();
-			sb.Append("这些来源里没有第 ").Append(chosen).Append(" 期。");
+			if (allBroken) sb.Append("所有来源都打不开：");
+			else sb.Append("这些来源里没有第 ").Append(chosen).Append(" 期。");
 			foreach (SourceResult s in result.Sources)
 			{
 				if (!string.IsNullOrEmpty(s.Error))
 				{
-					sb.Append("\n· ").Append(s.Name).Append("：").Append(s.Error);
+					sb.Append("\n· ").Append(s.Name).Append("：").Append(s.Error).Append("（").Append(s.Url).Append("）");
 					continue;
 				}
 				if (s.LatestPeriod > 0)
@@ -220,7 +228,8 @@ public static class SourceScraper
 				else
 					sb.Append("\n· ").Append(s.Name).Append("：没有解析到期号");
 			}
-			result.Error = sb.ToString();
+			if (allBroken) result.Error = sb.ToString();
+			else result.MissingPeriodNote = sb.ToString();
 		}
 		return result;
 	}
@@ -590,6 +599,7 @@ public static class SourceScraper
 			catch (OperationCanceledException oce)
 			{
 				if (ct.IsCancellationRequested) throw;
+				// HttpClient 的 25 秒超时也是 OperationCanceledException，这里当成超时重试
 				last = new TimeoutException("请求超时（" + Http.Timeout.TotalSeconds.ToString("0") + " 秒）", oce);
 			}
 			catch (Exception ex)
@@ -636,5 +646,112 @@ public static class SourceScraper
 		t = WebUtility.HtmlDecode(t);
 		t = Regex.Replace(t, "[\\s\\u3000]+", " ");
 		return t.Trim();
+	}
+}
+
+/// <summary>
+/// 多源统计结果的文字排版（结果区只保留：期号/类型/总条数/失败条数 + 统计 + 一行来源汇总），
+/// 不逐条列来源明细；没有数据的源只在汇总行里点名，真正的解析失败最多点 3 个名字。
+/// </summary>
+public static class SourceStatsFormat
+{
+	private const string Zodiac = "鼠牛虎兔龙蛇马羊猴鸡狗猪";
+
+	public static string Build(MultiStatResult r)
+	{
+		if (r == null) return "";
+		int period = r.Period;
+		List<StatRow> rows = new List<StatRow>();
+		foreach (SourceResult s in r.Sources) rows.AddRange(s.Rows.Where(x => x.Period == period));
+		int total = rows.Count;
+		int failCount = r.FailCount(period);
+
+		List<string> lines = new List<string>();
+		lines.Add("📊 " + r.PeriodLabel + " " + r.Kind + "统计｜共 " + total + " 条｜失败 " + failCount + " 条");
+		if (r.PeriodFromBlank) lines.Add("说明：期号留空 → 用了最新 " + period + " 期");
+
+		int check = 0;
+		if (r.Kind == "七尾")
+		{
+			Dictionary<int, int> tc = new Dictionary<int, int>();
+			for (int i = 0; i < 10; i++) tc[i] = 0;
+			foreach (StatRow row in rows)
+			{
+				foreach (string part in (row.Value ?? "").Split(','))
+				{
+					if (!int.TryParse(part, out int t) || !tc.ContainsKey(t)) continue;
+					tc[t]++;
+					check++;
+				}
+			}
+			lines.Add("校验 " + total + "×7=" + (total * 7) + " 实际 " + check + " " + (check == total * 7 ? "✅" : "⚠️"));
+			foreach (var g in tc.GroupBy(x => x.Value).OrderByDescending(g2 => g2.Key))
+			{
+				List<int> ts = g.Select(x => x.Key).OrderBy(x => x).ToList();
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
+			}
+		}
+		else
+		{
+			Dictionary<string, int> zc = new Dictionary<string, int>();
+			foreach (char c in Zodiac) zc[c.ToString()] = 0;
+			foreach (StatRow row in rows)
+			{
+				if (string.IsNullOrEmpty(row.Value) || row.Value.Length != 1) continue;
+				if (!zc.ContainsKey(row.Value)) continue;
+				zc[row.Value]++;
+				check++;
+			}
+			lines.Add("校验 " + total + "×1=" + total + " 实际 " + check + " " + (check == total ? "✅" : "⚠️"));
+			foreach (var g in zc.GroupBy(x => x.Value).OrderByDescending(g2 => g2.Key))
+			{
+				List<string> zs = g.Select(x => x.Key).OrderBy(z => Zodiac.IndexOf(z[0])).ToList();
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", zs) + ",(" + zs.Count + "码)");
+			}
+		}
+
+		// 一行来源汇总：有数据 / 没有这一期 / 打不开（只在这行点名，不再逐条列明细）
+		int ok = r.Sources.Count(s => s.Rows.Any(x => x.Period == period));
+		List<SourceResult> noData = r.Sources.Where(s => !s.Rows.Any(x => x.Period == period)
+			&& !s.Fails.Any(f => f.Period == period)
+			&& string.IsNullOrEmpty(s.Error)).ToList();
+		List<SourceResult> broken = r.Sources.Where(s => !string.IsNullOrEmpty(s.Error)).ToList();
+		List<string> parts = new List<string> { ok + " 个有数据" };
+		if (noData.Count > 0)
+			parts.Add(noData.Count + " 个没有第 " + period + " 期（" + JoinNames(noData.Select(x => ShortName(x.Name))) + "）");
+		if (broken.Count > 0)
+			parts.Add(broken.Count + " 个打不开（" + JoinNames(broken.Select(x => ShortName(x.Name))) + "）");
+		lines.Add((r.Kind == "七尾" ? "尾数源" : "生肖源") + " " + r.Sources.Count + " 个：" + string.Join("，", parts));
+
+		// 真正解析失败（页面有内容但认不出）才点名字，最多 3 个
+		List<StatFail> fails = new List<StatFail>();
+		foreach (SourceResult s in r.Sources) fails.AddRange(s.Fails.Where(f => f.Period == period));
+		if (fails.Count > 0)
+		{
+			List<string> names = fails.Select(f => ShortName(f.Source)).Distinct().Take(3).ToList();
+			string more = fails.Select(f => f.Source).Distinct().Count() > names.Count ? " 等" : "";
+			lines.Add("解析失败 " + fails.Count + " 个：" + string.Join("、", names) + more);
+		}
+		return string.Join("\n", lines);
+	}
+
+	private static string ShortName(string name)
+	{
+		string n = name ?? "";
+		foreach (string p in new[] { "七尾（", "一肖（" })
+		{
+			if (n.StartsWith(p, StringComparison.Ordinal)) n = n.Substring(p.Length);
+		}
+		if (n.EndsWith("）", StringComparison.Ordinal)) n = n.Substring(0, n.Length - 1);
+		else if (n.EndsWith(")", StringComparison.Ordinal)) n = n.Substring(0, n.Length - 1);
+		return n.Trim();
+	}
+
+	private static string JoinNames(IEnumerable<string> names)
+	{
+		List<string> list = names.Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+		if (list.Count == 0) return "";
+		if (list.Count <= 5) return string.Join("、", list);
+		return string.Join("、", list.Take(5)) + " 等 " + list.Count + " 个";
 	}
 }

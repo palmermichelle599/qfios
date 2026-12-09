@@ -1452,6 +1452,7 @@ internal static class XyFanStepExec
 			|| head.IndexOf("写入失败", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("列目录失败", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("列文件失败", StringComparison.Ordinal) >= 0
+			|| head.IndexOf("参数错误", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("执行出错：", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("输入框里没有", StringComparison.Ordinal) >= 0
 			|| head.IndexOf("没有可用的输入", StringComparison.Ordinal) >= 0
@@ -2201,16 +2202,22 @@ internal static class XyFanStepExec
 			case 15:
 			case 16:
 				return Func(run, step, LevelName(step.WorkType - 14), run.State.Get(21), param);
+			// 动作码 1017 / 1018 / 1019（窗口1 动作 17/18/19）：文件级别挑选 / 文件球模 / 文件区域。
+			// 以前三个都调「文件级别挑选」，球模与区域口径全丢 → 结果必然不同却不报错。
 			case 17:
 			case 18:
 			case 19:
-				return Func(run, step, "文件级别挑选", FormulaTextFromPath(param), param);
+				return Func(run, step, FileLevelName(step.WorkType - 17), FormulaTextFromPath(param), param);
 
+			// 动作码 1046 / 1047 / 1048（窗口1 动作 46/47/48）：默认文件级别挑选三档
 			case 46:
 			case 47:
 			case 48:
-				return Func(run, step, "文件级别挑选", FormulaTextFromPath(run.State.DefaultFile(step.WorkType - 46 > 0)),
-					run.State.DefaultFile(step.WorkType - 46 > 0));
+			{
+				string file = run.State.DefaultFile(step.WorkType - 46 > 0);
+				return Func(run, step, FileLevelName(step.WorkType - 46), FormulaTextFromPath(file),
+					param + "\n文件=" + file);
+			}
 
 			default:
 				if (step.WorkType >= 20 && step.WorkType <= 45) return Setting1(run, step, param);
@@ -2226,6 +2233,50 @@ internal static class XyFanStepExec
 			case 1: return "球模级别挑选";
 			case 2: return "区域级别挑选";
 			default: return "级别挑选";
+		}
+	}
+
+	/// <summary>文件级别挑选的三档（1017 逍遥 / 1018 球模 / 1019 区域，1046/1047/1048 同）。</summary>
+	private static string FileLevelName(int kind)
+	{
+		switch (kind)
+		{
+			case 1: return "文件球模级别挑选";
+			case 2: return "文件区域级别挑选";
+			default: return "文件级别挑选";
+		}
+	}
+
+	/// <summary>公式挑选的三档（2015 逍遥 / 2016 球模 / 2017 区域，2018~2020 同）。</summary>
+	private static string FormulaPickName(int kind)
+	{
+		switch (kind)
+		{
+			case 1: return "球模公式挑选";
+			case 2: return "区域公式挑选";
+			default: return "公式挑选";
+		}
+	}
+
+	/// <summary>文件分组提取的三档（6007 逍遥 / 6008 球模 / 6009 区域）。</summary>
+	private static string FileFenzuName(int kind)
+	{
+		switch (kind)
+		{
+			case 1: return "文件球模分组提取";
+			case 2: return "文件区域分组提取";
+			default: return "文件分组提取";
+		}
+	}
+
+	/// <summary>目录分组提取的三档（6011 逍遥 / 6012 球模 / 6013 区域）。</summary>
+	private static string MuluFenzuName(int kind)
+	{
+		switch (kind)
+		{
+			case 1: return "目录球模分组提取";
+			case 2: return "目录区域分组提取";
+			default: return "目录分组提取";
 		}
 	}
 
@@ -2493,11 +2544,12 @@ internal static class XyFanStepExec
 			case 14:  // 默认文件随机化公式
 				return ShuffleLibrary(run, step, run.State.DefaultFile(step.WorkHelp1 > 0));
 
+			// 动作码 2015 / 2016 / 2017（窗口2 动作 15/16/17）：公式挑选 / 球模 / 区域
 			case 15:
 			case 16:
 			case 17:
 			{
-				bool okPick = Func(run, step, "公式挑选", InputOf(run, 2, "公式挑选"), param);
+				bool okPick = Func(run, step, FormulaPickName(step.WorkType - 15), InputOf(run, 2, "公式挑选"), param);
 				try
 				{
 					if (okPick && step.DataSpace > 0)
@@ -2518,11 +2570,15 @@ internal static class XyFanStepExec
 				}
 				return okPick;
 			}
+			// 动作码 2018 / 2019 / 2020（窗口2 动作 18/19/20）：默认文件公式挑选三档
 			case 18:
 			case 19:
 			case 20:
-				return Func(run, step, "公式挑选",
-					FormulaTextFromPath(run.State.DefaultFile(step.WorkType - 18 > 0)), param);
+			{
+				string file = run.State.DefaultFile(step.WorkType - 18 > 0);
+				return Func(run, step, FormulaPickName(step.WorkType - 18), FormulaTextFromPath(file),
+					param + "\n文件=" + file);
+			}
 
 			default:
 				run.Gaps.Add(Desc(step) + "：公式验证类的动作码 " + step.WorkType + " 不在源码 switch 里（HandleFangangTiaojianIn2）");
@@ -2936,20 +2992,35 @@ internal static class XyFanStepExec
 			case 5: return Func(run, step, "球模分组提取", InputOf(run, 6, "分组功能"), param);
 			case 6: return Func(run, step, "区域分组提取", InputOf(run, 6, "分组功能"), param);
 
-			case 7: return Func(run, step, "文件分组提取", FormulaTextFromPath(run.State.DefaultFile(false)),
-				param + "\n文件=" + run.State.DefaultFile(false));
-			case 8: return Func(run, step, "文件分组提取", FormulaTextFromPath(run.State.DefaultFile(true)),
-				param + "\n文件=" + run.State.DefaultFile(true));
-			case 9: return Func(run, step, "文件分组提取", FormulaTextFromPath(run.State.DefaultFile(step.WorkHelp1 > 0)),
-				param + "\n文件=" + run.State.DefaultFile(step.WorkHelp1 > 0));
+			// 动作码 6007 / 6008 / 6009：默认库分组提取 / 球模 / 区域。
+			// 以前三个都调「文件分组提取」且不带模式，球模与区域都按逍遥算。
+			case 7:
+			case 8:
+			case 9:
+			{
+				string file = step.WorkType == 8 ? run.State.DefaultFile(true)
+					: (step.WorkType == 9 ? run.State.DefaultFile(step.WorkHelp1 > 0) : run.State.DefaultFile(false));
+				int kind = step.WorkType - 7;
+				return Func(run, step, FileFenzuName(kind), FormulaTextFromPath(file),
+					param + "\n文件=" + file + "\n球模=" + kind);
+			}
 
 			case 10: return Func(run, step, "文件分组", "", param);
 
+			// 动作码 6011 / 6012 / 6013：目录分组提取 / 球模 / 区域。
+			// 目录= 与 球模= 必须跟着参数传下去（以前这两个串一下去就被丢掉，永远扫默认「文件分组」+ 逍遥口径）。
+			// 步骤文本参数里自己写了 目录= 就用它，没写才用方案默认目录（方案文件所在目录）。
 			case 11:
 			case 12:
 			case 13:
-				return Func(run, step, "目录分组提取", "",
-					param + "\n目录=" + run.State.Mulu + "\n球模=" + (step.WorkType - 11));
+			{
+				int kind = step.WorkType - 11;
+				string extra = param;
+				if (extra.IndexOf("目录=", StringComparison.Ordinal) < 0)
+					extra += "\n目录=" + run.State.Mulu;
+				extra += "\n球模=" + kind;
+				return Func(run, step, MuluFenzuName(kind), "", extra);
+			}
 
 			case 14: return Func(run, step, "文本同位提取",
 				run.State.Get(step.WorkHelp1 > 0 ? step.WorkHelp1 : 61), param);

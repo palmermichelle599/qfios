@@ -2945,6 +2945,9 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 	[GeneratedCode("Microsoft.Maui.Controls.SourceGen", "1.0.0.0")]
 	private KillCodeModeControlView myKillCodeModeControlView;
 
+	// 属性按钮组那个 CollectionView：给它算固定高度，避免被压成 0 高整块消失
+	private CollectionView categoryListView;
+
 	public bool ShowMore
 	{
 		get
@@ -3072,6 +3075,75 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 
 	private void me_Loaded(object sender, EventArgs e)
 	{
+		RefreshCategoryListHeight();
+		((System.ComponentModel.INotifyPropertyChanged)SettingOption.Instance).PropertyChanged += ToolTiaoMa_PropertyChanged;
+	}
+
+	private void ToolTiaoMa_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName == "NumMode")
+		{
+			MainThread.BeginInvokeOnMainThread(RefreshCategoryListHeight);
+		}
+	}
+
+	private void RefreshCategoryListHeight()
+	{
+		if (categoryListView != null)
+		{
+			categoryListView.HeightRequest = ComputeCategoryListHeight();
+		}
+	}
+
+	/// <summary>
+	/// 属性按钮组的高度：按分组数据算「每组的行数 × 单行高(31)」。
+	/// 每组是若干子列（UniformItemsLayout），组高取子列里最多的行数。
+	/// 这样属性区永远有确定高度，不会被页面压成 0。
+	/// </summary>
+	private double ComputeCategoryListHeight()
+	{
+		double rowHeight = 31.0;
+		double total = 0.0;
+		try
+		{
+			CategoryLayoutGroupItem[] groups = TmToolSetting.Instance.CategoryLayoutGroupItems;
+			if (groups != null)
+			{
+				foreach (CategoryLayoutGroupItem group in groups)
+				{
+					if (group == null || group.CategorySelectedInfos == null)
+					{
+						continue;
+					}
+					int rows = 0;
+					foreach (CategoryLayoutItem item in group.CategorySelectedInfos)
+					{
+						if (item == null || !item.Show)
+						{
+							continue;
+						}
+						int columns = item.MaxColumns < 1 ? 1 : item.MaxColumns;
+						int count = item.Categorys == null ? 0 : item.Categorys.Count;
+						int need = (count + columns - 1) / columns;
+						if (need > rows)
+						{
+							rows = need;
+						}
+					}
+					total += rows * rowHeight;
+				}
+			}
+		}
+		catch
+		{
+			total = 0.0;
+		}
+		if (total < rowHeight)
+		{
+			// 取不到数据时的保守兜底：挑码 49 码的 15 行
+			total = 15.0 * rowHeight;
+		}
+		return total;
 	}
 
 	[GeneratedCode("Microsoft.Maui.Controls.SourceGen", "1.0.0.0")]
@@ -3501,7 +3573,7 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		((BindableObject)val34).SetValue(Grid.RowDefinitionsProperty, (object)new RowDefinitionCollection(new RowDefinition[2]
 		{
 			new RowDefinition(GridLength.Auto),
-			new RowDefinition(GridLength.Star)
+			new RowDefinition(GridLength.Auto)
 		}));
 		val.Name = "me";
 		XamlServiceProvider val36 = new XamlServiceProvider();
@@ -3520,7 +3592,7 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		((BindableObject)val30).SetValue(Grid.RowDefinitionsProperty, (object)new RowDefinitionCollection(new RowDefinition[5]
 		{
 			new RowDefinition(GridLength.Auto),
-			new RowDefinition(GridLength.Star),
+			new RowDefinition(GridLength.Auto),
 			new RowDefinition(GridLength.Auto),
 			new RowDefinition(GridLength.Auto),
 			new RowDefinition(GridLength.Auto)
@@ -3745,9 +3817,13 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		((BindableObject)val17).SetBinding(ButtonBase.CommandProperty, val64);
 		((Layout)val18).Children.Add((IView)(object)val17);
 		((Layout)val19).Children.Add((IView)(object)val18);
-		((Layout)val20).Children.Add((IView)(object)val19);
 		((Layout)val30).Children.Add((IView)(object)val20);
-		((BindableObject)val27).SetValue(Grid.RowProperty, (object)2);
+		// 「剩余 N 码 / 杀出 / 复位 / 复制 / 更多」原来叠在球区右下角，
+		// 球区高度不再吃满时会被压住，改成单独一行（Auto，25pt），保证始终可见。
+		((BindableObject)val19).SetValue(Grid.RowProperty, (object)2);
+		((BindableObject)val19).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
+		((Layout)val30).Children.Add((IView)(object)val19);
+		((BindableObject)val27).SetValue(Grid.RowProperty, (object)3);
 		((BindableObject)val26).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.End);
 		((BindableObject)val26).SetValue(Microsoft.Maui.Controls.Layout.PaddingProperty, (object)new Thickness(0.0, 2.0, 20.0, 0.0));
 		val21.Path = "ShowMore";
@@ -3818,7 +3894,7 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		((Layout)val26).Children.Add((IView)(object)val25);
 		((Layout)val27).Children.Add((IView)(object)val26);
 		((Layout)val30).Children.Add((IView)(object)val27);
-		((BindableObject)val29).SetValue(Grid.RowProperty, (object)3);
+		((BindableObject)val29).SetValue(Grid.RowProperty, (object)4);
 		val28.Source = instance3;
 		val28.Path = "ShowKillCode";
 		XamlServiceProvider val74 = new XamlServiceProvider();
@@ -3860,6 +3936,10 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		val77.Add(typeFromHandle15, (object)new XamlTypeResolver((IXmlNamespaceResolver)val78, typeof(Tool_TiaoMa).Assembly));
 		BindingBase val79 = ((IMarkupExtension<BindingBase>)(object)val31).ProvideValue((IServiceProvider)val77);
 		((BindableObject)val33).SetBinding(ItemsView.ItemsSourceProperty, val79);
+		// 属性按钮组原来靠 Star 行吃剩余空间，页面一压就容易算成 0 高（整块消失）。
+		// 这里直接按「分组行数 × 行高」给它一个确定高度，任何时候都不会被压没。
+		categoryListView = val33;
+		((BindableObject)val33).SetValue(VisualElement.HeightRequestProperty, (object)tool_TiaoMa.ComputeCategoryListHeight());
 		NameScope? _scope0 = val35;
 		NameScope? _scope1 = val35;
 		NameScope? _scope2 = val35;
@@ -5084,6 +5164,13 @@ public class Tool_TiaoMa : ContentView, I_ToolMode
 		};
 		((BindableObject)val33).SetValue(ItemsView.ItemTemplateProperty, (object)val32);
 		((Layout)val34).Children.Add((IView)(object)val33);
-		((BindableObject)tool_TiaoMa).SetValue(ContentView.ContentProperty, (object)val34);
+		// 兜底：万一某台小屏上总高度还是超了，用 ScrollView 让它能滑动看到全部，
+		// 而不是像之前那样把下半截裁掉/变成 0 高。
+		ScrollView val33scroll = new ScrollView
+		{
+			Orientation = ScrollOrientation.Vertical,
+			Content = val34
+		};
+		((BindableObject)tool_TiaoMa).SetValue(ContentView.ContentProperty, (object)val33scroll);
 	}
 }

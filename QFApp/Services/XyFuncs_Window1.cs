@@ -2847,6 +2847,26 @@ public sealed class XyW1JiBieFile : IXyFunc
 	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.MXY, true); }
 }
 
+/// <summary>
+/// 文件球模级别挑选（CalXy1JibieTiqoxuanQm 50119 的文件入口）—— 动作码 1018 / 1047。
+/// 原来自接落到「文件级别挑选」按逍遥口径算，球模口径丢失，这里把 mode=1 一路传进内核。
+/// </summary>
+public sealed class XyW1JiBieFileM49 : IXyFunc
+{
+	public string Name { get { return "文件球模级别挑选"; } }
+	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.M49, true); }
+}
+
+/// <summary>
+/// 文件区域级别挑选（CalXy1JibieTiqoxuanQy 51484 的文件入口）—— 动作码 1019 / 1048。
+/// mode=2：取值按「基点 ± 左右界」环状展开（左右界来自窗口1 设置 [53]/[33]）。
+/// </summary>
+public sealed class XyW1JiBieFileDawei : IXyFunc
+{
+	public string Name { get { return "文件区域级别挑选"; } }
+	public string Run(XyFuncContext ctx) { return W1JiBieRun.Run(ctx, W1Run.DAI, true); }
+}
+
 /// <summary>清临时库（CleanXyTempDir 21991）。</summary>
 public sealed class XyW1QingLinShiKu : IXyFunc
 {

@@ -1325,6 +1325,143 @@ internal static class Xy6Show
 	}
 }
 
+/// <summary>
+/// 分组提取的「目录=… / 球模=0|1|2」两个键值参数。
+///
+/// 方案里 6011/6012/6013（窗口6 动作码 11/12/13）由 XyFuncs_Window7b.RunWindow6 拼成
+/// 「目录=当前目录 球模=0|1|2」跟着步骤文本参数传下来；界面/自检台直接调功能时也可能放在 ctx.Note。
+/// 这里统一解析：**解析失败必须报错**，不能悄悄退回「文件分组 + 逍遥」，否则结果会安静地算错。
+/// </summary>
+internal sealed class Xy6Args
+{
+	public const int ModeXiaoyao = 0;
+	public const int ModeQiumo = 1;
+	public const int ModeQuyu = 2;
+
+	/// <summary>方案/界面有没有给「目录=」。</summary>
+	public bool HasDir;
+	/// <summary>「目录=」原文（可能是相对 XY 根的写法）。</summary>
+	public string Dir = "";
+	/// <summary>方案/界面有没有给「球模=」。</summary>
+	public bool HasMode;
+	/// <summary>0 逍遥 / 1 球模 / 2 区域。</summary>
+	public int Mode;
+	/// <summary>解析失败的原因（非空表示调用方必须报错停手）。</summary>
+	public string Error = "";
+
+	/// <summary>把 ctx.Note / 参数文本 / 步骤文本参数里的 目录= 与 球模= 都捞出来。</summary>
+	public static Xy6Args Parse(XyFuncContext ctx)
+	{
+		Xy6Args a = new Xy6Args();
+		if (ctx == null) return a;
+		string text = (ctx.Note ?? "") + "\n" + (ctx.ParamAText ?? "") + "\n" + (ctx.TextParam ?? "");
+		foreach (string raw in text.Replace("\r", "").Split('\n'))
+		{
+			string line = raw.Trim();
+			if (line.Length == 0) continue;
+
+			int dp = line.IndexOf("目录=", StringComparison.Ordinal);
+			if (dp >= 0)
+			{
+				string v = line.Substring(dp + 3);
+				// 同一行里后面还跟着别的键（目录=X 球模=1 这种写法）就截断
+				int cut = v.IndexOf("球模=", StringComparison.Ordinal);
+				if (cut >= 0) v = v.Substring(0, cut);
+				v = v.Trim().Trim('"', '\'', '“', '”');
+				if (v.Length == 0)
+				{
+					if (a.Error.Length == 0) a.Error = "目录= 后面没有写目录";
+				}
+				else if (a.HasDir && !string.Equals(a.Dir, v, StringComparison.OrdinalIgnoreCase))
+				{
+					if (a.Error.Length == 0) a.Error = "目录= 给了两个不同的目录（" + a.Dir + " / " + v + "）";
+				}
+				else
+				{
+					a.HasDir = true;
+					a.Dir = v;
+				}
+			}
+
+			int mp = line.IndexOf("球模=", StringComparison.Ordinal);
+			if (mp >= 0)
+			{
+				string v = line.Substring(mp + 3).Trim();
+				int n = 0;
+				int i = 0;
+				bool any = false;
+				int sign = 1;
+				if (i < v.Length && (v[i] == '-' || v[i] == '+'))
+				{
+					if (v[i] == '-') sign = -1;
+					i++;
+				}
+				while (i < v.Length && v[i] >= '0' && v[i] <= '9')
+				{
+					n = n * 10 + (v[i] - '0');
+					i++;
+					any = true;
+				}
+				n *= sign;
+				if (!any || n < ModeXiaoyao || n > ModeQuyu)
+				{
+					if (a.Error.Length == 0)
+						a.Error = "球模= 只能是 0（逍遥）/1（球模）/2（区域），实际写的是「" + v + "」";
+				}
+				else if (a.HasMode && a.Mode != n)
+				{
+					if (a.Error.Length == 0) a.Error = "球模= 给了两个不同的值（" + a.Mode + " / " + n + "）";
+				}
+				else
+				{
+					a.HasMode = true;
+					a.Mode = n;
+				}
+			}
+		}
+		return a;
+	}
+
+	/// <summary>把相对写法补成 XY 根下的绝对路径（桌面方案里也常写绝对路径，原样保留）。</summary>
+	public static string ResolveDir(string raw)
+	{
+		string p = (raw ?? "").Trim().Trim('"', '\'', '“', '”').TrimEnd('\\', '/');
+		if (p.Length == 0) return "";
+		try
+		{
+			if (!Path.IsPathRooted(p)) p = Path.Combine(Xy56.DataRoot, p);
+		}
+		catch (Exception)
+		{
+			return "";
+		}
+		return p;
+	}
+
+	/// <summary>
+	/// 把 目录=/球模=/文件=/每组=/组数= 这些「路由/参数」键从提取条件文本里剔掉
+	/// （它们不是提取条件，留着会被 Xy6Zuhe.Parse 当成认不出的条件名打一行警告）。
+	/// </summary>
+	public static string StripKeys(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		string[] keys = { "目录=", "球模=", "文件=", "每组=", "组数=" };
+		StringBuilder sb = new StringBuilder();
+		foreach (string raw in text.Replace("\r", "").Split('\n'))
+		{
+			string line = raw;
+			foreach (string key in keys)
+			{
+				int at = line.IndexOf(key, StringComparison.Ordinal);
+				if (at >= 0) line = line.Substring(0, at);
+			}
+			line = line.Trim();
+			if (line.Length > 0) sb.Append(line).Append('\n');
+		}
+		return sb.ToString();
+	}
+}
+
 /// <summary>窗口6 分组提取/文件分组/目录提取/文本同位提取的公共部分。</summary>
 internal static class Xy6Common
 {
@@ -1425,7 +1562,9 @@ internal static class Xy6Common
 		showRoot = a.IndexOf("原始数据", StringComparison.Ordinal) >= 0;
 		showTiqu = !(a.IndexOf("不显示提取", StringComparison.Ordinal) >= 0);
 		showResult = true;
-		tiaojianText = a;
+		// 「目录=…」「球模=N」是路由参数，不是提取条件：剔掉再交给 Xy6Zuhe.Parse，
+		// 否则它们会被当成「无法识别的提取条件」打一行警告。
+		tiaojianText = Xy6Args.StripKeys(a);
 	}
 
 	public static string SetupError(XyFuncContext ctx, bool fenpei, int groupArg)
@@ -1451,6 +1590,13 @@ public class Xy6FenzuTiqu : IXyFunc
 
 	internal static string Xy6RunFenzu(XyFuncContext ctx, int mode)
 	{
+		// 方案/界面可以用「球模=0|1|2」改计算方式（0 逍遥 / 1 球模 / 2 区域）。
+		// 写错了就报错停手 —— 以前这里一律按逍遥算，结果错了却看不出来。
+		Xy6Args args = Xy6Args.Parse(ctx);
+		if (args.Error.Length > 0)
+			return "分组提取：参数错误 —— " + args.Error + "\r\n没有计算（避免按错的口径悄悄出结果）。";
+		if (args.HasMode) mode = args.Mode;
+
 		bool fenpei, showRoot, showTiqu, showResult;
 		int groupArg;
 		string tiaojianText;
@@ -1512,13 +1658,13 @@ public class Xy6FenzuTiqu : IXyFunc
 			return sb.ToString();
 		}
 		sb.AppendLine(eng.ShezhiText());
-		// 明确写出这些参数来自「方案设置」，不是界面默认值
+		// 明确写出这些参数来自「方案设置」，不是界面默认值；计算方式也写出来（逍遥/球模/区域）
 		try
 		{
 			bool fromScheme = ctx.Setting != null && ctx.Setting.Length > 2 && ctx.Setting[2] > 0;
-			sb.AppendLine(string.Format("参数来源：{0}；方向={1} 属性类={2} 分析期数={3} 组数={4}",
+			sb.AppendLine(string.Format("参数来源：{0}；方向={1} 属性类={2} 分析期数={3} 组数={4} 计算方式={5}（球模={6}）",
 				fromScheme ? "方案设置表" : "步骤参数", XyW2Engine.DirName(ctx.Dir), ctx.ClassIdx,
-				eng.Periods, eng.MaxGroup));
+				eng.Periods, eng.MaxGroup, Xy6Common.ModeText(mode), mode));
 		}
 		catch
 		{
@@ -1547,26 +1693,62 @@ public sealed class Xy6QuyuFenzuTiqu : Xy6FenzuTiqu
 }
 
 /// <summary>文件分组提取(1)：输入框为空时读数据目录里的公式库文件（原版 MakeXy6NewFenzuTiqu 指定文件）。</summary>
-public sealed class Xy6WenjianFenzuTiqu : IXyFunc
+public class Xy6WenjianFenzuTiqu : IXyFunc
 {
-	public string Name { get { return "文件分组提取(1)"; } }
+	public virtual string Name { get { return "文件分组提取(1)"; } }
+
+	/// <summary>0 逍遥 / 1 球模 / 2 区域（6007 / 6008 / 6009 三个动作码分别落到这三档）。</summary>
+	protected virtual int ModeJishuan { get { return 0; } }
 
 	public string Run(XyFuncContext ctx)
 	{
-		return Xy6FenzuTiqu.Xy6RunFenzu(ctx, 0);
+		return Xy6FenzuTiqu.Xy6RunFenzu(ctx, ModeJishuan);
 	}
+}
+
+/// <summary>文件球模分组提取(1) —— 6008：默认库 + 球模口径。</summary>
+public sealed class Xy6WenjianQiuboFenzuTiqu : Xy6WenjianFenzuTiqu
+{
+	public override string Name { get { return "文件球模分组提取(1)"; } }
+
+	protected override int ModeJishuan { get { return 1; } }
+}
+
+/// <summary>文件区域分组提取(1) —— 6009：默认库 + 区域口径（左右界取窗口6 设置 [53]/[33]）。</summary>
+public sealed class Xy6WenjianQuyuFenzuTiqu : Xy6WenjianFenzuTiqu
+{
+	public override string Name { get { return "文件区域分组提取(1)"; } }
+
+	protected override int ModeJishuan { get { return 2; } }
 }
 
 /// <summary>
 /// 目录分组提取(1) —— MakeXy6MuluTongweiTiqu 45187：
-/// 把 Xy\文件分组 目录里的每个 .txt 当成一个公式库，逐个做分组提取，最后合并汇总。
+/// 把指定目录里的每个 .txt 当成一个公式库，逐个做分组提取，最后合并汇总。
+///
+/// 目录与计算方式由方案给的「目录=… / 球模=0|1|2」决定（6011/6012/6013）；
+/// 原来这里写死 Xy\文件分组 + 逍遥口径，方案里拼好的参数全被丢掉，结果必然不同还不报错。
+/// 现在：给了 目录= 就按它扫，扫不到就报错；没给才用默认目录（并在输出里写明「默认目录」）。
 /// </summary>
-public sealed class Xy6MuluFenzuTiqu : IXyFunc
+public class Xy6MuluFenzuTiqu : IXyFunc
 {
-	public string Name { get { return "目录分组提取(1)"; } }
+	public virtual string Name { get { return "目录分组提取(1)"; } }
+
+	/// <summary>0 逍遥 / 1 球模 / 2 区域（6011 / 6012 / 6013 三个动作码分别落到这三档）。</summary>
+	protected virtual int ModeJishuan { get { return 0; } }
 
 	public string Run(XyFuncContext ctx)
 	{
+		return RunCore(ctx, ModeJishuan);
+	}
+
+	internal static string RunCore(XyFuncContext ctx, int declaredMode)
+	{
+		Xy6Args args = Xy6Args.Parse(ctx);
+		if (args.Error.Length > 0)
+			return "目录分组提取：参数错误 —— " + args.Error + "\r\n没有计算（避免按错的口径悄悄出结果）。";
+		int mode = args.HasMode ? args.Mode : declaredMode;
+
 		bool fenpei, showRoot, showTiqu, showResult;
 		int groupArg;
 		string tiaojianText;
@@ -1582,7 +1764,24 @@ public sealed class Xy6MuluFenzuTiqu : IXyFunc
 			return sb.ToString();
 		}
 
-		string dir = Path.Combine(Xy56.DataRoot, "文件分组");
+		string dir;
+		string dirFrom;
+		if (args.HasDir)
+		{
+			dir = Xy6Args.ResolveDir(args.Dir);
+			dirFrom = "方案给的 目录=" + args.Dir;
+			if (dir.Length == 0)
+				return "目录分组提取：参数错误 —— 目录= 的写法解析不出路径（原文「" + args.Dir + "」），没有计算。";
+			if (!Directory.Exists(dir))
+				return "目录分组提取：目录不存在[" + dir + "]（来自方案的 目录=" + args.Dir + "），没有计算"
+					+ "（不会退回默认的「文件分组」目录，否则会安静地算错）。";
+		}
+		else
+		{
+			dir = Path.Combine(Xy56.DataRoot, "文件分组");
+			dirFrom = "默认目录（方案没有给 目录=）";
+		}
+
 		List<string> files = new List<string>();
 		try
 		{
@@ -1593,20 +1792,23 @@ public sealed class Xy6MuluFenzuTiqu : IXyFunc
 				files.AddRange(all);
 			}
 		}
-		catch (Exception)
+		catch (Exception ex)
 		{
+			return "目录分组提取：读目录[" + dir + "]失败 —— " + ex.Message;
 		}
 
 		Xy6FenzuEngine eng = new Xy6FenzuEngine();
 		eng.Ctx = ctx;
-		eng.ModeJishuan = 0;
+		eng.ModeJishuan = mode;
 		eng.Tiaojian = tiaojian;
 		eng.ShowRoot = showRoot;
 		eng.ShowTiqu = showTiqu;
 
 		StringBuilder body = new StringBuilder();
 		string head = null;
-		body.AppendLine("目录：" + dir + "（" + files.Count + " 个文件）");
+		body.AppendLine("目录：" + dir + "（" + files.Count + " 个文件；" + dirFrom + "）");
+		body.AppendLine("计算方式：" + Xy6Common.ModeText(mode) + "（球模=" + mode + "）"
+			+ (mode == 2 ? "，左界=" + ctx.Left + " 右界=" + ctx.Right : ""));
 
 		if (files.Count == 0)
 		{
@@ -1651,7 +1853,8 @@ public sealed class Xy6MuluFenzuTiqu : IXyFunc
 				}
 				Xy6FenzuEngine one = new Xy6FenzuEngine();
 				one.Ctx = ctx;
-				one.ModeJishuan = 0;
+				// 计算方式必须跟着下去：原来这里写死 0，球模/区域两个变体永远按逍遥算
+				one.ModeJishuan = mode;
 				one.Tiaojian = tiaojian;
 				one.ShowRoot = showRoot;
 				one.ShowTiqu = showTiqu;
@@ -1673,9 +1876,25 @@ public sealed class Xy6MuluFenzuTiqu : IXyFunc
 
 		if (head != null) sb.AppendLine(head);
 		sb.Append(body.ToString());
-		sb.Append(eng.ResultText("目录", Xy6Common.ModeText(0)));
+		sb.Append(eng.ResultText("目录", Xy6Common.ModeText(mode)));
 		return sb.ToString();
 	}
+}
+
+/// <summary>目录球模分组提取(1) —— 6012：目录里的每个文件按球模口径算。</summary>
+public sealed class Xy6MuluQiuboFenzuTiqu : Xy6MuluFenzuTiqu
+{
+	public override string Name { get { return "目录球模分组提取(1)"; } }
+
+	protected override int ModeJishuan { get { return 1; } }
+}
+
+/// <summary>目录区域分组提取(1) —— 6013：目录里的每个文件按区域口径算（左右界取窗口6 设置）。</summary>
+public sealed class Xy6MuluQuyuFenzuTiqu : Xy6MuluFenzuTiqu
+{
+	public override string Name { get { return "目录区域分组提取(1)"; } }
+
+	protected override int ModeJishuan { get { return 2; } }
 }
 
 /// <summary>
@@ -2056,6 +2275,50 @@ public sealed class Xy6MuluFenzuTiquAlias : IXyFunc
 	public string Run(XyFuncContext ctx)
 	{
 		return new Xy6MuluFenzuTiqu().Run(ctx);
+	}
+}
+
+/// <summary>别名：文件球模分组提取 → 文件球模分组提取(1)。</summary>
+public sealed class Xy6WenjianQiuboFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "文件球模分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6WenjianQiuboFenzuTiqu().Run(ctx);
+	}
+}
+
+/// <summary>别名：文件区域分组提取 → 文件区域分组提取(1)。</summary>
+public sealed class Xy6WenjianQuyuFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "文件区域分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6WenjianQuyuFenzuTiqu().Run(ctx);
+	}
+}
+
+/// <summary>别名：目录球模分组提取 → 目录球模分组提取(1)。</summary>
+public sealed class Xy6MuluQiuboFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "目录球模分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6MuluQiuboFenzuTiqu().Run(ctx);
+	}
+}
+
+/// <summary>别名：目录区域分组提取 → 目录区域分组提取(1)。</summary>
+public sealed class Xy6MuluQuyuFenzuTiquAlias : IXyFunc
+{
+	public string Name { get { return "目录区域分组提取"; } }
+
+	public string Run(XyFuncContext ctx)
+	{
+		return new Xy6MuluQuyuFenzuTiqu().Run(ctx);
 	}
 }
 
