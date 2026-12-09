@@ -66,15 +66,15 @@ public class PlanPage : ContentPage
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private static readonly Color WarnColor = Color.FromArgb("#B26A00");
 	// 流程树格式（照逍遥原版截图）：
-	//   [⊟]-■ 方案名称：…       根（方案名称）
-	//   [⊟]-● 类.动作(参数..)    有子步骤的节点
-	//   |--类.动作(参数..)       叶子
-	// 缩进：第 1 层 3 空格，之后每层 +5（正好落在上一层「[⊟]-●」的右边，形成原图那种阶梯）
-	// 注意：别用 ⊟（U+229F）—— iOS 中文字体没有这个字形，真机上显示成「日」。
-	// 用 ASCII 拼一个方框减号，任何字体都有：[-]
+	//   [-]-■ 方案名称：…        根（方案名称）
+	//   [-]-● 类.动作            有子步骤的节点
+	//   ├-类.动作                叶子（叶子不加 [-]-）
+	// 缩进：每层固定 +2 空格（子步骤在父步骤右边两个字符），一眼看出父子关系。
+	// 注意：别用 ⊟（U+229F）—— iOS 中文字体没有这个字形，真机上显示成「日」；
+	// 用 ASCII 拼一个方框减号 [-]，任何字体都有。
 	private const string TreeNodeMark = "[-]-";
-	private const int TreeIndentFirst = 3;
-	private const int TreeIndentStep = 5;
+	private const int TreeIndentFirst = 2;   // 第 1 层（根步骤）缩进
+	private const int TreeIndentStep = 2;    // 每深一层多缩进的空格
 	private Border _listBox;
 	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
@@ -2394,11 +2394,11 @@ public class PlanPage : ContentPage
 				StepCheckResult cr = i < _stepChecks.Count ? _stepChecks[i] : null;
 				bool stepInvalid = cr != null && cr.State == StepCheckState.Invalid;
 				bool stepUnchecked = cr != null && cr.State == StepCheckState.Unchecked;
-				// 照逍遥原版「方案流程」的格式：
-				//   [⊟]-■ 方案名称：xxx                              （第 0 层）
-				//      [⊟]-● 类.动作(h1.. h2..)  // 取结果综合 上交给父步骤
-				//         |--类.动作(h1.. h2..) (有详细参数)
-				// 缩进：第 1 层 3 空格，之后每层 +5，正好落在上一层「[⊟]-●」的右边，形成原图那种阶梯
+				// 照逍遥原版「方案流程」的格式（⊟ 在 iOS 上缺字形，用 ASCII 的 [-]- 代替）：
+				//   [-]-■ 方案名称：xxx                              第 0 层
+				//     [-]-● 类.动作 参数明细  // 提取方式 上交方式    有子步骤的节点
+				//       ├-类.动作 参数明细  (有详细参数)               叶子
+				// 缩进：每层固定 +2 空格，子步骤落在父步骤右边两个字符，一眼看出父子关系
 				int d0;
 				if (!dep.TryGetValue(i, out d0)) d0 = 0;
 				bool hasChild = false;
@@ -2406,19 +2406,31 @@ public class PlanPage : ContentPage
 				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext) && dNext > d0) hasChild = true;
 				XyFanStep fsLine = (tree != null && i < tree.Flat.Count) ? tree.Flat[i] : null;
 				string indent = new string(' ', TreeIndentFirst + d0 * TreeIndentStep);
-				string connector = hasChild ? TreeNodeMark + "● " : "|--";
+				string connector = hasChild ? TreeNodeMark + "● " : "├-";
 				// ✗/？跟在连接符后面，不破坏树形；完整原因仍附在行尾和信息页
 				string mark = stepInvalid ? "✗ " : (stepUnchecked ? "? " : "");
-				// 参数紧跟动作名：h1.. h2..（只填有值的，负数原样保留）
-				string pa = ParamRange(fsLine, st);
+				// 动作名：模板里的数字已经填在文字里（如「数字循环 从4开始到35结束共32次」）
+				string action = ActionText(i);
+				int winNo = fsLine != null ? fsLine.Window : (st != null ? st.Sub : -1);
+				int actNo = fsLine != null ? fsLine.WorkType : (st != null ? st.Act : -1);
+				int h1 = fsLine != null ? fsLine.WorkHelp1
+					: (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
+				// 设置球序：模板里写死「大小序」，原版显示这一步实际设的球序（m_nWorkHelp1：0 落球序 / 1 大小序）
+				if (winNo == 1 && actNo == 20)
+					action = "设置球序 " + (h1 == 0 ? "落球序" : "大小序");
+				// 参数明细：模板里没写数字的动作才补（基本操作/设置类）；模板带 %d 的不重复
+				string detail = FlowParamDetail(fsLine, st);
+				// 参数表勾了几个（原版「选择公式查询参数 共44个」）
+				int pickCount = -1;
+				try { pickCount = CountPickedParams(tree, fsLine); } catch { }
+				string pcount = pickCount > 0 ? (" 共" + pickCount + "个") : "";
 				// 行尾注释：提取方式 + 上交方式（原版「// 取结果综合 上交给父步骤」）
 				string note = StepFlowNote(fsLine, st);
 				string verdict = stepInvalid ? "（无效）" : (stepUnchecked ? "（未校验）" : "");
 				bool xiangxi = fsLine != null ? fsLine.HasXiangxi != 0
-					: (st.Params != null && st.Params.Length > 4 && (st.Params[4] & 0xFF) != 0);
-				string shortName = ShortActionName(fsLine != null ? fsLine.ActionName : (st != null ? st.ActionName : ""));
-				string line = indent + connector + mark + st.ClassName + "." + shortName + pa
-					+ (!hasChild && xiangxi ? " (有详细参数)" : "") + verdict;
+					: (st != null && st.Params != null && st.Params.Length > 4 && (st.Params[4] & 0xFF) != 0);
+				string line = indent + connector + mark + st.ClassName + "." + action + detail + pcount
+					+ (!hasChild && xiangxi ? "  (有详细参数)" : "") + verdict;
 				// 第一处原因直接写在行尾，完整原因在信息页「校验明细」和「详细设置」里
 				string vnote = "";
 				if (cr != null)
@@ -2551,41 +2563,38 @@ public class PlanPage : ContentPage
 		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + ResultFormat.Tidy(outp));
 	}
 
-	/// <summary>流程树里只显示动作短名（照原版）：取模板「第一个空格 / 第一个占位符」之前的部分，
-	/// 再收掉没闭合的左括号（「分公式(命中」→「分公式」、「幸运同位(」→「幸运同位」）。
-	/// 只影响流程行；FanNames 里的模板本身不动（信息页/弹窗仍用完整描述）。</summary>
-	private static string ShortActionName(string tpl)
+	/// <summary>动作名后面补的参数明细（原版「加减公式项数 1项」「数字循环 从4开始到35结束共32次」）：
+	/// 模板里带 %d 的动作，数字已经写在动作名里，这里不重复；只有模板没写数字的动作
+	/// （基本操作/设置类）才补 h1 / h2。0 不写。</summary>
+	private static string FlowParamDetail(XyFanStep fs, FanFile.Step st)
 	{
-		if (string.IsNullOrEmpty(tpl)) return "";
-		string s = tpl.TrimStart('.').Trim();
-		int cut = s.Length;
-		for (int i = 0; i < s.Length; i++)
-		{
-			if (s[i] == ' ') { cut = i; break; }
-			if (s[i] != '%') continue;
-			int j = i + 1;
-			while (j < s.Length && s[j] >= '0' && s[j] <= '9') j++;
-			if (j < s.Length && (s[j] == 'd' || s[j] == 'i' || s[j] == 'u' || s[j] == 's')) { cut = i; break; }
-		}
-		s = s.Substring(0, cut).TrimEnd();
-		if (s.EndsWith("(") || s.EndsWith("（")) s = s.Substring(0, s.Length - 1).TrimEnd();
-		// 「分公式(命中」这种括号没闭合的：从左括号处截断
-		int lp = s.LastIndexOf('('), rp = s.LastIndexOf(')');
-		if (lp > rp && lp > 0) s = s.Substring(0, lp).TrimEnd();
-		int lp2 = s.LastIndexOf('（'), rp2 = s.LastIndexOf('）');
-		if (lp2 > rp2 && lp2 > 0) s = s.Substring(0, lp2).TrimEnd();
-		return s;
+		int win = fs != null ? fs.Window : (st != null ? st.Sub : -1);
+		int act = fs != null ? fs.WorkType : (st != null ? st.Act : -1);
+		if (win == 1 && act == 20) return "";   // 设置球序：动作名里已经写了「落球序/大小序」
+		string tpl = fs != null ? fs.ActionName : (st != null ? st.ActionName : "");
+		if (HasNumberPlaceholder(tpl)) return "";
+		int h1 = fs != null ? fs.WorkHelp1
+			: (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
+		int h2 = fs != null ? fs.WorkHelp2
+			: (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
+		StringBuilder sb = new StringBuilder();
+		if (h1 != 0) sb.Append(' ').Append(h1);
+		if (h2 != 0) sb.Append(' ').Append(h2);
+		return sb.ToString();
 	}
 
-	/// <summary>步骤参数括号：h1.. h2..（只写有值的，负数原样保留）。</summary>
-	private static string ParamRange(XyFanStep fs, FanFile.Step st)
+	/// <summary>模板里有没有 %d/%i/%u 这种数字占位符（「%号」「%s」不算）。</summary>
+	private static bool HasNumberPlaceholder(string tpl)
 	{
-		int p1 = fs != null ? fs.WorkHelp1 : (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
-		int p2 = fs != null ? fs.WorkHelp2 : (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
-		if (p1 != 0 && p2 != 0) return "(" + p1 + ".. " + p2 + "..)";
-		if (p1 != 0) return "(" + p1 + "..)";
-		if (p2 != 0) return "(.. " + p2 + "..)";
-		return "";
+		if (string.IsNullOrEmpty(tpl)) return false;
+		for (int i = 0; i < tpl.Length; i++)
+		{
+			if (tpl[i] != '%') continue;
+			int j = i + 1;
+			while (j < tpl.Length && tpl[j] >= '0' && tpl[j] <= '9') j++;
+			if (j < tpl.Length && (tpl[j] == 'd' || tpl[j] == 'i' || tpl[j] == 'u')) return true;
+		}
+		return false;
 	}
 
 	/// <summary>行尾注释：提取方式 + 上交方式（原版「// 取结果综合 上交给父步骤」）。
