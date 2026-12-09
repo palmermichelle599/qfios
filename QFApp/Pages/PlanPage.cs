@@ -60,6 +60,8 @@ public class PlanPage : ContentPage
 	private readonly List<bool> _flowRowWarn = new List<bool>();
 	// 每次 LoadPlan 时算一遍的逐步校验结果（流程表、信息页、详细设置共用）
 	private List<StepCheckResult> _stepChecks = new List<StepCheckResult>();
+	// 当前方案的步骤树（填动作名模板里的 %d/%s 时取 m_nWorkHelp1/2 和文本参数）
+	private XyFanScheme _tree;
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private static readonly Color WarnColor = Color.FromArgb("#B26A00");
 	private Border _listBox;
@@ -502,7 +504,7 @@ public class PlanPage : ContentPage
 			for (int c = 0; c < cols.Length; c++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = widths[c] });
 			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
 			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
-			row.Add(new Label { Text = st.ActionName, FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
+			row.Add(new Label { Text = ActionText(i), FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
 			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
 			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
 			_infoPanel.Children.Add(row);
@@ -520,13 +522,13 @@ public class PlanPage : ContentPage
 				if (cr.State == StepCheckState.Valid)
 				{
 					if (cr.Notes.Count == 0) continue;
-					string stepName0 = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + _current.Steps[i].ActionName;
+					string stepName0 = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + ActionText(i);
 					_infoPanel.Children.Add(new Label { Text = "· " + stepName0 + "（有效，有说明）", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
 					foreach (string n in cr.Notes)
 						_infoPanel.Children.Add(new Label { Text = "    · " + n, FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
 					continue;
 				}
-				string stepName = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + _current.Steps[i].ActionName;
+				string stepName = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + ActionText(i);
 				if (cr.State == StepCheckState.Invalid)
 				{
 					_infoPanel.Children.Add(new Label { Text = "✗ " + stepName + "（无效）", FontSize = 11, TextColor = Colors.Red, LineBreakMode = LineBreakMode.WordWrap });
@@ -543,7 +545,7 @@ public class PlanPage : ContentPage
 		}
 		_infoPanel.Children.Add(new Label
 		{
-			Text = "未实现的规则（这些步骤一律显示「未校验」，不当作有效）：① GetValidXyWindowtext(19057) 要读运行时窗口 12~82 的文本框内容，.fan 不保存；② 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段。属性/参数下标按内置 81 个参数判，超出的当自定参数处理、只记说明不算无效。",
+			Text = "未实现的规则（这些步骤一律显示「未校验」，不当作有效）：① GetValidXyWindowtext(19057) 要读运行时窗口 12~82 的文本框内容，.fan 不保存；② 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；③ 文本参数（m_iPosPathfile）为空或本机目录不存在——逍遥运行时会从窗口/默认值取，.fan 里读不到。属性/参数下标按内置 81 个参数判，超出的当自定参数处理、只记说明不算无效。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap,
@@ -688,7 +690,7 @@ public class PlanPage : ContentPage
 		{
 			foreach (KeyValuePair<int, string> kv in FanNames.Actions)
 			{
-				if (kv.Key / 1000 == sub) _dAct.Items.Add((kv.Key % 1000) + " " + kv.Value);
+				if (kv.Key / 1000 == sub) _dAct.Items.Add((kv.Key % 1000) + " " + TmplPreview(kv.Value));
 			}
 		}
 		if (_dAct.Items.Count == 0) _dAct.Items.Add("0 （无动作）");
@@ -1066,7 +1068,7 @@ public class PlanPage : ContentPage
 			{
 				FanFile.Step st = _current.Steps[index];
 				_ = DisplayAlert("结果数据",
-					"这一步的结果在「运算」页执行后显示。\n\n步骤：" + st.ClassName + "." + st.ActionName
+					"这一步的结果在「运算」页执行后显示。\n\n步骤：" + st.ClassName + "." + ActionText(index)
 					+ "\n数据空间：" + (st.Params.Length > 19 ? st.Params[19] : 0), "好");
 				break;
 			}
@@ -1088,7 +1090,7 @@ public class PlanPage : ContentPage
 				{
 					_copiedStep = new byte[100];
 					Array.Copy(data, st.Offset, _copiedStep, 0, 100);
-					_ = DisplayAlert("已复制", "已复制：" + st.ClassName + "." + st.ActionName + "\n在别的步骤上选「粘贴后步骤」即可插入。", "好");
+					_ = DisplayAlert("已复制", "已复制：" + st.ClassName + "." + ActionText(index) + "\n在别的步骤上选「粘贴后步骤」即可插入。", "好");
 				}
 				break;
 			}
@@ -1126,7 +1128,7 @@ public class PlanPage : ContentPage
 			// 选中这一步，并在下方表单里编辑它的参数，给个提示免得以为没反应。
 			SelectStep(index);
 			await DisplayAlert("这一步没有独立窗口",
-				"「" + _current.Steps[index].ClassName + "." + _current.Steps[index].ActionName + "」属于"
+				"「" + _current.Steps[index].ClassName + "." + ActionText(index) + "」属于"
 				+ (w == 7 || w == 0 ? "循环/基本操作类" : "方案后期处理类")
 				+ "，没有单独的设置窗口。\n\n它的参数就在下方步骤设置里编辑（数字循环的起止数、上交方式等）。",
 				"好");
@@ -1182,7 +1184,7 @@ public class PlanPage : ContentPage
 		int[] p = st.Params;
 		string msg = "步骤：" + (index + 1) + "\n"
 			+ "类型：" + st.ClassName + "（" + st.Sub + "）\n"
-			+ "动作：" + st.ActionName + "（" + st.Act + "）\n"
+			+ "动作：" + ActionText(index) + "（" + st.Act + "）\n"
 			+ "数字参数1：" + (p.Length > 0 ? p[0] : 0) + "\n"
 			+ "数字参数2：" + (p.Length > 1 ? p[1] : 0) + "\n"
 			+ "结果提取：" + (p.Length > 2 ? MakeName(p[2]) : "0") + "\n"
@@ -1232,7 +1234,7 @@ public class PlanPage : ContentPage
 			_current.SetParam(i, 3, rs);
 			n++;
 		}
-		_ = DisplayAlert("修改同类步骤", "已改 " + n + " 个「" + cur.ClassName + "." + cur.ActionName + "」步骤，点「保存修改」写回 .fan。", "好");
+		_ = DisplayAlert("修改同类步骤", "已改 " + n + " 个「" + cur.ClassName + "." + ActionText(index) + "」步骤，点「保存修改」写回 .fan。", "好");
 	}
 
 	private void PasteAfter(int index)
@@ -1289,21 +1291,175 @@ public class PlanPage : ContentPage
 	/// 按原版格式把步骤树写进文本框：父步骤下一层缩 2 格，
 	/// 每行「类.动作 〖提取方式〗 上交父步骤 / 存暂存器N」，和有详细参数的标记。
 	/// </summary>
-	private static void AppendTreeText(StringBuilder sb, XyFanStep s, int d, Dictionary<int, int> dep)
+	private static void AppendTreeText(StringBuilder sb, XyFanStep s, int d, Dictionary<int, int> dep, XyFanScheme sc)
 	{
 		if (s == null || d > 40) return;
 		dep[s.Index] = d;
 		sb.Append(d == 0 ? "├ " : new string(' ', d * 2) + "└ ")
-		  .Append(s.ClassName).Append('.').Append(s.ActionName);
+		  .Append(s.ClassName).Append('.').Append(StepActionText(sc, s, null));
 		if (s.ResultMake > 0) sb.Append(" 〖").Append(XyFanNames.ResultMakeName(s.ResultMake)).Append('〗');
 		sb.Append(s.ResultSaveTo > 0 ? (" 存暂存器" + s.ResultSaveTo) : " 上交父步骤");
 		if (s.HasXiangxi != 0) sb.Append(" (有详细参数)");
 		sb.Append('\n');
-		AppendTreeText(sb, s.LChild, d + 1, dep);
-		AppendTreeText(sb, s.RChild, d, dep);
+		AppendTreeText(sb, s.LChild, d + 1, dep, sc);
+		AppendTreeText(sb, s.RChild, d, dep, sc);
 	}
 
 	private bool _flowHasInvalid;
+
+	// ======================================================================
+	// 步骤动作名里的 C 风格模板占位符（%d / %s）
+	//
+	// FanNames.Actions 是从桌面版资源里抄来的模板串，例如
+	//   「.数字循环 从%d开始到%d结束共%d次」「.设置第N级对错期数 第%d级设为%d期」
+	//   「.分组提取(%s)」「.默认方案结果的同位 %d期%s」
+	// 原来流程行/信息页直接拼 ActionName，界面上就露出 %d / %s。这里按步骤实际参数填好：
+	//   %d 依次取 m_nWorkHelp1(+20)、m_nWorkHelp2(+24)；
+	//      数字循环（窗口0/动作1）的第三个 %d 是「共几次」= |h2-h1|+1 ——
+	//      跟 XyFanStepExec 里 for(n=a;n<=b;n++) / for(n=a;n>=b;n--) 的循环次数一致（闭区间，可正可反）。
+	//   %s 按各动作在 XyFanStepExec 里的实际用法取：
+	//      同位循环 / 默认方案结果的同位 → TongweiModeName(h2-1)（源码 mode = m_nWorkHelp2-1）；
+	//      各种「(%s)」条件（公式挑选/分组提取/数据中心组合处理）、幸运同位、文件分公式 → m_iPosPathfile 文本参数；
+	//      设置写测试暂存器 %s允许 → h1!=0 显示「允许」、h1==0 显示「不允许」；
+	//      暂存器替换/添加文本框 暂存器%d -> %s → 「文本框N」（N=m_nWorkHelp2）；
+	//      数据中心显示到文本框 %s → 「文本框N」（N=m_nWorkHelp1）；
+	//      默认文件级别挑选 %s用库 → 「通用库(.txt)」/「专用库(.xyk)」，照 DefaultFile(zhuanyong) 的取法。
+	//   数值取不到填「?」；文本取不到就整段省略（再收掉空的 ()、空逗号、重复空格）。
+	//   认不出的 % 序列（如「.设置结果带%号」里的 %号）原样保留 —— 不走 string.Format，免得抛异常。
+	// ======================================================================
+
+	/// <summary>把步骤动作模板填成实际参数再显示；结果里不会再出现 %d / %s。</summary>
+	private static string StepActionText(XyFanScheme sc, XyFanStep fs, FanFile.Step st)
+	{
+		int win = fs != null ? fs.Window : (st != null ? st.Sub : -1);
+		int act = fs != null ? fs.WorkType : (st != null ? st.Act : -1);
+		string tpl = fs != null ? fs.ActionName : (st != null ? st.ActionName : "");
+		// XyFanStep.ActionName 带前导「.」（FanFile.Step 的已 TrimStart），这里统一去掉，
+		// 免得拼成「目录循环类..数字循环」
+		tpl = (tpl ?? "").TrimStart('.');
+		if (string.IsNullOrEmpty(tpl) || tpl.IndexOf('%') < 0) return tpl;
+		int h1 = fs != null ? fs.WorkHelp1 : (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
+		int h2 = fs != null ? fs.WorkHelp2 : (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
+		string text = sc != null && fs != null ? StepTextOf(sc, fs) : "";
+
+		List<int> nums = new List<int>(3);
+		nums.Add(h1);
+		nums.Add(h2);
+		if (win == 0 && act == 1) nums.Add(Math.Abs(h2 - h1) + 1);   // 数字循环的「共%d次」
+
+		List<string> strs = new List<string>(2);
+		switch (win * 1000 + act)
+		{
+			case 5:      // .同位循环 %d期%s
+			case 9004:   // 默认方案结果的同位 %d期%s
+				strs.Add(TongweiName(h2));
+				break;
+			case 9001:   // 设置写测试暂存器 %s允许（XyFanStepExec: AllowWriteTemp11 = WorkHelp1 != 0）
+				strs.Add(h1 != 0 ? "" : "不");
+				break;
+			case 9007:   // 暂存器替换文本框 暂存器%d -> %s
+			case 9008:   // 暂存器添加文本框 暂存器%d -> %s
+				strs.Add(h2 > 0 ? "文本框" + h2 : "");
+				break;
+			case 9012:   // 数据中心显示到文本框 %s
+				strs.Add(h1 > 0 ? "文本框" + h1 : "");
+				break;
+			case 1046:   // 默认文件级别挑选 %s用库（DefaultFile(false) → .txt 通用库）
+				strs.Add("通");
+				break;
+			case 1047:   // 默认文件球模级别挑选（DefaultFile(true) → .xyk 专用库）
+			case 1048:   // 默认文件区域级别挑选
+				strs.Add("专");
+				break;
+			default:
+				if (!string.IsNullOrEmpty(text)) strs.Add(text);
+				break;
+		}
+
+		StringBuilder o = new StringBuilder(tpl.Length + 24);
+		int ni = 0, si = 0;
+		for (int i = 0; i < tpl.Length; i++)
+		{
+			char c = tpl[i];
+			if (c != '%' || i + 1 >= tpl.Length)
+			{
+				o.Append(c);
+				continue;
+			}
+			int j = i + 1;
+			int width = 0;
+			while (j < tpl.Length && tpl[j] >= '0' && tpl[j] <= '9')
+			{
+				width = width * 10 + (tpl[j] - '0');
+				j++;
+			}
+			if (j >= tpl.Length)
+			{
+				o.Append(c);
+				continue;
+			}
+			char conv = tpl[j];
+			if (conv == 'd' || conv == 'i' || conv == 'u')
+			{
+				string v = ni < nums.Count ? nums[ni].ToString() : "?";
+				ni++;
+				while (v.Length < width) v = "0" + v;   // %04d 这类补零
+				o.Append(v);
+				i = j;
+			}
+			else if (conv == 's')
+			{
+				if (si < strs.Count) o.Append(strs[si] ?? "");
+				si++;
+				i = j;
+			}
+			else
+			{
+				o.Append(c);   // 「设置结果带%号」的 %号：不是占位符
+			}
+		}
+		string result = o.ToString();
+		result = result.Replace("()", "").Replace("（）", "")
+			.Replace(",)", ")").Replace("，)", ")")
+			.Replace("(,", "(").Replace("(，", "(");
+		while (result.IndexOf("  ") >= 0) result = result.Replace("  ", " ");
+		return result.Trim();
+	}
+
+	/// <summary>同位模式名：源码 mode = m_nWorkHelp2 - 1（1..6）。</summary>
+	private static string TongweiName(int h2)
+	{
+		int mode = h2 - 1;
+		if (mode < 0 || mode > 5) return "?";
+		return XyFanStepExec.TongweiModeName(mode);
+	}
+
+	/// <summary>动作选择列表里的模板预览：%d/%s 换成 #/…，别让模板占位符原样露出来。</summary>
+	private static string TmplPreview(string tpl)
+	{
+		if (string.IsNullOrEmpty(tpl) || tpl.IndexOf('%') < 0) return tpl ?? "";
+		StringBuilder o = new StringBuilder(tpl.Length);
+		for (int i = 0; i < tpl.Length; i++)
+		{
+			if (tpl[i] == '%' && i + 1 < tpl.Length)
+			{
+				int j = i + 1;
+				while (j < tpl.Length && tpl[j] >= '0' && tpl[j] <= '9') j++;
+				if (j < tpl.Length && (tpl[j] == 'd' || tpl[j] == 'i' || tpl[j] == 'u')) { o.Append('#'); i = j; continue; }
+				if (j < tpl.Length && tpl[j] == 's') { o.Append('…'); i = j; continue; }
+			}
+			o.Append(tpl[i]);
+		}
+		return o.ToString();
+	}
+
+	/// <summary>按步骤序号取已格式化好的动作名（信息页、弹窗、复制提示共用）。</summary>
+	private string ActionText(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return "";
+		XyFanStep fs = (_tree != null && index < _tree.Flat.Count) ? _tree.Flat[index] : null;
+		return StepActionText(_tree, fs, _current.Steps[index]);
+	}
 
 	// ======================================================================
 	// 方案/步骤有效性校验（界面上原来的 ✗ 和「（无效）」只有「参数勾选数=0」一条，
@@ -1325,7 +1481,10 @@ public class PlanPage : ContentPage
 	//   2) 开奖记录没加载（DrawStore.Rows.Count==0）时，依赖 g_nTxRecordTotal 的
 	//      期次上界、对错期数分段无法判断；
 	//   3) 属性/参数下标超过内置 81 个参数时，可能是「自定参数/自定属性」——
-	//      按原口径不判无效、只记一句说明（不走「未校验」）。
+	//      按原口径不判无效、只记一句说明（不走「未校验」）；
+	//   4) 文本参数（m_iPosPathfile）为空：.fan 里常常是 0/读不到，逍遥运行时会从
+	//      窗口或默认值取，所以只记未校验、不判无效（见 NeedText）；
+	//   5) 目录存在性：路径属于用户机器，换台机器结论就不同 → 只记未校验。
 	// ======================================================================
 
 	private enum StepCheckState
@@ -1358,6 +1517,17 @@ public class PlanPage : ContentPage
 	private const int ParamLimit81 = 81;
 
 	private static void Need(StepCheckResult r, bool ok, string why) { if (!ok) r.Bad(why); }
+
+	/// <summary>
+	/// 文本参数（m_iPosPathfile）为空：只记「未校验」，不能判无效。
+	/// .fan 里这一步常常是 0 或读不到，逍遥运行时会从窗口/默认值取（用户真机反馈：
+	/// 「默认方案结果的组合提取」就是因为这条被误判成（无效））。
+	/// </summary>
+	private static void NeedText(StepCheckResult r, string text, string what)
+	{
+		if (string.IsNullOrEmpty(text))
+			r.Gap(what + "：文本参数为空（.fan 里没存/逍遥运行时会从窗口或默认值取，无法判定）");
+	}
 
 	private static string Shorten(string s, int n)
 	{
@@ -1515,7 +1685,7 @@ public class PlanPage : ContentPage
 						else r.Gap("动作" + act + "：需要运行时文本框（窗口" + XyWindowNo(h1) + "）里有内容，.fan 不保存该状态");
 						break;
 					case 12: case 13: case 17: case 18: case 19:   // 文件/幸运同位
-						Need(r, text.Length > 0, "动作" + act + " 需要文本参数（公式文件/目录/条件）");
+						NeedText(r, text, "动作" + act + "（需要公式文件/目录/条件）");
 						break;
 					case 20: case 22: case 25: case 26: case 27:   // 开关 0/1
 						Need(r, InRange(h1, 0, 1), "动作" + act + " 的开关只能是 0 或 1（当前 " + h1 + "）");
@@ -1561,7 +1731,7 @@ public class PlanPage : ContentPage
 					case 43:                                        // 设置文本公式属性
 					{
 						int stx = ShuxingNameState(text);
-						if (stx == 0) r.Bad("设置文本公式属性：文本参数为空");
+						if (stx == 0) r.Gap("设置文本公式属性：文本参数为空（运行时可能从窗口/默认值取）");
 						else if (stx < 0) r.Gap("设置文本公式属性：文本“" + Shorten(text, 12) + "”不是内置的 25 类名，是否自定属性.sh5 里的自定义类名无法判断");
 						break;
 					}
@@ -1591,21 +1761,21 @@ public class PlanPage : ContentPage
 						WindowTextRule(h1, act, r);
 						break;
 					case 10:                                        // 文件排除相同公式
-						Need(r, text.Length > 0, "文件排除相同公式需要文本参数（公式文件）");
+						NeedText(r, text, "文件排除相同公式（公式文件）");
 						break;
 					case 11: break;
 					case 12:                                        // 随机化公式(文本框)
 						WindowTextRule(h1, act, r);
 						break;
 					case 13:                                        // 文件随机化公式
-						Need(r, text.Length > 0, "文件随机化公式需要文本参数（公式文件）");
+						NeedText(r, text, "文件随机化公式（公式文件）");
 						break;
 					case 14: break;
 					case 15: case 16: case 17:                     // 公式挑选(文本框/文件)
-						Need(r, text.Length > 0, "公式挑选需要文本参数（公式文件）");
+						NeedText(r, text, "公式挑选（公式文件）");
 						break;
 					case 18: case 19: case 20:                     // 默认文件公式挑选
-						Need(r, text.Length > 0, "默认文件公式挑选需要文本参数");
+						NeedText(r, text, "默认文件公式挑选（公式文件）");
 						break;
 					default:
 						r.Bad("动作码 " + act + " 不是窗口2（公式验证）的有效动作");
@@ -1629,16 +1799,16 @@ public class PlanPage : ContentPage
 						break;
 					case 4: case 5: case 6: break;                  // 批量/球模/区域
 					case 7: case 8: case 9:
-						Need(r, text.Length > 0, "文件批量需要文本参数（公式文件）");
+						NeedText(r, text, "文件批量（公式文件）");
 						break;
 					case 10: case 11: case 12: break;               // 默认公式库批量
 					case 13: case 14: case 15:
-						Need(r, text.Length > 0, "目录批量需要文本参数（目录）");
+						NeedText(r, text, "目录批量（目录）");
 						break;
 					case 16: case 17: case 18: break;               // 默认目录批量
 					case 19: case 20: case 21: break;               // 分公式
 					case 22: case 23: case 24:
-						Need(r, text.Length > 0, "文件分公式需要文本参数（公式文件）");
+						NeedText(r, text, "文件分公式（公式文件）");
 						break;
 					case 25: case 26: case 27: case 28: case 29: case 30: break; // 默认库分公式
 					default:
@@ -1708,12 +1878,12 @@ public class PlanPage : ContentPage
 						break;
 					case 4: case 5: case 6: case 7: case 8: case 9:
 					case 10: case 11: case 12: case 13:             // 分组提取/文件分组
-						Need(r, text.Length > 0, "动作" + act + " 需要文本参数（公式文件/目录/条件）");
+						NeedText(r, text, "动作" + act + "（需要公式文件/目录/条件）");
 						break;
 					case 14:                                        // 文本同位提取(文本框 !=62 + 文本)
 						if (h1 == 62) r.Bad("文本同位提取：不能用 62 号文本框（源码要求 n != 62）");
 						else if (XyWindowNo(h1) <= 0) r.Bad("文本同位提取：工作参数1=" + h1 + " 不是可用的文本框编号");
-						else if (text.Length <= 0) r.Bad("文本同位提取：需要文本参数（同位条件）");
+						else if (text.Length <= 0) r.Gap("文本同位提取：需要同位条件文本，.fan 里没有（运行时可能从窗口取）");
 						else r.Gap("文本同位提取：需要运行时文本框（窗口" + XyWindowNo(h1) + "）里有内容");
 						break;
 					default:
@@ -1760,7 +1930,7 @@ public class PlanPage : ContentPage
 							break;
 						}
 						case 15: case 16:                           // 保存到/替换自指定文本文件
-							Need(r, text.Length > 0, "动作" + act + " 需要文本参数（文件）");
+							NeedText(r, text, "动作" + act + "（文件）");
 							r.Gap("动作" + act + "：还需要运行时文本框（窗口" + n1 + "）里有内容");
 							break;
 						default:                                    // 0..6、17..20
@@ -1775,12 +1945,12 @@ public class PlanPage : ContentPage
 				else if (act == 23 || act == 24) { }            // 永远有效
 				else if (act == 25)                             // 设置当前循环默认目录
 				{
-					if (text.Length <= 0) r.Bad("设置当前循环默认目录需要文本参数（目录）");
+					if (text.Length <= 0) r.Gap("设置当前循环默认目录：文本参数为空（运行时可能从窗口/默认值取）");
 					else if (!System.IO.Path.IsPathRooted(text)) r.Gap("设置当前循环默认目录：“" + Shorten(text, 16) + "”是相对路径，无法按原版 PathIsDirectory 判目录是否存在");
-					else Need(r, Directory.Exists(text), "设置当前循环默认目录：目录不存在 " + text);
+					else r.Gap("设置当前循环默认目录：目录 " + text + (Directory.Exists(text) ? " 本机存在" : " 本机不存在") + "，目标机器上是否存在无法判断");
 				}
 				else if (act == 26)                             // 设置当前循环默认名称
-					Need(r, text.Length > 0, "设置当前循环默认名称需要文本参数");
+					NeedText(r, text, "设置当前循环默认名称");
 				else if (act == 27) { }                         // 清空所有文本框：永远有效
 				else if (act >= 28 && act <= 37)
 				{
@@ -1788,7 +1958,7 @@ public class PlanPage : ContentPage
 					if (n1 <= 0) r.Bad("动作" + act + "：工作参数1=" + h1 + " 不是可用的文本框编号");
 					else
 					{
-						if (act <= 36) Need(r, text.Length > 0, "动作" + act + " 需要文本参数（文件）");
+						if (act <= 36) NeedText(r, text, "动作" + act + "（文件）");
 						r.Gap("动作" + act + "：需要运行时文本框（窗口" + n1 + "）里有内容");
 					}
 				}
@@ -1805,7 +1975,7 @@ public class PlanPage : ContentPage
 						break;
 					case 2: break;                                  // 开始生成公式库
 					case 3: case 4: case 5: case 6: case 11:        // 转换/生成到指定目录
-						Need(r, text.Length > 0, "动作" + act + " 需要文本参数（目录）");
+						NeedText(r, text, "动作" + act + "（目录）");
 						break;
 					case 7: case 8: case 9: case 10: case 12: break; // 默认库/默认目录
 					default:
@@ -1820,7 +1990,8 @@ public class PlanPage : ContentPage
 				{
 					case 1: case 3: case 13: break;
 					case 2:                                         // 默认方案结果的组合提取(1..99 + 文本)
-						Need(r, InRange(h1, 1, 99) && text.Length > 0, "组合提取需要 1..99 且有文本参数（当前 " + h1 + "）");
+						Need(r, InRange(h1, 1, 99), "组合提取：分析期数需要 1..99（当前 " + h1 + "）");
+						NeedText(r, text, "组合提取");
 						break;
 					case 4:                                         // 默认方案结果的同位(1..99 1..6)
 						Need(r, InRange(h1, 1, 99) && InRange(h2, 1, 6), "默认方案结果同位需要 1..99 / 1..6（当前 " + h1 + " / " + h2 + "）");
@@ -1835,7 +2006,7 @@ public class PlanPage : ContentPage
 						else r.Gap("动作" + act + "：需要运行时文本框（窗口" + XyWindowNo(h2) + "）里有内容");
 						break;
 					case 9: case 10:                                // 数据中心组合处理
-						Need(r, text.Length > 0, "数据中心组合处理需要文本参数");
+						NeedText(r, text, "数据中心组合处理");
 						break;
 					case 11:                                        // 默认方案结果送数据中心(1..99)
 						Need(r, InRange(h1, 1, 99), "默认方案结果送数据中心需要 1..99（当前 " + h1 + "）");
@@ -2031,16 +2202,17 @@ public class PlanPage : ContentPage
 			List<FanFile.Step> steps = _current.Steps;
 			Dictionary<int, int> dep = new Dictionary<int, int>();
 			XyFanScheme tree = XyFanScheme.LoadBytes(data);
+			_tree = tree;
 			if (tree != null && tree.Root != null)
 			{
-				AppendTreeText(sb, tree.Root, 0, dep);
+				AppendTreeText(sb, tree.Root, 0, dep, tree);
 			}
 			else
 			{
 				for (int i = 0; i < steps.Count; i++)
 				{
 					dep[i] = 0;
-					sb.Append("├ ").Append(steps[i].ClassName).Append('.').Append(steps[i].ActionName).Append('\n');
+					sb.Append("├ ").Append(steps[i].ClassName).Append('.').Append(StepActionText(null, null, steps[i])).Append('\n');
 				}
 			}
 			_flow.Text = sb.ToString();
@@ -2143,13 +2315,17 @@ public class PlanPage : ContentPage
 				catch
 				{
 				}
-				string pa = (p1 != 0 || p2 != 0) ? "(" + p1 + ".. " + p2 + "..)" : "";
+				// 数字范围只显示有值的部分：原来 p2=0 会显示成「(2.. 0.)」，看着像参数没填好
+				string pa = "";
+				if (p1 != 0 && p2 != 0) pa = "(" + p1 + ".. " + p2 + "..)";
+				else if (p1 != 0) pa = "(" + p1 + "..)";
+				else if (p2 != 0) pa = "(.. " + p2 + "..)";
 				string pcount = pickCount > 0 ? (" 共" + pickCount + "个") : (pickCount == 0 ? " 共0个" : "");
 				// 无效步骤照原版画 ✗，后面再标「（无效）」；规则没实现/没法判的标 ? 和「（未校验）」，
 				// 让人一眼看出来它不是「已通过」。
 				string mark = stepInvalid ? "✗ " : (stepUnchecked ? "? " : branch);
 				string verdict = stepInvalid ? "（无效）" : (stepUnchecked ? "（未校验）" : "");
-				string line = indent + mark + st.ClassName + "." + st.ActionName + pa + pcount
+				string line = indent + mark + st.ClassName + "." + ActionText(i) + pa + pcount
 					+ (!hasChild && hasParams ? " (有详细参数)" : "") + verdict;
 				// 第一处原因直接写在行尾，完整原因在信息页「校验明细」和 ⋮「详细设置」里
 				string vnote = "";
