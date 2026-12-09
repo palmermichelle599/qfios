@@ -419,7 +419,7 @@ public sealed class ScrapeRule
 				Name = "七尾（485599 赛玛会）",
 				Kind = "七尾",
 				Url = "https://b.485599.com/article/show/907530.html",
-				ContentPattern = "<div[^>]*id=[\"']read_tpc[\"'][^>]*>([\\s\\S]*?)</div>",
+				ContentPattern = "<div[^>]*id=[\"']read_tpc[\"'][^>]*>([\\s\\S]*?)</div>\\s*</div>",
 				ItemPattern = "(?<period>\\d{1,4})\\s*期[^\\n]{0,40}?必中尾数[^\\n:：]{0,6}[:：][^\\n]{0,8}?[【\\[]\\s*(?<tails>[^】\\]]{3,90})",
 				Marker = "尾数",
 				ValueLength = 7,

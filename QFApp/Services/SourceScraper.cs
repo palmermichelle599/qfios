@@ -140,12 +140,39 @@ public static class SourceScraper
 			return result;
 		}
 
+		// 来源之间并发 3 个：某个站点被墙/超时不会拖住别的源
+		SourceResult[] slots = new SourceResult[rules.Count];
+		SemaphoreSlim gate = new SemaphoreSlim(3);
+		List<Task> tasks = new List<Task>(rules.Count);
 		for (int i = 0; i < rules.Count; i++)
 		{
+			int idx = i;
 			ScrapeRule rule = rules[i];
-			progress?.Report("来源 " + (i + 1) + "/" + rules.Count + "：" + rule.Name);
-			SourceResult sr = await ScrapeSourceAsync(rule, progress, ct);
-			result.Sources.Add(sr);
+			tasks.Add(Task.Run(async delegate
+			{
+				await gate.WaitAsync(ct);
+				try
+				{
+					progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name);
+					slots[idx] = await ScrapeSourceAsync(rule, progress, ct);
+				}
+				finally
+				{
+					gate.Release();
+				}
+			}, ct));
+		}
+		try
+		{
+			await Task.WhenAll(tasks);
+		}
+		catch (OperationCanceledException)
+		{
+			throw;
+		}
+		foreach (SourceResult s in slots)
+		{
+			if (s != null) result.Sources.Add(s);
 		}
 
 		int latest = 0;
@@ -321,7 +348,7 @@ public static class SourceScraper
 				{
 					gate.Release();
 					int n = Interlocked.Increment(ref done);
-					progress?.Report("  已抓 " + n + "/" + items.Count);
+					progress?.Report("  " + sr.Name + " 已抓 " + n + "/" + items.Count);
 				}
 			}, ct));
 		}

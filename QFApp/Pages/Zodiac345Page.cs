@@ -80,7 +80,7 @@ public class Zodiac345Page : ContentPage
 
 	public Zodiac345Page()
 	{
-		Title = "三/四/五/一肖统计";
+		Title = "三/四/五/一肖/七尾统计";
 		BackgroundColor = Color.FromArgb("#EEF4FF");
 
 		VerticalStackLayout root = new() { Spacing = 8, Padding = new Thickness(10) };
@@ -88,7 +88,7 @@ public class Zodiac345Page : ContentPage
 		Grid headRow = new() { ColumnSpacing = 8 };
 		headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		headRow.Add(new Label { Text = "🐲 三/四/五肖 · 一肖统计", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center }, 0, 0);
+		headRow.Add(new Label { Text = "🐲 三/四/五肖 · 一肖 · 七尾统计", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center }, 0, 0);
 		try
 		{
 			headRow.Add(QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
@@ -481,8 +481,9 @@ public class Zodiac345Page : ContentPage
 		int total = rows.Count;
 
 		List<string> lines = new();
+		int totalFails = r.FailCount(period);
 		lines.Add("📊 " + r.PeriodLabel + " " + kind + "统计｜" + total + " 条（"
-			+ r.Sources.Count(s => s.Rows.Any(x => x.Period == period)) + " 个源有数据）");
+			+ r.Sources.Count(s => s.Rows.Any(x => x.Period == period)) + " 个源有数据）｜失败 " + totalFails + " 条");
 		if (r.PeriodFromBlank) lines.Add("说明：期号留空 → 用了最新 " + period + " 期");
 
 		int check = 0;
@@ -535,7 +536,7 @@ public class Zodiac345Page : ContentPage
 			string state = "";
 			if (n == 0)
 			{
-				if (!string.IsNullOrEmpty(s.Error)) state = "｜" + s.Error;
+				if (!string.IsNullOrEmpty(s.Error)) state = "｜" + s.Error + "（地址：" + s.Url + "）";
 				else if (s.IsListSource || s.MarkerSeen) state = "｜该源没有第 " + period + " 期";
 				else state = "｜该源没有" + kind + "（页面里没有该标记）";
 			}
@@ -651,6 +652,8 @@ public class Zodiac345Page : ContentPage
 
 			_status.Text = "✓ " + _ql + " " + kind + " " + rows + " 条";
 			if (fails > 0) _status.Text += "（失败 " + fails + "）";
+			int brokenCount = r.Sources.Count(x => !string.IsNullOrEmpty(x.Error));
+			if (brokenCount > 0) _status.Text += "（" + brokenCount + " 个源打不开）";
 			_status.Text += "　已复制";
 			if (!string.IsNullOrEmpty(saved)) _status.Text += "　已存档";
 			_status.TextColor = fails > 0 ? Color.FromArgb("#E5A000") : Color.FromArgb("#34C759");
@@ -659,6 +662,16 @@ public class Zodiac345Page : ContentPage
 			{
 				await DisplayAlert(kind + "抓取完成（有失败）",
 					"成功 " + rows + " 条，解析失败 " + fails + " 条。\n失败条目的标题和原因列在结果区（可以上滑看）。", "好");
+			}
+			else
+			{
+				List<SourceResult> broken = r.Sources.Where(x => !string.IsNullOrEmpty(x.Error)).ToList();
+				if (broken.Count > 0)
+				{
+					List<string> msg = new();
+					foreach (SourceResult s in broken) msg.Add(s.Name + "：" + s.Error + "\n地址：" + s.Url);
+					await DisplayAlert("有 " + broken.Count + " 个来源没打开", string.Join("\n\n", msg), "好");
+				}
 			}
 		}
 		catch (OperationCanceledException)
@@ -686,8 +699,9 @@ public class Zodiac345Page : ContentPage
 		string start = (_url.Text ?? "").Trim();
 		if (!start.StartsWith("http")) { await DisplayAlert("提示", "网址无效", "好"); return; }
 
-		int qi = int.TryParse((_qi.Text ?? "").Trim(), out int q) ? q : 0;
-		_ql = qi > 0 ? qi + "期" : "本期";
+		int qiYear;
+		int qi = ParsePeriodInput(_qi.Text, out qiYear);
+		_ql = qi > 0 ? PeriodLabel(qi, qiYear) : "本期";
 
 		_cts = new CancellationTokenSource();
 		_run.IsEnabled = false;

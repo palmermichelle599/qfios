@@ -21,7 +21,8 @@ public class BallHistoryPage : ContentPage
 	private readonly int _ball;
 	private int _cap = 100;   // 每次最多列多少期（统一按 100 期）；点「显示完整历史」后放开
 
-	// 顶部「列出全部期」开关的记忆：键名固定，默认关（与原默认值一致）
+	// 顶部「列出全部期」开关的记忆：键名固定，默认开（第一次进页面就显示全部期）；
+	// 只有键不存在时才用默认值，用户以前存过的 true/false 都照旧生效
 	private const string ShowAllKey = "ballhist_show_all";
 	private readonly Switch _allSwitch;
 	private Action _rebuild;          // 重建列表（开关变化时用）
@@ -162,8 +163,10 @@ public class BallHistoryPage : ContentPage
 
 	private static bool ReadShowAllPref()
 	{
-		try { return Microsoft.Maui.Storage.Preferences.Get(ShowAllKey, false); }
-		catch { return false; }
+		// 默认 true：从没设置过的用户进来就是「列出全部期」；
+		// 老版本存过 false 的仍然是 false（Get 只在键不存在时才返回默认值）
+		try { return Microsoft.Maui.Storage.Preferences.Get(ShowAllKey, true); }
+		catch { return true; }
 	}
 
 	private void RestoreShowAllPref()

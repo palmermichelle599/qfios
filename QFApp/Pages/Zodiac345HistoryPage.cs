@@ -314,7 +314,7 @@ namespace QFApp.Pages
 			head.Add(back, 0, 0);
 			head.Add(new Label
 			{
-				Text = "肖统计历史（三/四/五·一肖　★ = 本期特肖）",
+				Text = "肖统计历史（三/四/五·一肖·七尾　★ = 本期特肖）",
 				FontSize = 15,
 				FontAttributes = FontAttributes.Bold,
 				TextColor = TitleColor,
