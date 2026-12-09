@@ -1340,7 +1340,16 @@ internal static class Xy6Common
 	{
 		srcName = "输入框";
 		int b = 0;
-		List<FormulaParser.Formula> list = FormulaParser.Parse(ctx.Input, out b);
+		string input = ctx.Input;
+		// 查询结果按「历史分析期数」逐段输出（一段一个期次、每段都带一份完整公式池）。
+		// 分组提取只能用**最后一期那一段**的池子：段内一行都不能截。
+		// 以前这里直接把整段文本丢进解析器，多段叠在一起时池子会被放大 N 倍。
+		if (input != null)
+		{
+			int cut = input.LastIndexOf("此次查询到的公式有", StringComparison.Ordinal);
+			if (cut > 0) input = input.Substring(cut);
+		}
+		List<FormulaParser.Formula> list = FormulaParser.Parse(input, out b);
 		if (list.Count == 0)
 		{
 			// 输入框为空时退到数据目录里的默认公式库（原版就是从文件读）

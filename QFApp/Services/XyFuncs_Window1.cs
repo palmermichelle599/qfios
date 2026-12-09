@@ -1399,7 +1399,8 @@ internal static class W1Engine
 		if (p.Level >= 22) return true;
 		if (p.Level < 0) return true;
 		int[] dd = p.Segments(pos);
-		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		// 逐候选刷屏诊断单独用 QFAPP_DIAG_ALL，避免 QFAPP_DIAG=1 时把汇总也淹了
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG_ALL") == "1")
 		{
 			try { Console.Error.WriteLine("[seg] pos=" + pos + " 起=" + dd[0] + " 止=" + dd[1]); } catch { }
 		}
@@ -1534,7 +1535,11 @@ internal static class W1Run
 		int end = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows.Count - 1));
 		int from = Math.Max(1, end - terms + 1);
 
-		StringBuilder sb = new StringBuilder();
+		// 分段文本按「由旧到新」排列，一段都不能截：每段末尾的「此次查询到的公式有：」
+		// 就是该期的公式池，分组提取要按「最后一期那一段」吃全量（见 Xy6Common.InputFormulas）。
+		// 以前这里是 “sb.Length > 120000 就 break”，等于把当前期整段丢掉、只留最早那期，
+		// 池子直接错了 9 期；也已经没有按字符截断的余地了 —— 段内公式行必须完整。
+		List<string> parts = new List<string>();
 		int blocks = 0;
 		XyProgress.Begin();
 		try
@@ -1561,15 +1566,8 @@ internal static class W1Run
 				SizeOrder = ctx.SizeOrder,
 				Note = ctx.Note
 			};
-			sb.Append(ChaXun(sub, mode));
-			if (p < end) sb.Append("\r\n");
+			parts.Add(ChaXun(sub, mode));
 			blocks++;
-			// 多期分段文本别无限长（每段已限制 2000 条公式），否则界面渲染会卡住
-			if (sb.Length > 120000)
-			{
-				sb.Append("……（历史分析段落太多，后面 ").Append(end - p).Append(" 段已省略，把「历史分析」期数调小可看全）\r\n");
-				break;
-			}
 			}
 		}
 		finally
@@ -1577,6 +1575,12 @@ internal static class W1Run
 			XyProgress.End();
 		}
 		if (blocks == 0) return "期数不够，无法查询。";
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < parts.Count; i++)
+		{
+			if (i > 0) sb.Append("\r\n");
+			sb.Append(parts[i]);
+		}
 		return sb.ToString();
 	}
 

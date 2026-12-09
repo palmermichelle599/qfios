@@ -70,7 +70,9 @@ public class PlanPage : ContentPage
 	//   [⊟]-● 类.动作(参数..)    有子步骤的节点
 	//   |--类.动作(参数..)       叶子
 	// 缩进：第 1 层 3 空格，之后每层 +5（正好落在上一层「[⊟]-●」的右边，形成原图那种阶梯）
-	private const string TreeNodeMark = "[⊟]-";
+	// 注意：别用 ⊟（U+229F）—— iOS 中文字体没有这个字形，真机上显示成「日」。
+	// 用 ASCII 拼一个方框减号，任何字体都有：[-]
+	private const string TreeNodeMark = "[-]-";
 	private const int TreeIndentFirst = 3;
 	private const int TreeIndentStep = 5;
 	private Border _listBox;
