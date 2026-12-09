@@ -36,6 +36,14 @@ public class AiPage : ContentPage
 	private IDisposable _kbHide;
 #endif
 	private Label _localState;
+	/// <summary>页面顶部的红条：初始化/刷新出错时显示一行原因，而不是让整个进程崩掉。</summary>
+	private Label _errBar;
+
+	/// <summary>恢复历史时最多画多少个气泡（整页几十上百个自增高 Editor 会让 iOS 首次布局卡死被杀）。</summary>
+	private const int MaxRestoreBubbles = 80;
+
+	/// <summary>内存里保留多少条对话（提示词只取最近 6 条，留一些给「存脚本/分享」）。</summary>
+	private const int MaxHistoryEntries = 400;
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
@@ -53,6 +61,66 @@ public class AiPage : ContentPage
 	private readonly List<JsonObject> _api = new List<JsonObject>();
 
 	public AiPage()
+	{
+		Title = "AI";
+		BackgroundColor = Bg;
+
+		// 顶部红字条：任何初始化失败都只在这里显示一行，绝不让异常冒到 MAUI 的 async void 里杀进程
+		try
+		{
+			_errBar = new Label
+			{
+				Text = "",
+				IsVisible = false,
+				FontSize = 12,
+				TextColor = Colors.White,
+				BackgroundColor = Color.FromArgb("#D93025"),
+				LineBreakMode = LineBreakMode.WordWrap,
+				Padding = new Thickness(8, 6)
+			};
+		}
+		catch
+		{
+			_errBar = null;
+		}
+
+		try { App.LogNote("AI页 构造 开始"); } catch { }
+		try
+		{
+			BuildPage();
+		}
+		catch (Exception ex)
+		{
+			// 构造里任何一步（Preferences / 文件 IO / NativeLlama / 布局）出错，都退化成「红色错误页」
+			LogSoft(ex, "构造");
+			try
+			{
+				Content = FailView(ex);
+			}
+			catch
+			{
+				try
+				{
+					Content = new ScrollView
+					{
+						Content = new Label
+						{
+							Text = "AI 页初始化失败：" + (ex != null ? ex.Message : "未知错误") + "\n详见 XY\\崩溃日志.txt",
+							TextColor = Color.FromArgb("#D93025"),
+							FontSize = 13
+						}
+					};
+				}
+				catch
+				{
+				}
+			}
+		}
+		try { App.LogNote("AI页 构造 完成"); } catch { }
+	}
+
+	/// <summary>真正的界面构建（原来的构造函数体）。整段被构造函数包在 try/catch 里。</summary>
+	private void BuildPage()
 	{
 		Title = "AI";
 		BackgroundColor = Bg;
@@ -93,6 +161,20 @@ public class AiPage : ContentPage
 		}
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
+		// 红条永远在最上面：初始化/刷新出错的唯一提示位（正常时不占高度）
+		if (_errBar != null)
+		{
+			try
+			{
+				// 「重试」会再跑一遍这里：先把它从旧布局摘下来，避免同时挂在两棵树上
+				if (_errBar.Parent is VerticalStackLayout oldParent && oldParent.Children.Contains(_errBar))
+					oldParent.Children.Remove(_errBar);
+			}
+			catch
+			{
+			}
+			root.Children.Add(_errBar);
+		}
 		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
 		root.Children.Add(new Label
 		{
@@ -120,9 +202,12 @@ public class AiPage : ContentPage
 		};
 		reloadLocal.Clicked += delegate
 		{
-			try { NativeLlama.Unload(); } catch { }
-			RefreshLocalState();
-			_ = DisplayAlert("本地模型", LocalStateText(), "好");
+			RunSync(delegate
+			{
+				try { NativeLlama.Unload(); } catch { }
+				RefreshLocalState();
+			}, "重载本地模型");
+			RunSafe(() => DisplayAlert("本地模型", LocalStateText(), "好"), "本地模型提示");
 		};
 		localRow.Children.Add(reloadLocal);
 		// 模型切换：不用跑去模型页，这里直接选（列出 models 目录里所有 .gguf）
@@ -136,10 +221,29 @@ public class AiPage : ContentPage
 			BackgroundColor = Color.FromArgb("#E8F0FF"),
 			TextColor = Color.FromArgb("#2F6BFF")
 		};
-		pickModel.Clicked += async delegate { await PickLocalModelAsync(); };
+		pickModel.Clicked += async delegate
+		{
+			try
+			{
+				await PickLocalModelAsync();
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "选本地模型");
+				ShowFatal("选本地模型出错：" + ex.Message);
+			}
+		};
 		localRow.Children.Add(pickModel);
 		root.Children.Add(localRow);
-		RefreshLocalState();
+		try
+		{
+			RefreshLocalState();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "初始化本地状态");
+			ShowFatal("本地模型状态检查失败：" + ex.Message);
+		}
 
 		Border card = new Border
 		{
@@ -184,37 +288,54 @@ public class AiPage : ContentPage
 		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		Button save = Btn("💾 记住 Key", false, delegate
 		{
-			Microsoft.Maui.Storage.Preferences.Set("ai_key", _key.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set("ai_model", _model.Text ?? "deepseek-chat");
-			Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
-		Microsoft.Maui.Storage.Preferences.Set("ai_vkey", _vKey.Text ?? "");
-		Microsoft.Maui.Storage.Preferences.Set("ai_vmodel", _vModel.Text ?? "qwen-vl-max");
-		Microsoft.Maui.Storage.Preferences.Set("ai_vbase", _vBase.Text ?? "https://dashscope.aliyuncs.com/compatible-mode/v1");
+			// Preferences 在 iOS 上也可能抛（沙盒/钥匙串异常），一律兜住
+			try
+			{
+				Microsoft.Maui.Storage.Preferences.Set("ai_key", _key.Text ?? "");
+				Microsoft.Maui.Storage.Preferences.Set("ai_model", _model.Text ?? "deepseek-chat");
+				Microsoft.Maui.Storage.Preferences.Set("ai_base", _base.Text ?? "https://api.deepseek.com");
+				Microsoft.Maui.Storage.Preferences.Set("ai_vkey", _vKey.Text ?? "");
+				Microsoft.Maui.Storage.Preferences.Set("ai_vmodel", _vModel.Text ?? "qwen-vl-max");
+				Microsoft.Maui.Storage.Preferences.Set("ai_vbase", _vBase.Text ?? "https://dashscope.aliyuncs.com/compatible-mode/v1");
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "保存设置");
+				ShowFatal("保存设置失败：" + ex.Message);
+				return;
+			}
 			if (savedToggle != null) savedToggle.Text = "⚙️ AI 设置（已保存）";
 			if (savedCard != null) savedCard.IsVisible = false;
-			_ = DisplayAlert("已保存", "Key 只保存在本机。已收起设置。", "好");
+			RunSafe(() => DisplayAlert("已保存", "Key 只保存在本机。已收起设置。", "好"), "保存提示");
 		});
 		Button docs = Btn("📚 资料", false, delegate
 		{
-			_ = Navigation.PushModalAsync(Modal(new DocPage()));
+			RunSafe(() => Navigation.PushModalAsync(Modal(new DocPage())), "打开资料页");
 		});
 		form.Children.Add(docs);
 
 		Button web = Btn("🌐 网页版", false, delegate
 		{
-			_ = Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com"));
+			RunSafe(() => Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com")), "打开网页版");
 		});
 		btns.Add(save, 0, 0);
 		btns.Add(web, 1, 0);
-		Button refresh = Btn("🔄 更新模型", false, delegate { _ = RefreshModelsAsync(); });
+		Button refresh = Btn("🔄 更新模型", false, delegate { RunSafe(RefreshModelsAsync, "更新模型列表"); });
 		btns.Add(refresh, 2, 0);
 		form.Children.Add(btns);
 		card.Content = form;
 		savedCard = card;
-		if (Microsoft.Maui.Storage.Preferences.Get("ai_key", "").Length > 0)
+		try
 		{
-			card.IsVisible = false;
-			toggle.Text = "⚙️ AI 设置（已填写）";
+			if (Microsoft.Maui.Storage.Preferences.Get("ai_key", "").Length > 0)
+			{
+				card.IsVisible = false;
+				toggle.Text = "⚙️ AI 设置（已填写）";
+			}
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "读取已保存的 Key");
 		}
 		root.Children.Add(card);
 
@@ -225,7 +346,7 @@ public class AiPage : ContentPage
 		modelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		Button models = Btn("📦 模型", true, delegate
 		{
-			_ = Navigation.PushModalAsync(Modal(new ModelPage()));
+			RunSafe(() => Navigation.PushModalAsync(Modal(new ModelPage())), "打开模型页");
 		});
 		models.WidthRequest = 104;
 		models.FontSize = 13;
@@ -262,7 +383,7 @@ public class AiPage : ContentPage
 			TextColor = Colors.White,
 			VerticalOptions = LayoutOptions.End
 		};
-		sendInline.Clicked += delegate { _ = SendAsync(); };
+		sendInline.Clicked += delegate { RunSafe(SendAsync, "发送"); };
 		inputRow.Add(_input, 0, 0);
 		inputRow.Add(sendInline, 1, 0);
 		// 固定底部：不放进 ScrollView，键盘弹出时输入框跟着上移，不会被遮
@@ -280,28 +401,31 @@ public class AiPage : ContentPage
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		attachRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		attachRow.Add(Btn("📎 文件", false, delegate { _ = AttachFileAsync(); }), 0, 0);
-		attachRow.Add(Btn("🖼 图片", false, delegate { _ = PickImageAsync(); }), 1, 0);
-		attachRow.Add(Btn("📤 分享", false, delegate { _ = ShareLastAsync(); }), 2, 0);
+		attachRow.Add(Btn("📎 文件", false, delegate { RunSafe(AttachFileAsync, "选文件"); }), 0, 0);
+		attachRow.Add(Btn("🖼 图片", false, delegate { RunSafe(PickImageAsync, "选图片"); }), 1, 0);
+		attachRow.Add(Btn("📤 分享", false, delegate { RunSafe(ShareLastAsync, "分享"); }), 2, 0);
 		root.Children.Add(attachRow);
 
 		Grid scriptRow = new Grid { ColumnSpacing = 8 };
 		scriptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		scriptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		scriptRow.Add(Btn("💾 存脚本", false, delegate { _ = SaveLastScriptAsync(); }), 0, 0);
-		scriptRow.Add(Btn("🐍 Pythonista", false, delegate { _ = OpenLastScriptAsync(); }), 1, 0);
+		scriptRow.Add(Btn("💾 存脚本", false, delegate { RunSafe(SaveLastScriptAsync, "存脚本"); }), 0, 0);
+		scriptRow.Add(Btn("🐍 Pythonista", false, delegate { RunSafe(OpenLastScriptAsync, "Pythonista"); }), 1, 0);
 		root.Children.Add(scriptRow);
 
 		Grid sendRow = new Grid { ColumnSpacing = 8 };
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		sendRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Button send = Btn("发送", true, delegate { _ = SendAsync(); });
+		Button send = Btn("发送", true, delegate { RunSafe(SendAsync, "发送"); });
 		Button clear = Btn("清空对话", false, delegate
 		{
-			_api.Clear();
-			_log.Children.Clear();
-			_input.Text = "";
+			RunSync(delegate
+			{
+				_api.Clear();
+				_log.Children.Clear();
+				_input.Text = "";
+			}, "清空对话");
 		});
 		sendRow.Add(send, 0, 0);
 		sendRow.Add(clear, 1, 0);
@@ -315,6 +439,19 @@ public class AiPage : ContentPage
 		page.Add(bottomBar, 0, 1);   // 参数是 (列, 行)：写成 (1,0) 会跑到右边那一列去
 		Content = page;
 
+		// 面包屑：如果闪退时日志停在「OnAppearing 完成」但没有「Loaded」，
+		// 说明是 iOS 首次布局/渲染时被系统杀掉的（watchdog / 内存），不是托管异常。
+		try
+		{
+			this.Loaded += delegate
+			{
+				try { App.LogNote("AI页 Loaded（界面渲染完成）"); } catch { }
+			};
+		}
+		catch
+		{
+		}
+
 		try
 		{
 			_key.Text = Microsoft.Maui.Storage.Preferences.Get("ai_key", "");
@@ -324,12 +461,142 @@ public class AiPage : ContentPage
 			_vModel.Text = Microsoft.Maui.Storage.Preferences.Get("ai_vmodel", "qwen-vl-max");
 			_vBase.Text = Microsoft.Maui.Storage.Preferences.Get("ai_vbase", "https://dashscope.aliyuncs.com/compatible-mode/v1");
 		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "读取设置");
+			ShowFatal("读取 AI 设置失败（可以手动重填）：" + ex.Message);
+		}
+		try { LoadHistory(); } catch (Exception ex) { LogSoft(ex, "恢复聊天记录"); }
+		if (_history.Count == 0)
+		{
+			try
+			{
+				AddBubble("assistant", "你好，我是数据大师的 AI 助手。填了 DeepSeek API Key 就能对话；要算公式/看开奖，直接说，我会调用本机功能算给你。");
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "欢迎语");
+			}
+		}
+	}
+
+	/// <summary>记一条日志（面包屑 + 完整堆栈），本身永不抛。</summary>
+	private static void LogSoft(Exception ex, string what)
+	{
+		try { App.LogNote("AI页 " + what + " 失败"); } catch { }
+		try { App.LogCrash(ex); } catch { }
+	}
+
+	/// <summary>
+	/// 跑一个异步操作并兜住所有异常：原来页面上到处是 `_ = SendAsync();` 这种「发射后不管」，
+	/// 一旦里面抛在 try 之外，就变成未观察异常（iOS 上可能直接杀进程）。必须全部走这里。
+	/// </summary>
+	private void RunSafe(Func<Task> work, string what)
+	{
+		_ = RunSafeAsync(work, what);
+	}
+
+	private async Task RunSafeAsync(Func<Task> work, string what)
+	{
+		try
+		{
+			if (work != null) await work();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, what);
+			ShowError("AI 页出错：" + what + "失败 —— " + ex.Message);
+			try
+			{
+				AddBubble("assistant", "「" + what + "」出错（已记录到 XY\\崩溃日志.txt）：" + ex.Message);
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	/// <summary>同步动作的兜底包装（同步事件处理器用）。</summary>
+	private void RunSync(Action work, string what)
+	{
+		try
+		{
+			if (work != null) work();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, what);
+			ShowError("AI 页出错：" + what + "失败 —— " + ex.Message);
+		}
+	}
+
+	/// <summary>在页面顶部显示一行红字（初始化失败时用，统一前缀）。</summary>
+	private void ShowFatal(string msg)
+	{
+		ShowError("AI 页初始化失败：" + msg);
+	}
+
+	/// <summary>在页面顶部显示一行红字（运行期出错时不加「初始化」前缀）；没有红条时静默忽略（日志里一定有）。</summary>
+	private void ShowError(string msg)
+	{
+		try
+		{
+			if (_errBar == null) return;
+			_errBar.Text = msg ?? "";
+			_errBar.IsVisible = true;
+		}
 		catch
 		{
 		}
-		LoadHistory();
-		if (_history.Count == 0)
-			AddBubble("assistant", "你好，我是数据大师的 AI 助手。填了 DeepSeek API Key 就能对话；要算公式/看开奖，直接说，我会调用本机功能算给你。");
+	}
+
+	/// <summary>整页构建失败时用的兜底页：红色原因 + 日志路径 + 返回/重试，不做任何 IO。</summary>
+	private View FailView(Exception ex)
+	{
+		VerticalStackLayout box = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(14, 12) };
+		box.Children.Add(new Label
+		{
+			Text = "AI 页初始化失败：" + (ex != null ? ex.Message : "未知错误"),
+			TextColor = Color.FromArgb("#D93025"),
+			FontSize = 13,
+			LineBreakMode = LineBreakMode.WordWrap
+		});
+		box.Children.Add(new Label
+		{
+			Text = "原因已写进 XY\\崩溃日志.txt（「文件」App 里能看到）。"
+				+ "这一页只是兜底：AI 的其它功能不受影响，可以点「重试」或「返回首页」。",
+			TextColor = SubColor,
+			FontSize = 11,
+			LineBreakMode = LineBreakMode.WordWrap
+		});
+		HorizontalStackLayout row = new HorizontalStackLayout { Spacing = 8 };
+		Button retry = Btn("重试", false, delegate
+		{
+			try
+			{
+				BuildPage();
+			}
+			catch (Exception ex2)
+			{
+				LogSoft(ex2, "重试构建");
+				ShowFatal(ex2.Message);
+			}
+		});
+		Button home = Btn("返回首页", true, delegate
+		{
+			try
+			{
+				TabbedPage tabs = this.Parent?.Parent as TabbedPage ?? this.Parent as TabbedPage;
+				if (tabs != null && tabs.Children.Count > 0) tabs.CurrentPage = tabs.Children[0];
+			}
+			catch
+			{
+			}
+		});
+		row.Children.Add(retry);
+		row.Children.Add(home);
+		box.Children.Add(row);
+		return new ScrollView { Content = box };
 	}
 
 	private string _lastReply = "";
@@ -350,6 +617,19 @@ public class AiPage : ContentPage
 	}
 
 	private void AddBubble(string role, string text)
+	{
+		try
+		{
+			AddBubbleCore(role, text);
+		}
+		catch (Exception ex)
+		{
+			// 画气泡失败（控件已释放 / 内存紧张）不能连累调用方
+			LogSoft(ex, "添加气泡");
+		}
+	}
+
+	private void AddBubbleCore(string role, string text)
 	{
 		bool user = role == "user";
 		Border b = new Border
@@ -393,8 +673,7 @@ public class AiPage : ContentPage
 		{
 		}
 		_log.Children.Add(b);
-		_history.Add(new[] { role, text ?? "" });
-		SaveHistory();
+		AddHistory(role, text);
 	}
 
 	/// <summary>聊天记录文件（闪退/重开都能恢复）。</summary>
@@ -417,28 +696,56 @@ public class AiPage : ContentPage
 		{
 			System.IO.File.WriteAllText(HistoryFile, System.Text.Json.JsonSerializer.Serialize(_history));
 		}
-		catch
+		catch (Exception ex)
 		{
+			LogSoft(ex, "保存聊天记录");
 		}
 	}
 
 	/// <summary>启动时恢复上次对话。</summary>
+	/// <remarks>
+	/// 防闪退要点：历史文件是只增不减的，几百条的时候一次画几百个「自增高 Editor」，
+	/// iOS 首次布局会慢到被系统 watchdog 杀掉（表现就是「一进 AI 页闪退」，而且没有托管异常）。
+	/// 所以：全部读进内存（提示词用），但界面上只画最近 MaxRestoreBubbles 条。
+	/// </remarks>
 	private void LoadHistory()
 	{
 		try
 		{
+			if (_history.Count > 0) return;   // 重试构建时不要重复加载
 			if (!System.IO.File.Exists(HistoryFile)) return;
-			List<string[]> saved = System.Text.Json.JsonSerializer.Deserialize<List<string[]>>(System.IO.File.ReadAllText(HistoryFile));
+			string json = System.IO.File.ReadAllText(HistoryFile);
+			if (string.IsNullOrWhiteSpace(json)) return;
+			List<string[]> saved = System.Text.Json.JsonSerializer.Deserialize<List<string[]>>(json);
 			if (saved == null || saved.Count == 0) return;
 			foreach (string[] it in saved)
 			{
 				if (it == null || it.Length < 2) continue;
 				_history.Add(it);
-				AddBubbleNoSave(it[0], it[1]);
+			}
+			while (_history.Count > MaxHistoryEntries) _history.RemoveAt(0);
+			int from = Math.Max(0, _history.Count - MaxRestoreBubbles);
+			if (from > 0)
+			{
+				try { AddBubbleNoSave("assistant", "（更早的 " + from + " 条对话没有展开，只显示最近 " + MaxRestoreBubbles + " 条）"); } catch { }
+			}
+			for (int i = from; i < _history.Count; i++)
+			{
+				try
+				{
+					AddBubbleNoSave(_history[i][0], _history[i][1]);
+				}
+				catch (Exception ex)
+				{
+					// 单条画不出来就跳过，不能整页崩
+					LogSoft(ex, "恢复第 " + i + " 条记录");
+				}
 			}
 		}
-		catch
+		catch (Exception ex)
 		{
+			LogSoft(ex, "恢复聊天记录");
+			ShowFatal("历史对话读取失败（已跳过，不影响使用）：" + ex.Message);
 		}
 	}
 
@@ -506,6 +813,39 @@ public class AiPage : ContentPage
 	}
 
 	private async Task SendAsync()
+	{
+		try
+		{
+			await SendCoreAsync();
+		}
+		catch (Exception ex)
+		{
+			// 发送链路上任何没被兜住的异常（含 async void 事件处理器里抛出来的）都在这里终结，不再杀进程
+			LogSoft(ex, "发送");
+			ShowError("AI 页出错：发送失败 —— " + ex.Message);
+			try
+			{
+				AddBubble("assistant", "发送出错（已写日志）：" + ex.Message);
+			}
+			catch
+			{
+			}
+		}
+		finally
+		{
+			try
+			{
+				_busy.IsRunning = false;
+				_busy.IsVisible = false;
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	/// <summary>发送的实际逻辑（外层 SendAsync 兜异常）。</summary>
+	private async Task SendCoreAsync()
 	{
 		string text = (_input.Text ?? "").Trim();
 		if (text.Length == 0) return;
@@ -1318,29 +1658,37 @@ public class AiPage : ContentPage
 	/// <summary>只画气泡、返回可改写的 Editor（生成过程中要原地更新）。</summary>
 	private Editor AddBubbleOnly(string role, string text)
 	{
-		bool user = role == "user";
-		Border b = new Border
+		try
 		{
-			BackgroundColor = user ? Color.FromArgb("#E8F0FF") : Color.FromArgb("#F7F9FC"),
-			Stroke = Color.FromArgb("#E3E9F2"),
-			StrokeThickness = 1,
-			StrokeShape = new RoundRectangle { CornerRadius = 10 },
-			Padding = new Thickness(10, 8),
-			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
-		};
-		Editor ed = new Editor
+			bool user = role == "user";
+			Border b = new Border
+			{
+				BackgroundColor = user ? Color.FromArgb("#E8F0FF") : Color.FromArgb("#F7F9FC"),
+				Stroke = Color.FromArgb("#E3E9F2"),
+				StrokeThickness = 1,
+				StrokeShape = new RoundRectangle { CornerRadius = 10 },
+				Padding = new Thickness(10, 8),
+				HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
+			};
+			Editor ed = new Editor
+			{
+				Text = text ?? "",
+				FontSize = 13,
+				TextColor = TitleColor,
+				IsReadOnly = true,
+				BackgroundColor = Colors.Transparent,
+				AutoSize = EditorAutoSizeOption.TextChanges,
+				HorizontalOptions = LayoutOptions.Fill
+			};
+			b.Content = ed;
+			_log.Children.Add(b);
+			return ed;
+		}
+		catch (Exception ex)
 		{
-			Text = text ?? "",
-			FontSize = 13,
-			TextColor = TitleColor,
-			IsReadOnly = true,
-			BackgroundColor = Colors.Transparent,
-			AutoSize = EditorAutoSizeOption.TextChanges,
-			HorizontalOptions = LayoutOptions.Fill
-		};
-		b.Content = ed;
-		_log.Children.Add(b);
-		return ed;
+			LogSoft(ex, "添加生成中气泡");
+			return null;
+		}
 	}
 
 	private static void SetBubble(Editor ed, string text)
@@ -1351,8 +1699,17 @@ public class AiPage : ContentPage
 
 	private void AddHistory(string role, string text)
 	{
-		_history.Add(new[] { role, text ?? "" });
-		SaveHistory();
+		try
+		{
+			_history.Add(new[] { role, text ?? "" });
+			// 只留最近 MaxHistoryEntries 条：文件无限长会让下次进页面越来越慢
+			while (_history.Count > MaxHistoryEntries) _history.RemoveAt(0);
+			SaveHistory();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "写会话历史");
+		}
 	}
 
 	/// <summary>本地模型没工具调用能力，用一段紧凑的对话提示词。</summary>
@@ -1412,14 +1769,17 @@ public class AiPage : ContentPage
 	{
 		try
 		{
+			// 这里只做「纯托管」判断：EngineLinked 是编译期常量，ModelPath() 只读文件系统，
+			// 不再调 qf_context_size(NULL) 那种会把进程弄崩的原生探测。
 			if (!NativeLlama.EngineLinked) return "引擎未编入本包（需本地引擎包）";
 			string path = NativeLlama.ModelPath();
 			if (string.IsNullOrEmpty(path)) return "引擎已链接，但没有 >50MB 的 .gguf";
 			return "就绪：" + System.IO.Path.GetFileName(path);
 		}
-		catch
+		catch (Exception ex)
 		{
-			return "状态未知";
+			LogSoft(ex, "读取本地模型状态");
+			return "状态未知（见 XY\\崩溃日志.txt）";
 		}
 	}
 
@@ -1429,24 +1789,52 @@ public class AiPage : ContentPage
 		try
 		{
 			if (_localState == null) return;
+			bool avail = false;
+			try
+			{
+				avail = NativeLlama.IsAvailable;
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "查询本地模型可用性");
+			}
 			_localState.Text = LocalStateText();
-			_localState.TextColor = NativeLlama.IsAvailable ? Color.FromArgb("#1F9D55") : SubColor;
+			_localState.TextColor = avail ? Color.FromArgb("#1F9D55") : SubColor;
 			if (_localCheck != null)
 			{
-				_localCheck.IsEnabled = NativeLlama.IsAvailable;
-				_localCheck.IsChecked = NativeLlama.IsAvailable;
+				_localCheck.IsEnabled = avail;
+				_localCheck.IsChecked = avail;
 			}
 		}
-		catch
+		catch (Exception ex)
 		{
+			LogSoft(ex, "刷新本地状态");
+			ShowFatal("本地模型状态检查失败：" + ex.Message);
 		}
 	}
 
 	protected override void OnAppearing()
 	{
 		try { App.LogNote("AI页 OnAppearing 开始"); } catch { }
-		base.OnAppearing();
-		RefreshLocalState();
+		// 基类调用也要兜：iOS 上 OnAppearing 里抛异常是「整页闪退」的经典触发点，
+		// 而且 MAUI 自己的 async void 包装会把异常直接抛到未处理异常里。
+		try
+		{
+			base.OnAppearing();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "OnAppearing 基类");
+		}
+		try
+		{
+			RefreshLocalState();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "OnAppearing 刷新本地状态");
+			ShowFatal("刷新本地模型状态失败：" + ex.Message);
+		}
 		try { App.LogNote("AI页 OnAppearing 完成"); } catch { }
 #if IOS
 		// iOS 键盘是浮层：不自己抬，输入栏就会被压在键盘底下（发送键看不见）。
@@ -1456,16 +1844,41 @@ public class AiPage : ContentPage
 			{
 				_kbShow = UIKit.UIKeyboard.Notifications.ObserveWillShow(delegate (object s2, UIKit.UIKeyboardEventArgs e)
 				{
-					LiftBottomBar(e.FrameEnd.Height);
+					try { LiftBottomBar(e.FrameEnd.Height); } catch { }
 				});
 				_kbHide = UIKit.UIKeyboard.Notifications.ObserveWillHide(delegate (object s2, UIKit.UIKeyboardEventArgs e)
 				{
-					LiftBottomBar(0);
+					try { LiftBottomBar(0); } catch { }
 				});
 			}
 		}
-		catch
+		catch (Exception ex)
 		{
+			LogSoft(ex, "注册键盘事件");
+		}
+#endif
+	}
+
+	/// <summary>离开页面时把键盘订阅解掉，避免订阅堆到被释放的控件上（iOS 上也会崩）。</summary>
+	protected override void OnDisappearing()
+	{
+		try
+		{
+			base.OnDisappearing();
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "OnDisappearing 基类");
+		}
+#if IOS
+		try
+		{
+			if (_kbShow != null) { _kbShow.Dispose(); _kbShow = null; }
+			if (_kbHide != null) { _kbHide.Dispose(); _kbHide = null; }
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "注销键盘事件");
 		}
 #endif
 	}

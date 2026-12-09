@@ -124,7 +124,7 @@ namespace QFApp.Pages
 			head.Add(back, 0, 0);
 			head.Add(new Label
 			{
-				Text = "三肖统计历史（★ = 已开出的特肖）",
+				Text = "三肖统计历史（行内 ★ = 已开出的特肖；右侧 ★ = 收藏）",
 				FontSize = 15,
 				FontAttributes = FontAttributes.Bold,
 				TextColor = TitleColor,
@@ -133,19 +133,37 @@ namespace QFApp.Pages
 			root.Children.Add(head);
 
 			List<Zodiac345Store.Entry> list = Zodiac345Store.List();
+
+			// 按存档顺序从新到旧；收藏（★）的整组排到最前面，组内顺序不变
+			List<Zodiac345Store.Entry> newestFirst = new List<Zodiac345Store.Entry>();
+			for (int i = list.Count - 1; i >= 0; i--) newestFirst.Add(list[i]);
+			List<Zodiac345Store.Entry> shown = new List<Zodiac345Store.Entry>();
+			int starred = 0;
+			foreach (Zodiac345Store.Entry e in newestFirst)
+			{
+				if (!HistoryStars.Has(IdOf(e))) continue;
+				shown.Add(e);
+				starred++;
+			}
+			foreach (Zodiac345Store.Entry e in newestFirst)
+			{
+				if (HistoryStars.Has(IdOf(e))) continue;
+				shown.Add(e);
+			}
+
 			Label hint = new Label
 			{
 				Text = list.Count == 0
 					? "还没有保存过统计。回到「三肖统计」跑一次，结果会自动存下来。"
-					: "共 " + list.Count + " 期存档，目录：XY\\三肖统计",
+					: "共 " + list.Count + " 期存档（★ 收藏 " + starred + " 期，排在最前）　目录：XY\\三肖统计",
 				FontSize = 11,
 				TextColor = SubColor
 			};
 			root.Children.Add(hint);
 
 			// 从最新往旧列
-			for (int i = list.Count - 1; i >= 0; i--)
-				root.Children.Add(BuildCard(list[i]));
+			foreach (Zodiac345Store.Entry e in shown)
+				root.Children.Add(BuildCard(e));
 
 			Content = new ScrollView { Content = root };
 		}
@@ -169,13 +187,21 @@ namespace QFApp.Pages
 			string title = "第" + (string.IsNullOrEmpty(e.Qi) ? "?" : e.Qi) + "期";
 			if (sx.Length > 0) title += "　开奖特肖：" + sx + " ★";
 			else title += "　（还没开奖 / 开奖库里没有这一期）";
-			v.Children.Add(new Label
+
+			// 头行：标题 + 右侧收藏星（★ 已收藏 / ☆ 未收藏）
+			Grid top = new Grid { ColumnSpacing = 8 };
+			top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			top.Add(new Label
 			{
 				Text = title,
 				FontSize = 13,
 				FontAttributes = FontAttributes.Bold,
-				TextColor = sx.Length > 0 ? Hit : TitleColor
-			});
+				TextColor = sx.Length > 0 ? Hit : TitleColor,
+				VerticalOptions = LayoutOptions.Center
+			}, 0, 0);
+			top.Add(StarButton(e), 1, 0);
+			v.Children.Add(top);
 			v.Children.Add(new Label { Text = "保存于 " + e.SavedAt, FontSize = 10, TextColor = SubColor });
 
 			// 逐行显示，命中的肖后面加 ★
@@ -214,5 +240,105 @@ namespace QFApp.Pages
 				return line;
 			}
 		}
+
+		/// <summary>右侧的收藏星：★ 已收藏 / ☆ 未收藏，点一下切换并存起来。</summary>
+		private View StarButton(Zodiac345Store.Entry e)
+		{
+			string id = IdOf(e);
+			bool on = HistoryStars.Has(id);
+			Button b = new Button
+			{
+				Text = on ? "★" : "☆",
+				FontSize = 18,
+				WidthRequest = 40,
+				HeightRequest = 32,
+				Padding = new Thickness(0),
+				CornerRadius = 8,
+				BackgroundColor = on ? Theme.GoldSoft : Color.FromArgb("#EEF2F6"),
+				TextColor = on ? Theme.Gold : SubColor
+			};
+			b.Clicked += delegate
+			{
+				bool now = HistoryStars.Toggle(id);
+				b.Text = now ? "★" : "☆";
+				b.TextColor = now ? Theme.Gold : SubColor;
+				b.BackgroundColor = now ? Theme.GoldSoft : Color.FromArgb("#EEF2F6");
+				// ★ 的整组排最前：稍等一拍再重绘，避免在点击事件里直接换掉控件树
+				Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(20), delegate
+				{
+					try { Build(); } catch { }
+				});
+			};
+			return b;
+		}
+
+		/// <summary>一条存档的稳定标识：用存档文件名（同一期重存也是同一个文件）。</summary>
+		private static string IdOf(Zodiac345Store.Entry e)
+		{
+			try
+			{
+				if (e != null && !string.IsNullOrEmpty(e.Path)) return System.IO.Path.GetFileName(e.Path);
+			}
+			catch
+			{
+			}
+			return e == null ? "" : (e.Qi ?? "") + "@" + (e.SavedAt ?? "");
+		}
+	}
+
+	/// <summary>
+	/// 历史记录的「收藏星」：只存存档文件名（｜分隔），放在 Preferences 里。
+	/// 不碰存档文件本身 —— 那是三肖统计的业务数据，加星不改记录内容。
+	/// </summary>
+	internal static class HistoryStars
+	{
+		private const string PrefKey = "zodiac345_history_stars";
+
+		private static HashSet<string> Load()
+		{
+			HashSet<string> set = new HashSet<string>();
+			try
+			{
+				string raw = Microsoft.Maui.Storage.Preferences.Get(PrefKey, "");
+				foreach (string s in (raw ?? "").Split('|'))
+				{
+					if (s.Length > 0) set.Add(s);
+				}
+			}
+			catch
+			{
+			}
+			return set;
+		}
+
+		private static void Store(HashSet<string> set)
+		{
+			try
+			{
+				Microsoft.Maui.Storage.Preferences.Set(PrefKey, string.Join("|", set));
+			}
+			catch
+			{
+			}
+		}
+
+		public static bool Has(string id)
+		{
+			if (string.IsNullOrEmpty(id)) return false;
+			return Load().Contains(id);
+		}
+
+		/// <summary>切换收藏状态，返回切换后的状态。</summary>
+		public static bool Toggle(string id)
+		{
+			if (string.IsNullOrEmpty(id)) return false;
+			HashSet<string> set = Load();
+			bool on;
+			if (set.Contains(id)) { set.Remove(id); on = false; }
+			else { set.Add(id); on = true; }
+			Store(set);
+			return on;
+		}
 	}
 }
+

@@ -517,7 +517,15 @@ public class PlanPage : ContentPage
 			for (int i = 0; i < _stepChecks.Count && i < _current.Steps.Count; i++)
 			{
 				StepCheckResult cr = _stepChecks[i];
-				if (cr.State == StepCheckState.Valid) continue;
+				if (cr.State == StepCheckState.Valid)
+				{
+					if (cr.Notes.Count == 0) continue;
+					string stepName0 = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + _current.Steps[i].ActionName;
+					_infoPanel.Children.Add(new Label { Text = "· " + stepName0 + "（有效，有说明）", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
+					foreach (string n in cr.Notes)
+						_infoPanel.Children.Add(new Label { Text = "    · " + n, FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
+					continue;
+				}
 				string stepName = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + _current.Steps[i].ActionName;
 				if (cr.State == StepCheckState.Invalid)
 				{
@@ -535,7 +543,7 @@ public class PlanPage : ContentPage
 		}
 		_infoPanel.Children.Add(new Label
 		{
-			Text = "未实现的规则（这些步骤一律显示「未校验」，不当作有效）：① GetValidXyWindowtext(19057) 要读运行时窗口 12~82 的文本框内容，.fan 不保存；② 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；③ 属性类下标超过内置 206 时，是否属于自定属性.sh5 的自定义类。",
+			Text = "未实现的规则（这些步骤一律显示「未校验」，不当作有效）：① GetValidXyWindowtext(19057) 要读运行时窗口 12~82 的文本框内容，.fan 不保存；② 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段。属性/参数下标按内置 81 个参数判，超出的当自定参数处理、只记说明不算无效。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap,
@@ -1316,8 +1324,8 @@ public class PlanPage : ContentPage
 	//      里有没有内容，.fan 不保存这个运行时状态，只能判「窗口号不合法 → 无效」；
 	//   2) 开奖记录没加载（DrawStore.Rows.Count==0）时，依赖 g_nTxRecordTotal 的
 	//      期次上界、对错期数分段无法判断；
-	//   3) 属性类下标超过内置 206 时，是否是「自定属性.sh5」里的自定义类无法判断
-	//      （源码 g_nTypeCountXiazhu = 25 + 自定属性条数，BaseData.cpp:59471/59627）。
+	//   3) 属性/参数下标超过内置 81 个参数时，可能是「自定参数/自定属性」——
+	//      按原口径不判无效、只记一句说明（不走「未校验」）。
 	// ======================================================================
 
 	private enum StepCheckState
@@ -1333,8 +1341,10 @@ public class PlanPage : ContentPage
 		public StepCheckState State = StepCheckState.Valid;
 		public List<string> Why = new List<string>();   // 判成无效的原因
 		public List<string> Gaps = new List<string>();  // 没实现/无法判定的规则
+		public List<string> Notes = new List<string>(); // 说明（不影响有效/无效）
 		public void Bad(string s) { Why.Add(s); }
 		public void Gap(string s) { Gaps.Add(s); }
+		public void Note(string s) { Notes.Add(s); }
 		public void Finish()
 		{
 			State = Why.Count > 0 ? StepCheckState.Invalid
@@ -1343,6 +1353,9 @@ public class PlanPage : ContentPage
 	}
 
 	private static bool InRange(long v, long lo, long hi) { return v >= lo && v <= hi; }
+
+	/// <summary>内置参数池上限（MxyEngine.Names 的 81 项）；按原口径用它判属性/参数下标。</summary>
+	private const int ParamLimit81 = 81;
 
 	private static void Need(StepCheckResult r, bool ok, string why) { if (!ok) r.Bad(why); }
 
@@ -1388,14 +1401,14 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>
-	/// 属性类下标：源码判 `0 &lt;= v &lt; g_nTypeCountXiazhu`，而
-	/// g_nTypeCountXiazhu = 25 + 自定属性.sh5 里的自定义类数（BaseData.cpp:59471/59627）。
-	/// App 只内置 25 类（206 个值），遇到超出的下标不能武断判无效 → 记未校验。
+	/// 属性类下标：源码判 `0 &lt;= v &lt; g_nTypeCountXiazhu`。
+	/// 我们的参数池是 81 个（MxyEngine.Names），超出 81 的下标只可能是「自定参数/自定属性」，
+	/// 本地判不了——按原口径**不判无效、不标未校验**，只在执行说明里记一句。
 	/// </summary>
 	private static void TypeIndexRule(string what, long v, StepCheckResult r)
 	{
 		if (v < 0) r.Bad(what + "不能是负数（当前 " + v + "）");
-		else if (v >= Attr206.Total) r.Gap(what + "：" + v + " 超出内置 206 个属性，是否属于自定属性.sh5 的自定义类无法判断");
+		else if (v >= ParamLimit81) r.Note(what + "：" + v + " 超出内置 81 个参数，按自定参数处理（不校验）");
 	}
 
 	/// <summary>某一步的 1024 字节查询参数表；没有返回 null（等价源码 ZeroMemory 出来的空表）。</summary>
@@ -2144,6 +2157,7 @@ public class PlanPage : ContentPage
 				{
 					if (stepInvalid && cr.Why.Count > 0) vnote = "  // " + cr.Why[0];
 					else if (stepUnchecked && cr.Gaps.Count > 0) vnote = "  // 未校验：" + cr.Gaps[0];
+					else if (!stepInvalid && !stepUnchecked && cr.Notes.Count > 0) vnote = "  // " + cr.Notes[0];
 				}
 				Label lb = new Label
 				{

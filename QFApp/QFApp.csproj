@@ -44,6 +44,14 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
   </ItemGroup>
 
+  <!-- 启动画面：按用户要求彻底去掉「球/logo 启动图」。
+       把 Resources\Splash 下的图从 MauiSplashScreen 项里摘掉 —— iOS 就不会生成
+       SplashScreen.storyboard / 不会出现那张球图；配合 Info.plist 的空 UILaunchScreen， 
+       启动时只是一个纯白底，直接进主界面（App.cs 里也不再经过 SplashPage）。 -->
+  <ItemGroup Condition="'$(UseMaui)' == 'true'">
+    <MauiSplashScreen Remove="Resources\Splash\**\*" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(LocalCheck)' == 'true'">
     <Compile Remove="Platforms\**\*.cs" />
   </ItemGroup>

@@ -41,8 +41,34 @@ public class App : Application
 		{
 		}
 
-		// 直接进主界面（去掉启动画面）
-		Window w = new Window(new MainTabs());
+		// 直接进主界面（去掉启动画面）：不经过 SplashPage，启动只停一个纯白 launch screen
+		Window w;
+		try
+		{
+			try { LogNote("App 创建主界面 MainTabs"); } catch { }
+			w = new Window(new MainTabs());
+			try { LogNote("App 主界面创建完成"); } catch { }
+		}
+		catch (Exception ex)
+		{
+			// MainTabs 的构造函数里会 new AiPage()；万一某个页面的构造函数还是抛了，
+			// 也要让 App 能起来（并留下日志），而不是「一启动就闪退」。
+			LogCrash(ex);
+			ContentPage fallback = new ContentPage
+			{
+				Content = new ScrollView
+				{
+					Content = new Label
+					{
+						Text = "界面创建失败：" + ex.Message
+							+ "\n\n详细堆栈已写入 XY\\崩溃日志.txt（可在「文件」App 里看到）。",
+						TextColor = Microsoft.Maui.Graphics.Color.FromArgb("#D93025"),
+						FontSize = 13
+					}
+				}
+			};
+			w = new Window(fallback);
+		}
 		_ = StartupAsync();
 		return w;
 	}
