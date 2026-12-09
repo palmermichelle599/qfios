@@ -29,7 +29,7 @@ public class WorkbenchPage : ContentPage
 	private readonly Picker _display = new Picker { Title = "显示方式" };
 	private readonly CheckBox _saveFormula = new CheckBox { IsChecked = true };
 	private readonly CheckBox _zyk = new CheckBox();
-	private readonly CheckBox _excludeSame = new CheckBox { IsChecked = true };
+	private readonly CheckBox _excludeSame = new CheckBox();
 	private readonly CheckBox _forceParam = new CheckBox();
 	private readonly CheckBox _limitFind = new CheckBox();
 	private readonly CheckBox _history = new CheckBox();
@@ -59,6 +59,14 @@ public class WorkbenchPage : ContentPage
 	private readonly Entry _paramA = new Entry { Placeholder = "参数A", Keyboard = Keyboard.Numeric, WidthRequest = 130 };
 	private readonly Entry _paramB = new Entry { Placeholder = "参数B", Keyboard = Keyboard.Numeric, WidthRequest = 130 };
 	private readonly Label _funcNote = new Label { FontSize = 11, TextColor = SubColor };
+	// 基准期显示：基准 2026-342（最新开出）→ 算 343 期
+	private Label _baseNote;
+	private bool _fillingPeriod;
+	private string _periodNotice = "";
+	// 功能注解：跟着「功能选择」实时变（小字、默认 3 行、可展开）
+	private Label _funcDoc;
+	private Button _funcDocMore;
+	private bool _funcDocExpanded;
 	private View _paramARow;
 	private View _paramBRow;
 	private WindowSpec _spec;
@@ -320,7 +328,50 @@ public class WorkbenchPage : ContentPage
 		r7.Add(_stopBtn, 2, 0);
 		form.Children.Add(r7);
 
+		// ⑦½ 功能注解：浅灰卡片 + 小字，随「功能选择」实时刷新；默认 3 行，可展开
+		Border docBox = new Border
+		{
+			BackgroundColor = Color.FromArgb("#F6F8FA"),
+			Stroke = Color.FromArgb("#E5EAF0"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 8 },
+			Padding = new Thickness(10, 6)
+		};
+		VerticalStackLayout docIn = new VerticalStackLayout { Spacing = 2 };
+		docIn.Children.Add(new Label { Text = "功能注解", FontSize = 10, TextColor = Color.FromArgb("#7A8794"), FontAttributes = FontAttributes.Bold });
+		_funcDoc = new Label
+		{
+			FontSize = 10,
+			TextColor = Color.FromArgb("#5A6672"),
+			LineHeight = 1.15,
+			LineBreakMode = LineBreakMode.WordWrap,
+			MaxLines = 3
+		};
+		docIn.Children.Add(_funcDoc);
+		_funcDocMore = new Button
+		{
+			Text = "展开 ▾",
+			FontSize = 10,
+			HeightRequest = 26,
+			Padding = new Thickness(6, 0),
+			CornerRadius = 6,
+			BackgroundColor = Colors.Transparent,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			HorizontalOptions = LayoutOptions.Start,
+			IsVisible = false
+		};
+		_funcDocMore.Clicked += delegate
+		{
+			_funcDocExpanded = !_funcDocExpanded;
+			if (_funcDoc != null) _funcDoc.MaxLines = _funcDocExpanded ? -1 : 3;
+			_funcDocMore.Text = _funcDocExpanded ? "收起 ▴" : "展开 ▾";
+		};
+		docIn.Children.Add(_funcDocMore);
+		docBox.Content = docIn;
+		form.Children.Add(docBox);
+
 		form.Children.Add(_funcNote);
+		UpdateFuncDoc();   // 初始按当前功能填一次注解
 
 		box.Content = form;
 		_formHost = box;
@@ -377,6 +428,8 @@ public class WorkbenchPage : ContentPage
 		outHead.Add(more, 2, 0);
 
 		outIn.Children.Add(outHead);
+		_baseNote = new Label { FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+		outIn.Children.Add(_baseNote);
 		outIn.Children.Add(_busy);
 		outIn.Children.Add(_pbar);
 		outIn.Children.Add(_progText);
@@ -407,8 +460,30 @@ public class WorkbenchPage : ContentPage
 				int v;
 				if (int.TryParse((_historyN.Text ?? "").Trim(), out v) && v > 100) _historyN.Text = "100";
 			};
+			_period.SelectedIndexChanged += delegate
+			{
+				if (!_fillingPeriod) RefreshBaseNote(DrawStore.Rows);
+			};
 			CheckBox[] checks = { _saveFormula, _zyk, _excludeSame, _forceParam, _limitFind, _history };
 			foreach (CheckBox c in checks) c.CheckedChanged += delegate { SaveSettings(); };
+			// 老版本存过「重计算」默认值（排除相同/历史/强制/只要/左右界 4）→ 一次性回到「最少计算」
+			try
+			{
+				if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) < 2)
+				{
+					Microsoft.Maui.Storage.Preferences.Set(Sk("exSame"), false);
+					Microsoft.Maui.Storage.Preferences.Set(Sk("hist"), false);
+					Microsoft.Maui.Storage.Preferences.Set(Sk("force"), false);
+					Microsoft.Maui.Storage.Preferences.Set(Sk("limit"), false);
+					Microsoft.Maui.Storage.Preferences.Set(Sk("left"), "0");
+					Microsoft.Maui.Storage.Preferences.Set(Sk("right"), "0");
+					Microsoft.Maui.Storage.Preferences.Set(Sk("histN"), "100");
+					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 2);
+				}
+			}
+			catch
+			{
+			}
 			LoadSettings();
 		}
 		catch
@@ -420,12 +495,13 @@ public class WorkbenchPage : ContentPage
 	{
 		try
 		{
+			if (_fillingPeriod) return;   // 重建查询期列表时的选中变化不算用户设置
 			Microsoft.Maui.Storage.Preferences.Set(Sk("sort"), _sort.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("dir"), _dir.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("class"), _class.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("level"), _level.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("stage"), _stage.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("period"), _period.SelectedIndex);
+			// 查询期故意不做跨会话记忆：基准期永远默认「最新开出」，旧期次会把基准带回老日期
 			Microsoft.Maui.Storage.Preferences.Set(Sk("terms"), _terms.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("display"), _display.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("func"), _func.SelectedIndex);
@@ -459,7 +535,7 @@ public class WorkbenchPage : ContentPage
 			_class.SelectedIndex = Math.Min(_class.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("class"), _class.SelectedIndex)));
 			_level.SelectedIndex = Math.Min(_level.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("level"), _level.SelectedIndex)));
 			_stage.SelectedIndex = Math.Min(_stage.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("stage"), _stage.SelectedIndex)));
-			_period.SelectedIndex = Math.Min(_period.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("period"), _period.SelectedIndex)));
+			// 查询期不恢复（见 SaveSettings 注释），默认由 FillPickers 选中最新开出那一期
 			_terms.SelectedIndex = Math.Min(_terms.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("terms"), _terms.SelectedIndex)));
 			_display.SelectedIndex = Math.Min(_display.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("display"), _display.SelectedIndex)));
 			_func.SelectedIndex = Math.Min(_func.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("func"), _func.SelectedIndex)));
@@ -563,26 +639,107 @@ public class WorkbenchPage : ContentPage
 
 	private void FillPickers(List<Draw> rows)
 	{
-		// 查询期：列出最近 60 期，默认最后一期（原版「查询期 2026年334期」）
-		_period.Items.Clear();
-		if (rows == null || rows.Count == 0) return;
-		int from = Math.Max(0, rows.Count - 60);
-		for (int i = from; i < rows.Count; i++)
-		{
-			_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
-		}
-		// 末尾加「下一期」（最新已开奖 + 1），并默认选中它 = 预测期
+		// 查询期：只列「已开出」的最近 60 期，默认最新开出那一期（逍遥口径：基准期 = 最新开出）
+		_fillingPeriod = true;
 		try
 		{
-			Draw last = rows[rows.Count - 1];
-			string nextLabel = last.Date.Substring(0, 4) + "年" + DrawText.NextPeriod(last) + "期（下一期）";
-			if (!_period.Items.Contains(nextLabel)) _period.Items.Add(nextLabel);
+			_period.Items.Clear();
+			if (rows == null || rows.Count == 0) return;
+			int from = Math.Max(0, rows.Count - 60);
+			for (int i = from; i < rows.Count; i++)
+			{
+				if (!IsDrawn(rows[i])) continue;
+				_period.Items.Add(PeriodKey(rows[i]));
+			}
+			if (_period.Items.Count == 0) return;
+			_period.SelectedIndex = _period.Items.Count - 1;   // 最新开出那一期
+			// 旧版把期次存成下标（wset_*_period）；现在期次不记忆，清掉旧值并提示一次
+			try
+			{
+				if (Microsoft.Maui.Storage.Preferences.ContainsKey(Sk("period")))
+				{
+					Microsoft.Maui.Storage.Preferences.Remove(Sk("period"));
+					_periodNotice = "上次选的期次已不可用，已回到最新一期。";
+				}
+			}
+			catch
+			{
+			}
+			RefreshBaseNote(rows);
 		}
-		catch
+		finally
 		{
+			_fillingPeriod = false;
 		}
-		_period.SelectedIndex = _period.Items.Count - 1;
 		UpdateParamButton();
+	}
+
+	/// <summary>期次标签：2026342（年 + 期号）。</summary>
+	private static string PeriodKey(Draw d)
+	{
+		return d.Date.Substring(0, 4) + DrawText.Period(d);
+	}
+
+	/// <summary>这一行是不是「已开出」：至少有一个号码有值才算（防止把还没开的那期当基准）。</summary>
+	private static bool IsDrawn(Draw d)
+	{
+		if (d == null || d.Balls == null || d.Balls.Length < 7) return false;
+		for (int i = 0; i < d.Balls.Length; i++)
+		{
+			if (d.Balls[i] >= 1) return true;
+		}
+		return false;
+	}
+
+	private static int LastDrawnRow(List<Draw> rows)
+	{
+		if (rows == null || rows.Count == 0) return -1;
+		for (int i = rows.Count - 1; i >= 0; i--)
+		{
+			if (IsDrawn(rows[i])) return i;
+		}
+		return rows.Count - 1;
+	}
+
+	private static int FindPeriodRow(List<Draw> rows, string key)
+	{
+		if (rows == null || string.IsNullOrEmpty(key)) return -1;
+		for (int i = rows.Count - 1; i >= 0; i--)
+		{
+			if (IsDrawn(rows[i]) && PeriodKey(rows[i]) == key) return i;
+		}
+		return -1;
+	}
+
+	/// <summary>查询期选中项 → 行下标；对不上（数据刷新过）就回最新开出。</summary>
+	private int SelectedBaseRow(List<Draw> rows)
+	{
+		if (rows == null || rows.Count == 0) return -1;
+		int idx = _period.SelectedIndex;
+		if (idx >= 0 && idx < _period.Items.Count)
+		{
+			int row = FindPeriodRow(rows, (_period.Items[idx] ?? "").Trim());
+			if (row >= 0) return row;
+		}
+		return LastDrawnRow(rows);
+	}
+
+	/// <summary>显示基准期：基准 2026-342（最新开出）→ 算 343 期。</summary>
+	private void RefreshBaseNote(List<Draw> rows)
+	{
+		if (_baseNote == null) return;
+		List<Draw> list = (rows != null && rows.Count > 0) ? rows : DrawStore.Rows;
+		int b = SelectedBaseRow(list);
+		if (b < 0) { _baseNote.Text = ""; return; }
+		Draw d = list[b];
+		string cur = d.Date.Substring(0, 4) + "-" + DrawText.Period(d);
+		string next = d.Date.Substring(0, 4) + "-" + DrawText.NextPeriod(d);
+		_baseNote.Text = "基准 " + cur + (b == LastDrawnRow(list) ? "（最新开出）" : "（手动选择）") + " → 算 " + next + " 期";
+		if (!string.IsNullOrEmpty(_periodNotice))
+		{
+			_baseNote.Text += "  ·  " + _periodNotice;
+			_periodNotice = "";
+		}
 	}
 
 
@@ -745,7 +902,8 @@ public class WorkbenchPage : ContentPage
 
 	private void UpdateParamButton()
 	{
-		_pickParams.Text = "已选 " + ParamPool.Count + " 个";
+		// 与「选择候选元素」页同口径：已选 N 类，M 个（真机「已选参数:N类,M个」）
+		_pickParams.Text = "已选 " + ParamPool.TypeCount + " 类 " + ParamPool.Count + " 个";
 	}
 
 	private void SyncFunc()
@@ -761,6 +919,178 @@ public class WorkbenchPage : ContentPage
 		_funcNote.IsVisible = !done;
 		_funcNote.Text = done ? "" : "⚠ 原版有此功能，本版尚未实现：" + WindowSpec.CleanName(func);
 		_funcNote.TextColor = done ? Theme.Success : Theme.Warning;
+		UpdateFuncDoc();   // 注解跟着当前功能实时变
+	}
+
+	/// <summary>按当前「功能选择」刷新功能注解；切功能时回到折叠（3 行）。</summary>
+	private void UpdateFuncDoc()
+	{
+		if (_funcDoc == null) return;
+		string func = "";
+		if (_spec != null && _func.SelectedIndex >= 0 && _func.SelectedIndex < _spec.Funcs.Length)
+			func = _spec.Funcs[_func.SelectedIndex];
+		string doc = FuncDocOf(func);
+		_funcDoc.Text = doc;
+		_funcDocExpanded = false;
+		_funcDoc.MaxLines = 3;
+		if (_funcDocMore != null)
+		{
+			_funcDocMore.Text = "展开 ▾";
+			_funcDocMore.IsVisible = doc != null && doc.Length > 100;   // 3 行左右放不下才给「展开」
+		}
+	}
+
+	/// <summary>各功能怎么取值 / 怎么命中 / 输出什么（照源码规格写）。</summary>
+	private static string FuncDocOf(string func)
+	{
+		string f = WindowSpec.CleanName(func ?? "");
+		switch (f)
+		{
+			case "查询":
+				return "算值 = 各项属性值之和 + 常数，再对属性模数取余（余 0 → 模数）。命中 = 与下一期该方向球位的属性值精确相等；同类元素自动排除（勾「强制使用参数」才全用）。标题：查询结果如下[FALSxxxx]。";
+			case "球模查询":
+				return "算值 = 和 + 常数后对 49 取余，得 1~49 号码（0 → 49），再查属性值表；命中 = 与下一期方向球位的属性值相等。球模不自动排除（勾选元素全部参与），常数 1~48。标题：球模查询结果如下[FALSxxxx]。";
+			case "区域查询":
+				return "算值同普通查询，取余得中心值 v；命中 = 下期属性值落在 [v-左界, v+右界]（含 ±模 回绕）。每条公式对应 左界+1+右界 个属性值，左右界各 0~24；同类元素自动排除，出码统计按值带展开；标题：区域查询结果如下[FALSxxxx]。";
+			case "极限":
+				return "从候选公式里按设置找连中/连错的极限公式，输出极限值与前 N 条。";
+			case "球模极限":
+				return "球模口径：先转成 1~49 号码再取属性值，找连中/连错极限公式。";
+			case "区域极限":
+				return "区域口径：按 [值-左界, 值+右界] 值带算，找连中/连错极限公式。";
+			case "挑一计算":
+				return "按当前条件从候选公式里挑一条最符合条件的输出。";
+			case "百里计算":
+				return "按百分比/百里口径统计并挑出公式。";
+			case "生成杂项数据":
+				return "把开奖数据整理成杂项库（ZaXiangV.dat），供杂项分析/极限使用。";
+			case "杂项分析":
+				return "读杂项库，按设置分析各期取值分布。";
+			case "杂项极限":
+				return "读杂项库，统计连中/连错极限。";
+			case "宁静数据":
+				return "从杂项数据里按宁静口径筛取值。";
+			case "级别挑选":
+				return "按公式级别 + 连对期数从公式库筛公式；球模/区域/文件版本换数据源与取值口径。";
+			case "球模级别挑选":
+				return "球模级别挑选：按 1~49 号码口径取属性值，再按级别 + 连对期数筛公式。";
+			case "区域级别挑选":
+				return "区域级别挑选：按值带口径取属性值，再按级别 + 连对期数筛公式。";
+			case "文件级别挑选":
+				return "文件级别挑选：从指定文件读公式，按级别 + 连对期数筛。";
+			case "文件球模级别挑选":
+				return "文件球模级别挑选：文件公式 + 球模(49 号码)口径筛级别。";
+			case "文件区域级别挑选":
+				return "文件区域级别挑选：文件公式 + 值带口径筛级别。";
+			case "清临时库":
+				return "清空临时公式库（XY\\临时公式）。";
+			case "验证":
+				return "对每条公式逐期求值，统计命中「平码六」的次数并排序；输出总期/命中/命中率/连中连不中。";
+			case "球模验证":
+				return "球模验证：按 1~49 号码口径求属性值，统计命中次数。";
+			case "定位验证":
+				return "定位验证：按定位编号（次数升序 1..模数）判定命中。";
+			case "批量验证":
+				return "逐条公式跑批量验证，输出每条公式的命中统计（验证的公式 / 最久连中 / 最久连不中 / 本次验证中）。";
+			case "球模批量验证":
+				return "球模口径的批量验证：49 号码取值后逐条统计。";
+			case "定位批量验证":
+				return "定位口径的批量验证：按定位编号逐条统计。";
+			case "公式挑选":
+				return "按组合条件（名称 + 比较符 + 数字，「且」同行、「或」分行）从公式结果里挑公式。";
+			case "公式变异":
+				return "对选中公式做变异（换项/换常数）生成新公式。";
+			case "批量":
+				return "逐期计算候选公式，列出每期结果最集中的号码；文件/目录版本从对应文件读公式。";
+			case "分公式":
+				return "按命中 N~M 期把结果分档，写到 分公式\\F%03d期.txt。";
+			case "号码统计":
+				return "统计文本里各号码出现次数并排序输出。";
+			case "删除少于A的行":
+				return "删掉每行里出现次数少于 A 的号码/属性。";
+			case "删除括号":
+				return "删掉行里的括号与括号内内容。";
+			case "过滤号码":
+				return "按号码条件过滤行。";
+			case "过滤属性":
+				return "按属性条件过滤行。";
+			case "单属性号码统计":
+				return "按单一属性的取值统计号码分布。";
+			case "近期统计":
+				return "统计最近若干期的属性/号码出现情况。";
+			case "连中极限":
+				return "统计每个号码/属性的最长连中与当前连中。";
+			case "连错极限":
+				return "统计每个号码/属性的最长连错与当前连错。";
+			case "全属性":
+				return "列出所选公式类的全部属性取值。";
+			case "文本结果综合":
+				return "把结果框文本按当前规则综合统计。";
+			case "文本结果提取":
+				return "从结果综合框里按条件提取。";
+			case "直接分组统计":
+				return "每 N 行一组，组内某号码出现 ≥M 次记命中，跨组累计输出 〖k次〗:号码。";
+			case "旋转分组统计":
+				return "按旋转方式分组（每组 N 行），统计组内属性取值。";
+			case "生成固定号码分组":
+				return "按分组数把号码均分成固定组。";
+			case "固定号码连中围":
+			case "固定号码连错围":
+				return "按固定号码组统计连中围/连错围。";
+			case "牛牛数据换XY格式":
+				return "把牛牛数据转换成 XY 统计格式。";
+			case "分组提取":
+				return "对查询结果按条件分组并提取（逍遥/球模/区域三种取值口径）。";
+			case "文件分组":
+				return "把公式文本按条件分成若干文件。";
+			case "文本同位提取":
+				return "按 [FALSxxxx] 分块还原每期统计，再按条件提取同位。";
+			case "生成公式库":
+				return "按随机公式设置批量生成公式库文件。";
+			case "开始生成公式库":
+				return "按随机公式窗口设置（球序/方向/项数/库数/每库条数/排除期数）批量生成公式库文件。";
+			case "生成公式库到指定目录":
+			case "生成公式库到默认目录":
+				return "把生成的公式库写到指定目录（默认目录即 XY\\临时公式）。";
+			case "文件转换专用库":
+			case "文件转换通用库":
+				return "单个公式文件在通用库(.txt)与专用库(.xyk)之间转换（转完删源）。";
+			case "目录转换专用库":
+			case "目录转换通用库":
+				return "整个目录逐个文件在通用库(.txt)与专用库(.xyk)之间转换（转完删源）。";
+			case "打开分公式目录":
+				return "打开 XY\\分公式 目录（分公式结果 F%03d期.txt）。";
+			case "属性表":
+				return "列出所选公式类的 81 项属性表（掩码下标 0..80）。";
+			case "属性换号码":
+				return "把属性值按公式类折算成号码（多码合并）。";
+			case "号码换属性":
+				return "把号码按公式类折算成属性值。";
+			case "生肖换肖位":
+				return "生肖取值 → 肖位编号换算。";
+			case "历史同出":
+				return "统计历史上同时出现的组合。";
+			case "不规则号码统计":
+				return "按多类型/不规则口径统计号码。";
+			case "生成随机属性":
+				return "按号码/属性表生成随机属性取值。";
+			case "随机公式":
+				return "按随机公式窗口设置生成/转换公式库。";
+		}
+		// 兜底：按关键字归类（先判复合类型，再看 区域/球模 这类修饰词），保证任何功能都有注解
+		if (f.Contains("分公式")) return "分公式口径：按命中期数分档输出到分公式目录；球模/区域版本换取值口径。";
+		if (f.Contains("分组")) return "分组口径：按组统计属性取值/号码次数，再按条件提取。";
+		if (f.Contains("验证")) return "验证口径：逐期求值后统计命中次数/连中连错并排序输出。";
+		if (f.Contains("批量")) return "批量口径：逐期计算候选公式，汇总每期/每条公式的结果。";
+		if (f.Contains("极限")) return "极限口径：统计连中/连错极限值。";
+		if (f.Contains("挑选")) return "挑选口径：按组合条件从公式结果里筛公式。";
+		if (f.Contains("统计")) return "统计口径：按号码或属性统计出现次数并排序。";
+		if (f.Contains("级别")) return "级别挑选口径：按公式级别 + 连对期数筛公式。";
+		if (f.Contains("转换") || f.Contains("生成公式库")) return "公式库生成/转换口径：通用库(.txt) ↔ 专用库(.xyk) 互转，或按随机设置生成库文件。";
+		if (f.Contains("方案")) return "方案口径：按 .fan 步骤逐步执行，结果按提取方式上交或送数据中心。";
+		if (f.Contains("区域")) return "区域口径：算值取余得中心值 v，命中取 [v-左界, v+右界] 值带（含 ±模）；左右界各 0~24。";
+		if (f.Contains("球模")) return "球模口径：和 + 常数对 49 取余得号码（0→49），再查属性值；勾选元素全部参与、不自动排除。";
+		return "按原版该功能的窗口设置取候选公式，逐期求值后按当前条件输出；具体口径见《源码规格表》。";
 	}
 
 	private static void AddFlex(FlexLayout parent, View child, double rightMargin)
@@ -838,16 +1168,23 @@ public class WorkbenchPage : ContentPage
 		}
 		XyProgress.ResetCancel();
 		W1Kit.CanshuOverride = null;   // 单窗口查询不沿用方案里的参数表
-		// 查询期（下拉里是最近 60 期）+ 历史分析期数
+		// 基准期 = 查询期选中项（默认最新开出那一期），历史分析只决定往前铺几块，不改变基准
 		int total = DrawStore.Rows.Count;
-		int baseFrom = Math.Max(0, total - 60);
-		int b = _period.SelectedIndex >= 0 ? Math.Min(total - 1, baseFrom + _period.SelectedIndex) : total - 1;
+		int b = SelectedBaseRow(DrawStore.Rows);
+		if (b < 0) b = LastDrawnRow(DrawStore.Rows);
 		if (b < 0) b = 0;
-		// 历史分析期数：默认 100、上限 100（超过就夹回 100）
-		int nTerms = _history.IsChecked ? ParseInt(_historyN.Text, 100) : 100;
-		if (nTerms < 1) nTerms = 1;
-		if (nTerms > 100) nTerms = 100;
-		int a = Math.Max(0, b - nTerms + 1);
+		RefreshBaseNote(DrawStore.Rows);
+		string baseLine = _baseNote != null ? _baseNote.Text : "";
+		// 不勾「历史分析」：只算基准这一期（Terms=1 → 一块结果）；
+		// 勾了才往前铺 N 块，期数默认 100、上限 100
+		int nTerms = 1;
+		if (_history.IsChecked)
+		{
+			nTerms = ParseInt(_historyN.Text, 100);
+			if (nTerms < 2) nTerms = 2;
+			if (nTerms > 100) nTerms = 100;
+		}
+		int a = nTerms <= 1 ? b : Math.Max(0, b - nTerms + 1);
 
 		// 原版功能清单里本版没做的，直接说明，不要用一个笼统按钮糊过去
 		int fi = _func.SelectedIndex;
@@ -871,7 +1208,7 @@ public class WorkbenchPage : ContentPage
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
-				ResultPanel.Set(_out, ResultFormat.Tidy(outp));
+				ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + outp));
 			}
 			catch (OperationCanceledException)
 			{
@@ -889,7 +1226,7 @@ public class WorkbenchPage : ContentPage
 		string textOut = TryTextFunc(funcPickerName, b);
 		if (textOut != null)
 		{
-			ResultPanel.Set(_out, ResultFormat.Tidy(textOut));
+			ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + textOut));
 			return;
 		}
 
@@ -946,7 +1283,7 @@ public class WorkbenchPage : ContentPage
 		}
 		try
 		{
-			ResultPanel.Set(_out, ResultFormat.Tidy(work.Result));
+			ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + work.Result));
 		}
 		catch (OperationCanceledException)
 		{
@@ -1076,6 +1413,14 @@ public class WorkbenchPage : ContentPage
 				+ ";阶段=" + (s_stageKind == 1 ? "连错" : "连准")
 				+ ";阶段期数=" + s_stageN
 				+ (_saveFormula.IsChecked ? ";保存公式" : "");
+			// 「历史分析」只有勾上才铺历史块（Terms 由 from/to 决定）；这里把模式也传给内核
+			if (_history.IsChecked)
+			{
+				int hn = ParseInt(_historyN.Text, 100);
+				if (hn < 2) hn = 2;
+				if (hn > 100) hn = 100;
+				pa += ";历史=" + hn;
+			}
 			if (_excludeSame.IsChecked) pa += ";排除=" + ParseInt(_excludeN.Text, 10);
 			if (_limitFind.IsChecked) pa += ";只要=" + ParseInt(_findN.Text, 200);
 		}

@@ -160,7 +160,7 @@ internal static class XyFanNames
 			case 7: return "取非最高位";
 			case 8: return "取非两头";
 			case 9: return "取定位";
-			case 10: return "取绝对同位";
+			case 10: return "取绝对定位";
 			case 11: return "取最低位(只一项)";
 			case 12: return "取最高位(只一项)";
 			case 13: return "取次数";

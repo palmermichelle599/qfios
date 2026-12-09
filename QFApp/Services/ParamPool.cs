@@ -3,13 +3,37 @@ using System.Collections.Generic;
 
 namespace QFApp.Services;
 
-/// <summary>参数池：按类分组，可自由勾选（对应原版「参数选择」）。</summary>
+/// <summary>
+/// 参数池：按逍遥「参数类型」分组，可自由勾选（对应原版「选择候选元素 / 选择公式查询参数」）。
+///
+/// 分组顺序与组内条目 = 源码 BaseData.cpp:59812 的 11 个基本参数类型表
+/// （SHUXINGDICK shuxingdickXyCsN，字段为 {名称, 个数, 起始下标}），
+/// 下标与 59793 的 PYINDEX pyindex81 一一对应，所以条目名直接取 MxyEngine.Names[起始..起始+个数-1]：
+///
+///   基本参数   9  0   平码一..平码六 特码数 总分数 上期数
+///   开奖日期   3  9   开奖年 开奖月 开奖日
+///   合尾参数   9  12  一合尾..六合尾 特合尾 总合尾 期合尾
+///   尾数参数   9  21  平一尾..平六尾 特码尾 总分尾 期数尾
+///   生肖参数   7  30  平一肖..平六肖 特码肖
+///   肖位参数   7  37  一肖位..六肖位 特肖位      （源码表里叫「排位生肖」，真机界面叫「肖位参数」）
+///   段码参数   7  44  平一段..平六段 特码段
+///   头数参数   7  51  平一头..平六头 特码头
+///   五行参数   7  58  一五行..六五行 特五行
+///   波色参数   7  65  平一波..平六波 特码波
+///   合数参数   9  72  平一合..平六合 特码合 总分合 期数合
+///
+/// 合计 81 个（= 源码 pyindex81 的 81 个基本参数），组数 11 类。
+/// 只调顺序/分组，不改任何参数下标映射：组内 ids 就是源码里的下标本身。
+/// </summary>
 public static class ParamPool
 {
 	public sealed class Group
 	{
 		public string Name;
+		/// <summary>该组的参数下标（= 源码 pyindex81 下标，不能改）。</summary>
 		public List<int> Ids = new List<int>();
+		/// <summary>该组参数的模数（属性类决定；用于界面「模数 N 至 M」条件）。</summary>
+		public int Mod;
 	}
 
 	public static readonly List<Group> Groups = new List<Group>();
@@ -18,86 +42,104 @@ public static class ParamPool
 	/// <summary>扩展池选中项：下标对应 XyAttr.AllNames（368 属性 + 108 参数）× 7 位置。</summary>
 	public static readonly HashSet<int> SelectedXy = new HashSet<int>();
 
+	/// <summary>「模数 N 至 M」区间条件，真机默认 5 至 13。</summary>
+	public static int ModMin = 5;
+	public static int ModMax = 13;
+
+	/// <summary>基础参数总个数（源码 81 个基本参数）。</summary>
+	public const int BaseCount = 81;
+
+	// 11 个参数类型：名称 / 个数 / 起始下标（BaseData.cpp:59812），模数按属性类补（见类注释）。
+	private static readonly string[] TypeNames =
+	{
+		"基本参数", "开奖日期", "合尾参数", "尾数参数", "生肖参数",
+		"肖位参数", "段码参数", "头数参数", "五行参数", "波色参数", "合数参数",
+	};
+
+	private static readonly int[] TypeCounts = { 9, 3, 9, 9, 7, 7, 7, 7, 7, 7, 9 };
+
+	// 模数：单特类49 / 单特类49 / 合尾类10 / 尾数类10 / 生肖类12 /
+	//       肖位类12 / 码段类7 / 头数类5 / 五行类5 / 波色类3 / 合数类13
+	private static readonly int[] TypeMods = { 49, 49, 10, 10, 12, 12, 7, 5, 5, 3, 13 };
+
 	static ParamPool()
 	{
-		Add("基本参数", "期数合", "期数尾", "期合尾", "总分合", "总分尾", "总合尾", "总分数", "上期数");
-		Add("合尾参数", "一合尾", "二合尾", "三合尾", "四合尾", "五合尾", "六合尾", "特合尾", "总合尾", "期合尾");
-		Add("尾数参数", "平一尾", "平二尾", "平三尾", "平四尾", "平五尾", "平六尾", "特码尾", "总分尾", "期数尾");
-		Add("生肖参数", "平一肖", "平二肖", "平三肖", "平四肖", "平五肖", "平六肖", "特码肖");
-		Add("头数参数", "平一头", "平二头", "平三头", "平四头", "平五头", "平六头", "特码头");
-		Add("波色参数", "平一波", "平二波", "平三波", "平四波", "平五波", "平六波", "特码波");
-		Add("五行参数", "一五行", "二五行", "三五行", "四五行", "五五行", "六五行", "特五行");
-		Add("号码参数", "平码一", "平码二", "平码三", "平码四", "平码五", "平码六", "特码数");
-		Add("段码参数", "平一段", "平二段", "平三段", "平四段", "平五段", "平六段", "特码段");
-		Add("肖位参数", "一肖位", "二肖位", "三肖位", "四肖位", "五肖位", "六肖位", "特肖位");
-		Add("合数参数", "平一合", "平二合", "平三合", "平四合", "平五合", "平六合", "特码合");
-		BuildPartitionGroups();
+		int start = 0;
+		for (int i = 0; i < TypeNames.Length; i++)
+		{
+			Group g = new Group();
+			g.Name = TypeNames[i];
+			g.Mod = TypeMods[i];
+			for (int k = 0; k < TypeCounts[i]; k++)
+			{
+				int id = start + k;
+				if (id < MxyEngine.Names.Length) g.Ids.Add(id);
+			}
+			if (g.Ids.Count > 0) Groups.Add(g);
+			start += TypeCounts[i];
+		}
+		// 自检：11 组、合计 81 个 —— 与源码 11 个参数类型 / pyindex81 完全一致，不一致就直接报出来。
+		if (Groups.Count != 11 || start != BaseCount)
+			throw new InvalidOperationException("参数类型分组不符：组数 " + Groups.Count + "，合计 " + start + "（应为 11 / 81）");
 		Reset();
 	}
 
-
-	private static readonly string[] POS = { "一", "二", "三", "四", "五", "六", "特" };
-
-	/// <summary>把「计算项定义」的 22 组 × 7 位置 加进可勾选池。</summary>
-	private static void BuildPartitionGroups()
-	{
-		for (int gi = 0; gi < PartitionData.Count; gi++)
-		{
-			Group g = new Group();
-			g.Name = PartitionData.Groups[gi] + "(扩展)";
-			for (int pi = 0; pi < 7; pi++)
-			{
-				int idx;
-				if (MxyEngine.TryIdx(PartitionData.Groups[gi] + "-" + POS[pi], out idx))
-				{
-					g.Ids.Add(idx);
-				}
-			}
-			if (g.Ids.Count > 0) Groups.Add(g);
-		}
-	}
-
-	private static void Add(string name, params string[] attrs)
-	{
-		Group g = new Group();
-		g.Name = name;
-		foreach (string a in attrs)
-		{
-			int idx;
-			if (MxyEngine.TryIdx(a, out idx))
-			{
-				g.Ids.Add(idx);
-			}
-		}
-		if (g.Ids.Count > 0)
-		{
-			Groups.Add(g);
-		}
-	}
-
 	/// <summary>
-	/// 默认勾选 —— 与桌面版 XY\参数选择\默认选择.csx 完全一致的 48 个（该文件里正好 48 个 1）：
-	///   平码一~六 / 特码数 / 总分数 / 上期数     0..8
-	///   合尾 一~期合尾 / 平一尾 平二尾          12..22
-	///   平三尾~期数尾 / 平一肖~特码肖          23..36
-	///   头数 平一~特码头                        51..57
-	///   波色 平一~特码波                        65..71
-	/// 之前按分组顺序凑前 48 个，会混进重复项（总合尾/期合尾在两组里都有）导致实际不满 48。
+	/// 默认勾选 —— 与桌面版 XY\参数选择\默认选择.csx 完全一致的 48 个（真机截图「6类,48个」）：
+	///   基本参数 9（0..8）、合尾参数 9（12..20）、尾数参数 9（21..29）、
+	///   生肖参数 7（30..36）、头数参数 7（51..57）、波色参数 7（65..71）
+	/// 此时「可组合」= C(48,2) = 1128，与真机一致。
 	/// </summary>
-	private static readonly int[] DefaultIds =
+	public static readonly int[] DefaultIds =
 	{
 		0, 1, 2, 3, 4, 5, 6, 7, 8,
-		12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
-		23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+		12, 13, 14, 15, 16, 17, 18, 19, 20,
+		21, 22, 23, 24, 25, 26, 27, 28, 29,
+		30, 31, 32, 33, 34, 35, 36,
 		51, 52, 53, 54, 55, 56, 57,
 		65, 66, 67, 68, 69, 70, 71
 	};
 
-	/// <summary>恢复默认：勾满原版的 48 个参数（和原版截图「已选 48 个」一致）。</summary>
+	/// <summary>恢复默认：勾满原版的 48 个参数（真机「6类,48个 · 可组合 1128 条公式」）。</summary>
 	public static void Reset()
 	{
 		Selected.Clear();
 		foreach (int id in DefaultIds) Selected.Add(id);
+	}
+
+	/// <summary>选择所有：勾满 11 类共 81 个（真机「11类,81个 · 可组合 3240 条公式」）。</summary>
+	public static void SelectAll()
+	{
+		foreach (Group g in Groups) foreach (int id in g.Ids) Selected.Add(id);
+	}
+
+	/// <summary>不选所有：清空基础池（扩展池由界面单独处理）。</summary>
+	public static void ClearAll()
+	{
+		Selected.Clear();
+	}
+
+	/// <summary>反选：在 11 类共 81 个参数上逐项取反（与真机「反选」一致）。</summary>
+	public static void Invert()
+	{
+		foreach (Group g in Groups)
+		{
+			foreach (int id in g.Ids)
+			{
+				if (Selected.Contains(id)) Selected.Remove(id);
+				else Selected.Add(id);
+			}
+		}
+	}
+
+	/// <summary>智能选择：把模数落在「模数 N 至 M」区间内的参数全选（默认 5..13）。</summary>
+	public static void SmartSelect()
+	{
+		foreach (Group g in Groups)
+		{
+			if (g.Mod < ModMin || g.Mod > ModMax) continue;
+			foreach (int id in g.Ids) Selected.Add(id);
+		}
 	}
 
 	public static int Count
@@ -105,22 +147,37 @@ public static class ParamPool
 		get { return Selected.Count; }
 	}
 
-	/// <summary>扩展池（XyAttr.AllNames）已选条数。</summary>
-	public static int CountXy
+	/// <summary>已选参数类型数（真机「已选参数:N类,M个」里的 N）。</summary>
+	public static int TypeCount
 	{
-		get { return SelectedXy.Count; }
+		get
+		{
+			int n = 0;
+			foreach (Group g in Groups)
+			{
+				foreach (int id in g.Ids)
+				{
+					if (Selected.Contains(id)) { n++; break; }
+				}
+			}
+			return n;
+		}
 	}
 
+	/// <summary>
+	/// 「可组合」公式数 = 选中参数两两组合 C(N,2)（与真机吻合：48 → 1128，81 → 3240）。
+	/// 注意：这不是三项组合；三项组合见 ComboCountFor(3) / BuildCombos(3)，留给计算引擎用。
+	/// </summary>
 	public static long ComboCount
 	{
 		get
 		{
 			long n = Selected.Count;
-			return n * (n - 1) * (n - 2) / 6;
+			return n * (n - 1) / 2;
 		}
 	}
 
-	/// <summary>按指定项数算组合数。</summary>
+	/// <summary>按指定项数算组合数（引擎用：k=3 即三项公式组合）。</summary>
 	public static long ComboCountFor(int k)
 	{
 		long n = Selected.Count;
@@ -131,6 +188,47 @@ public static class ParamPool
 			r = r * (n - i) / (i + 1);
 		}
 		return r;
+	}
+
+	/// <summary>扩展池（XyAttr.AllNames）已选条数。</summary>
+	public static int CountXy
+	{
+		get { return SelectedXy.Count; }
+	}
+
+	/// <summary>按参数下标找它所属的分组序号（找不到 -1）。</summary>
+	public static int GroupOf(int id)
+	{
+		for (int i = 0; i < Groups.Count; i++)
+		{
+			if (Groups[i].Ids.Contains(id)) return i;
+		}
+		return -1;
+	}
+
+	/// <summary>导出勾选：逗号分隔的下标文本（与原版 参数选择\*.csx 的位置对应）。</summary>
+	public static string ExportText()
+	{
+		List<int> ids = new List<int>(Selected);
+		ids.Sort();
+		return string.Join(",", ids.ToArray());
+	}
+
+	/// <summary>导入勾选：解析逗号/空白分隔的下标，越界项丢弃，返回实际导入个数。</summary>
+	public static int ImportText(string text)
+	{
+		if (text == null) return 0;
+		HashSet<int> set = new HashSet<int>();
+		foreach (string part in text.Split(new char[] { ',', ';', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+		{
+			int id;
+			if (!int.TryParse(part, out id)) continue;
+			if (id >= 0 && id < BaseCount) set.Add(id);
+		}
+		if (set.Count == 0) return 0;
+		Selected.Clear();
+		foreach (int id in set) Selected.Add(id);
+		return set.Count;
 	}
 
 	/// <summary>把勾选的参数按 k 项组合展开成公式。</summary>

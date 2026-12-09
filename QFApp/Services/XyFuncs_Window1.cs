@@ -758,6 +758,9 @@ internal static class W1Kit
 	public static int LastActCount;
 	public static string LastPoolSource = "";
 
+	/// <summary>最近一次 PoolFormulas 枚举的「数值项常数」档数（逍遥/区域 = 该类模-1；球模 = 48）。</summary>
+	public static int LastConstCount;
+
 	/// <summary>
 	/// 源码 CalXy1DataNew 35969-36036 的 nAutoPaichu：未勾「强制使用参数」时，
 	/// 按公式类把与本号码属性重复的参数列清零，再统计有效参数（nMinChaXunShuXing）。
@@ -814,18 +817,24 @@ internal static class W1Kit
 	}
 
 	/// <summary>候选公式：输入框里的公式，否则按参数池的项数组合枚举（同 CalXy1DataNew 的组合生成）。</summary>
-	public static IEnumerable<W1F> Formulas(W1D d)
+	public static IEnumerable<W1F> Formulas(W1D d, int mode)
 	{
 		if (d.Gongshi.Count > 0)
 		{
 			for (int i = 0; i < d.Gongshi.Count; i++) yield return d.Gongshi[i];
 			yield break;
 		}
-		foreach (W1F f in PoolFormulas(d)) yield return f;
+		foreach (W1F f in PoolFormulas(d, mode)) yield return f;
 	}
 
-	/// <summary>CalXy1DataNew 36102 的组合枚举（含取数值项时的常数循环）。顺序与原版一致。</summary>
-	public static IEnumerable<W1F> PoolFormulas(W1D d)
+	/// <summary>
+	/// CalXy1DataNew 36102 的组合枚举（含取数值项时的常数循环）。顺序与原版一致。
+	///
+	/// mode 决定两件事（规格：球模49 CalXy1DataM49）：
+	///   · 自动排除只属于逍遥（mode==0）：球模按「勾选元素全部参与组合」，nAutoPaichu 不执行；
+	///   · 数值项常数范围：逍遥/区域 = 该类模数-1；球模固定按 49 模，即 1..48。
+	/// </summary>
+	public static IEnumerable<W1F> PoolFormulas(W1D d, int mode)
 	{
 		List<int> act = new List<int>();
 		// .fan 里的「1024 字节查询参数表」（选择公式查询参数 动作码 0）优先：
@@ -853,10 +862,17 @@ internal static class W1Kit
 			src = "全量";
 			for (int i = 0; i < MxyEngine.Names.Length; i++) act.Add(i);
 		}
-		// 源码 35969 起：未勾「强制使用参数」时按公式类排除冗余属性列，再统计有效参数个数
-		if (!d.P.ForceCanshu) AutoExclude(act, d.P.Type);
+		// 源码 35969 起：未勾「强制使用参数」时按公式类排除冗余属性列，再统计有效参数个数。
+		// 三种口径的规格分别是：
+		//   逍遥 CalXy1DataNew       —— 自动排除（nAutoPaichu）
+		//   区域 CalXy1DataDawei     —— 自动排除同类元素
+		//   球模 CalXy1DataM49       —— **不自动排除**，勾选元素全部参与组合
+		// 所以只有球模跳过 AutoExclude；极限（JiXian）共用这套枚举，口径随之统一。
+		bool doExclude = (mode != W1Run.M49) && !d.P.ForceCanshu;
+		if (doExclude) AutoExclude(act, d.P.Type);
 		LastActCount = act.Count;
-		LastPoolSource = src + (d.P.ForceCanshu ? "" : "·排除后");
+		LastPoolSource = src + (d.P.ForceCanshu ? ""
+			: (mode == W1Run.M49 ? "·球模不排除" : (mode == W1Run.DAI ? "·区域排除后" : "·排除后")));
 		int k = d.P.Terms;
 		if (k < 1) k = 1;
 		if (k > act.Count) k = act.Count;
@@ -881,17 +897,20 @@ internal static class W1Kit
 		bool constInner = ord == "cin";
 
 		List<int> consts = new List<int>();
-		if (d.P.UseNumber)
 		{
+			// 数值项常数的模数：球模固定按 49（1..48，模数 49-1）；其余按公式类模数（1..模-1）。
 			int mod = XyClassValue.ModOf(d.P.Type);
 			if (mod <= 0) mod = d.Mod;
-			for (int c = 1; c < mod; c++) consts.Add(c);
-		}
-		else
-		{
-			int mod = XyClassValue.ModOf(d.P.Type);
-			if (mod <= 0) mod = d.Mod;
-			consts.Add(d.P.Number % mod);
+			if (mode == W1Run.M49) mod = 49;
+			if (d.P.UseNumber)
+			{
+				for (int c = 1; c < mod; c++) consts.Add(c);
+			}
+			else
+			{
+				consts.Add(d.P.Number % mod);
+			}
+			LastConstCount = d.P.UseNumber ? consts.Count : 1;
 		}
 
 		long guard = 0;
@@ -1015,7 +1034,7 @@ internal static class W1Kit
 		HashSet<string> same = new HashSet<string>();
 		bool diag = Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1";
 		System.Diagnostics.Stopwatch sw = diag ? System.Diagnostics.Stopwatch.StartNew() : null;
-		foreach (W1F f in Formulas(d))
+		foreach (W1F f in Formulas(d, W1Run.DAI))
 		{
 			if (r.Valid >= cap) break;
 			if (!W1Engine.Judge(d, f, pos, W1Run.DAI)) continue;
@@ -1644,7 +1663,7 @@ internal static class W1Run
 		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 0;
 
 		int __cand = 0, __pass = 0, __shown = 0;
-		foreach (W1F f in W1Kit.Formulas(d))
+		foreach (W1F f in W1Kit.Formulas(d, mode))
 		{
 			__cand++;
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1" && __cand <= 5)
@@ -1943,7 +1962,7 @@ internal static class W1Run
 	private static bool AnyValid(W1D d, int pos, int mode, int cap)
 	{
 		int n = 0;
-		foreach (W1F f in W1Kit.Formulas(d))
+		foreach (W1F f in W1Kit.Formulas(d, mode))
 		{
 			if (cap > 0 && n >= cap) break;
 			n++;

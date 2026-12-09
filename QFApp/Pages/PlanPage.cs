@@ -65,16 +65,12 @@ public class PlanPage : ContentPage
 	private XyFanScheme _tree;
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private static readonly Color WarnColor = Color.FromArgb("#B26A00");
-	// 流程树格式（照逍遥原版截图）：
-	//   [-]-■ 方案名称：…        根（方案名称）
-	//   [-]-● 类.动作            有子步骤的节点
-	//   ├-类.动作                叶子（叶子不加 [-]-）
-	// 缩进：每层固定 +2 空格（子步骤在父步骤右边两个字符），一眼看出父子关系。
-	// 注意：别用 ⊟（U+229F）—— iOS 中文字体没有这个字形，真机上显示成「日」；
-	// 用 ASCII 拼一个方框减号 [-]，任何字体都有。
-	private const string TreeNodeMark = "[-]-";
-	private const int TreeIndentFirst = 2;   // 第 1 层（根步骤）缩进
-	private const int TreeIndentStep = 2;    // 每深一层多缩进的空格
+	// 流程树（方案文本窗口）：所有文本、层级、方框都由 XyStepTree（照 FanganXy.cpp /
+	// BaseData.cpp 逐条移植）算出来，这里只负责摆到界面上。
+	//   源控件是 Dth742.rc:792 的 SysTreeView32（TVS_HASBUTTONS|TVS_HASLINES|TVS_LINESATROOT），
+	//   方框和 ├ └ │ 连接线是**系统画的**，项文本里一个缩进空格都没有。
+	//   这里用「一级 = 一个全角宽」补缩进，方框用 ASCII 的 [-]
+	//   （⊟ U+229F 在 iOS 中文字体里缺字形，真机会显示成「日」）。
 	private Border _listBox;
 	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
@@ -442,25 +438,23 @@ public class PlanPage : ContentPage
 				int from = Math.Max(0, rows.Count - 60);
 				for (int i = from; i < rows.Count; i++)
 				{
+					if (!IsDrawnRow(rows[i])) continue;   // 只列「已开出」的期，基准不带未来期
 					_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 				}
-				// 默认选「下一期」（最新已开奖+1）= 预测期，和电脑/安卓一致
-				if (_opPeriod.Items.Count > 0)
+				if (_opPeriod.Items.Count == 0) return;
+				// 期次不跨会话记忆：默认最新开出一期（预测期 = 它 +1）；用户本次手动选别的期才按他选的
+				_opPeriod.SelectedIndex = _opPeriod.Items.Count - 1;
+				try
 				{
-					// 期次标签形如 2026年337期 或 2026337：提取末尾数字 +1 作为预测期
-					string lastPeriod = _opPeriod.Items[_opPeriod.Items.Count - 1];
-					System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(lastPeriod, "(\\d+)(?!.*\\d)");
-					int lastNo;
-					if (mm.Success && int.TryParse(mm.Value, out lastNo))
+					if (Microsoft.Maui.Storage.Preferences.ContainsKey(PrefPeriod))
 					{
-						string nextLabel = lastPeriod.Substring(0, mm.Index) + (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0') + lastPeriod.Substring(mm.Index + mm.Length);
-						if (!_opPeriod.Items.Contains(nextLabel)) _opPeriod.Items.Add(nextLabel);
+						Microsoft.Maui.Storage.Preferences.Remove(PrefPeriod);
+						_result.Text = "上次选的期次已不可用，已回到最新一期。";
 					}
 				}
-				// 上次选过的期次还在列表里就恢复它；被新开奖挤出 60 期窗口才退回默认的「下一期」
-				string savedPeriod = PrefText(PrefPeriod, "");
-				int savedIdx = savedPeriod.Length > 0 ? _opPeriod.Items.IndexOf(savedPeriod) : -1;
-				_opPeriod.SelectedIndex = savedIdx >= 0 ? savedIdx : _opPeriod.Items.Count - 1;
+				catch
+				{
+				}
 			}
 		}
 		finally
@@ -473,6 +467,56 @@ public class PlanPage : ContentPage
 	{
 		HideStepMenuPopup();
 		base.OnDisappearing();
+	}
+
+	/// <summary>这一行是不是「已开出」：至少有一个号码有值才算（未来的期不能当基准）。</summary>
+	private static bool IsDrawnRow(Draw d)
+	{
+		if (d == null || d.Balls == null || d.Balls.Length < 7) return false;
+		for (int i = 0; i < d.Balls.Length; i++)
+		{
+			if (d.Balls[i] >= 1) return true;
+		}
+		return false;
+	}
+
+	private static int LastDrawnRowIndex(List<Draw> rows)
+	{
+		if (rows == null || rows.Count == 0) return -1;
+		for (int i = rows.Count - 1; i >= 0; i--)
+		{
+			if (IsDrawnRow(rows[i])) return i;
+		}
+		return rows.Count - 1;
+	}
+
+	/// <summary>方案运算「期次」选中项 → 行下标；对不上就回最新开出一期。</summary>
+	private int SelectedOpBaseRow(int total)
+	{
+		List<Draw> rows = DrawStore.Rows;
+		if (rows == null || rows.Count == 0) return -1;
+		int idx = _opPeriod.SelectedIndex;
+		if (idx >= 0 && idx < _opPeriod.Items.Count)
+		{
+			string sel = (_opPeriod.Items[idx] ?? "").Trim();
+			for (int i = rows.Count - 1; i >= 0; i--)
+			{
+				if (!IsDrawnRow(rows[i])) continue;
+				string key = rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期";
+				if (key == sel) return i;
+			}
+		}
+		return LastDrawnRowIndex(rows);
+	}
+
+	/// <summary>基准 2026-342（最新开出）→ 算 343 期。</summary>
+	private static string BaseLineOf(List<Draw> rows, int row)
+	{
+		if (rows == null || row < 0 || row >= rows.Count) return "";
+		Draw d = rows[row];
+		string cur = d.Date.Substring(0, 4) + "-" + DrawText.Period(d);
+		string next = d.Date.Substring(0, 4) + "-" + DrawText.NextPeriod(d);
+		return "基准 " + cur + (row == LastDrawnRowIndex(rows) ? "（最新开出）" : "（手动选择）") + " → 算 " + next + " 期";
 	}
 
 	private static string PrefText(string key, string def)
@@ -543,11 +587,7 @@ public class PlanPage : ContentPage
 		_opCalc.SelectedIndexChanged += delegate { if (_opCalc.SelectedIndex >= 0) SavePref(PrefCalc, _opCalc.SelectedIndex); };
 		_dTiqu.SelectedIndexChanged += delegate { if (_dTiqu.SelectedIndex >= 0) SavePref(PrefTiqu, _dTiqu.SelectedIndex); };
 		_opDetail.CheckedChanged += delegate { SavePref(PrefDetail, _opDetail.IsChecked); };
-		_opPeriod.SelectedIndexChanged += delegate
-		{
-			if (_opPeriod.SelectedIndex >= 0 && _opPeriod.SelectedIndex < _opPeriod.Items.Count)
-				SavePref(PrefPeriod, _opPeriod.Items[_opPeriod.SelectedIndex] ?? "");
-		};
+		// 期次故意不做跨会话记忆（否则旧期次会把基准期带回老日期）
 	}
 
 	/// <summary>从「文件」页点某个 .fan 进来：直接载入并切到「运算」页签。</summary>
@@ -1737,21 +1777,37 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>
-	/// 按原版格式把步骤树写进文本框：父步骤下一层缩 2 格，
-	/// 每行「类.动作 〖提取方式〗 上交父步骤 / 存暂存器N」，和有详细参数的标记。
+	/// XyFanStep → XyStepTree.StepView：源码 GetText(314) 先按 m_iPosCanshu / m_iPosPathfile /
+	/// m_iPosXySetValue 把参数取出来，再交给 GetTiaojianText 拼文本。
 	/// </summary>
-	private static void AppendTreeText(StringBuilder sb, XyFanStep s, int d, Dictionary<int, int> dep, XyFanScheme sc)
+	private static XyStepTree.StepView StepViewOf(XyFanScheme sc, XyFanStep fs)
 	{
-		if (s == null || d > 40) return;
-		dep[s.Index] = d;
-		sb.Append(d == 0 ? "├ " : new string(' ', d * 2) + "└ ")
-		  .Append(s.ClassName).Append('.').Append(StepActionText(sc, s, null));
-		if (s.ResultMake > 0) sb.Append(" 〖").Append(XyFanNames.ResultMakeName(s.ResultMake)).Append('〗');
-		sb.Append(s.ResultSaveTo > 0 ? (" 存暂存器" + s.ResultSaveTo) : " 上交父步骤");
-		if (s.HasXiangxi != 0) sb.Append(" (有详细参数)");
-		sb.Append('\n');
-		AppendTreeText(sb, s.LChild, d + 1, dep, sc);
-		AppendTreeText(sb, s.RChild, d, dep, sc);
+		XyStepTree.StepView v = new XyStepTree.StepView();
+		v.Window = fs.Window;
+		v.WorkType = fs.WorkType;
+		v.WorkHelp1 = fs.WorkHelp1;
+		v.WorkHelp2 = fs.WorkHelp2;
+		v.ResultMake = fs.ResultMake;
+		v.ResultSaveTo = fs.ResultSaveTo;
+		v.HasXiangxi = fs.HasXiangxi;
+		v.ValidStep = fs.ValidStep;
+		v.TextParam = StepTextOf(sc, fs);
+		v.PickCount = CountPickedParams(sc, fs);
+		v.QuZhuiduo = fs.QuZhuiduo != 0;
+		v.QuZhuishao = fs.QuZhuishao != 0;
+		v.QuZhongjian = fs.QuZhongjian != 0;
+		v.SheZhuiduo = fs.SheZhuiduo != 0;
+		v.SheZhuishao = fs.SheZhuishao != 0;
+		v.SheZhongjian = fs.SheZhongjian != 0;
+		v.QuZhuiduoN = fs.QuZhuiduoWeishu;
+		v.QuZhuishaoN = fs.QuZhuishaoWeishu;
+		v.QuZhongjianS = fs.QuZhongjianStart;
+		v.QuZhongjianE = fs.QuZhongjianEnd;
+		v.SheZhuiduoN = fs.SheZhuiduoWeishu;
+		v.SheZhuishaoN = fs.SheZhuishaoWeishu;
+		v.SheZhongjianS = fs.SheZhongjianStart;
+		v.SheZhongjianE = fs.SheZhongjianEnd;
+		return v;
 	}
 
 	private bool _flowHasInvalid;
@@ -2644,28 +2700,16 @@ public class PlanPage : ContentPage
 			_current = FanFile.Load(data);
 			_currentPath = path;
 
-			// 步骤树：照原版「- 公式查询类.查询 // 直送数据中心 上交给父步骤」
-			// 照原版：先「方案名称：xxx」，再按父子层级缩进展开（父步骤下一层缩 2 格）
-			StringBuilder sb = new StringBuilder();
-			sb.Append("方案名称：").Append(System.IO.Path.GetFileNameWithoutExtension(path)).Append('\n');
-
+			// 步骤树：照 FanganXy.cpp:1072 ShowTermTreeText / :203 ShowTermItem / :352 ShowSubTermItem 重建：
+			//   根项「■方案名称: 文件名」是标题，根步骤 m_root 挂在它下面，
+			//   再按「左孩子 = 子步骤、右兄弟 = 同级」深度优先展开（顺序=源码 InsertItem 的顺序）。
 			List<FanFile.Step> steps = _current.Steps;
-			Dictionary<int, int> dep = new Dictionary<int, int>();
 			XyFanScheme tree = XyFanScheme.LoadBytes(data);
 			_tree = tree;
-			if (tree != null && tree.Root != null)
-			{
-				AppendTreeText(sb, tree.Root, 0, dep, tree);
-			}
-			else
-			{
-				for (int i = 0; i < steps.Count; i++)
-				{
-					dep[i] = 0;
-					sb.Append("├ ").Append(steps[i].ClassName).Append('.').Append(StepActionText(null, null, steps[i])).Append('\n');
-				}
-			}
-			_flow.Text = sb.ToString();
+
+			// 1) 树结点等逐步骤校验完再建（源码 JudgeCanshuValid 会把 m_bValidStep 重算成 0/2，
+			//    显示用的 Ｘ/？ 标记跟着重算结果走，而不是 .fan 里存的旧值）
+
 			_flow.HorizontalOptions = LayoutOptions.Fill;
 			_flow.VerticalOptions = LayoutOptions.Start;
 			_flow.HorizontalTextAlignment = TextAlignment.Start;
@@ -2703,24 +2747,65 @@ public class PlanPage : ContentPage
 			}
 			_flowHasInvalid = badSteps > 0;
 
-			string headText = TreeNodeMark + "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path);
-			// 全部有效时标题就是原版那一行；有无效/未校验才在后面补说明
-			if (badSteps > 0 || gapSteps > 0)
+			// 2) 建树结点（先序 = Flat 顺序），项文本按 BaseData.cpp:38096 GetTiaojianText 拼。
+			//    Ｘ/？ 跟着重算后的有效性走（源码 JudgeCanshuValid 会把 m_bValidStep 改成 0/2，
+			//    .fan 里存的那份会被覆盖）。
+			XyStepTree.Node rootNode = null;
+			if (tree != null && tree.Root != null)
 			{
-				headText += "（";
-				if (badSteps > 0) headText += "无效：" + badSteps + " 个步骤无效";
-				if (badSteps > 0 && gapSteps > 0) headText += "，";
-				if (gapSteps > 0) headText += gapSteps + " 个步骤未校验";
-				headText += "）";
+				Dictionary<int, StepCheckState> stateOf = new Dictionary<int, StepCheckState>();
+				for (int i = 0; i < _stepChecks.Count; i++) stateOf[i] = _stepChecks[i].State;
+				System.Func<XyFanStep, XyStepTree.Node> make = null;
+				make = delegate(XyFanStep fs)
+				{
+					if (fs == null) return null;
+					XyStepTree.StepView v = StepViewOf(tree, fs);
+					StepCheckState state;
+					if (stateOf.TryGetValue(fs.Index, out state))
+						v.ValidStep = state == StepCheckState.Invalid ? 0 : (state == StepCheckState.Unchecked ? 1 : 2);
+					XyStepTree.Node n = new XyStepTree.Node();
+					n.Index = fs.Index;
+					n.Text = XyStepTree.Text(v);
+					n.LChild = make(fs.LChild);
+					n.RChild = make(fs.RChild);
+					return n;
+				};
+				rootNode = make(tree.Root);
 			}
+			List<XyStepTree.Node> nodeRows = XyStepTree.Flatten(rootNode);
+			Dictionary<int, XyStepTree.Node> nodeOf = new Dictionary<int, XyStepTree.Node>();
+			foreach (XyStepTree.Node n in nodeRows) nodeOf[n.Index] = n;
+			// 纯文本版（_flow 标签 / 复制提示用；界面上那棵树逐行走 nodeOf）
+			StringBuilder sb = new StringBuilder();
+			sb.Append(XyStepTree.RootText(path, badSteps > 0)).Append('\n');
+			foreach (XyStepTree.Node n in nodeRows)
+				sb.Append(XyStepTree.Prefix(n)).Append(n.Text).Append('\n');
+			_flow.Text = sb.ToString();
+
+			string headText = XyStepTree.RootPrefix + XyStepTree.RootText(path, badSteps > 0);
 			_flowList.Children.Add(new Label
 			{
 				Text = headText,
 				FontSize = 14,
 				TextColor = badSteps > 0 ? Colors.Red : TitleColor,
 				FontAttributes = FontAttributes.Bold,
-				Margin = new Thickness(2, 0, 2, 6)
+				Margin = new Thickness(2, 0, 2, 2)
 			});
+			// 原版只有「 (无效)」两个字，具体哪几步为什么不行放到下面这行小字（信息页有完整清单）
+			if (badSteps > 0 || gapSteps > 0)
+			{
+				string noteText = "";
+				if (badSteps > 0) noteText += badSteps + " 个步骤无效";
+				if (badSteps > 0 && gapSteps > 0) noteText += "、";
+				if (gapSteps > 0) noteText += gapSteps + " 个步骤未校验（要看运行时窗口数据）";
+				_flowList.Children.Add(new Label
+				{
+					Text = "（" + noteText + "，原因见「信息」页）",
+					FontSize = 11,
+					TextColor = SubColor,
+					Margin = new Thickness(2, 0, 2, 4)
+				});
+			}
 			for (int i = 0; i < steps.Count; i++)
 			{
 				FanFile.Step st = steps[i];
@@ -2728,55 +2813,23 @@ public class PlanPage : ContentPage
 				StepCheckResult cr = i < _stepChecks.Count ? _stepChecks[i] : null;
 				bool stepInvalid = cr != null && cr.State == StepCheckState.Invalid;
 				bool stepUnchecked = cr != null && cr.State == StepCheckState.Unchecked;
-				// 照逍遥原版「方案流程」的格式（⊟ 在 iOS 上缺字形，用 ASCII 的 [-]- 代替）：
-				//   [-]-■ 方案名称：xxx                              第 0 层
-				//     [-]-● 类.动作 参数明细  // 提取方式 上交方式    有子步骤的节点
-				//       ├-类.动作 参数明细  (有详细参数)               叶子
-				// 缩进：每层固定 +2 空格，子步骤落在父步骤右边两个字符，一眼看出父子关系
-				int d0;
-				if (!dep.TryGetValue(i, out d0)) d0 = 0;
-				bool hasChild = false;
-				int dNext = -1;
-				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext) && dNext > d0) hasChild = true;
-				XyFanStep fsLine = (tree != null && i < tree.Flat.Count) ? tree.Flat[i] : null;
-				string indent = new string(' ', TreeIndentFirst + d0 * TreeIndentStep);
-				string connector = hasChild ? TreeNodeMark + "● " : "├-";
-				// ✗/？跟在连接符后面，不破坏树形；完整原因仍附在行尾和信息页
-				string mark = stepInvalid ? "✗ " : (stepUnchecked ? "? " : "");
-				// 动作名：模板里的数字已经填在文字里（如「数字循环 从4开始到35结束共32次」）
-				string action = ActionText(i);
-				int winNo = fsLine != null ? fsLine.Window : (st != null ? st.Sub : -1);
-				int actNo = fsLine != null ? fsLine.WorkType : (st != null ? st.Act : -1);
-				int h1 = fsLine != null ? fsLine.WorkHelp1
-					: (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
-				// 设置球序：模板里写死「大小序」，原版显示这一步实际设的球序（m_nWorkHelp1：0 落球序 / 1 大小序）
-				if (winNo == 1 && actNo == 20)
-					action = "设置球序 " + (h1 == 0 ? "落球序" : "大小序");
-				// 参数明细：模板里没写数字的动作才补（基本操作/设置类）；模板带 %d 的不重复
-				string detail = FlowParamDetail(fsLine, st);
-				// 参数表勾了几个（原版「选择公式查询参数 共44个」）
-				int pickCount = -1;
-				try { pickCount = CountPickedParams(tree, fsLine); } catch { }
-				string pcount = pickCount > 0 ? (" 共" + pickCount + "个") : "";
-				// 行尾注释：提取方式 + 上交方式（原版「// 取结果综合 上交给父步骤」）
-				string note = StepFlowNote(fsLine, st);
-				string verdict = stepInvalid ? "（无效）" : (stepUnchecked ? "（未校验）" : "");
-				bool xiangxi = fsLine != null ? fsLine.HasXiangxi != 0
-					: (st != null && st.Params != null && st.Params.Length > 4 && (st.Params[4] & 0xFF) != 0);
-				string line = indent + connector + mark + st.ClassName + "." + action + detail + pcount
-					+ (!hasChild && xiangxi ? "  (有详细参数)" : "") + verdict;
-				// 第一处原因直接写在行尾，完整原因在信息页「校验明细」和「详细设置」里
-				string vnote = "";
-				if (cr != null)
+				// 一行 = 树前缀（XyStepTree.Prefix：祖先竖线 + ├/└ + 方框）+ 项文本（XyStepTree.Text）。
+				// 项文本本身完全没有缩进：源码里那棵树是 SysTreeView32 自己画的。
+				XyStepTree.Node node;
+				string line;
+				if (nodeOf.TryGetValue(i, out node) && node != null)
 				{
-					if (stepInvalid && cr.Why.Count > 0) vnote = "  // " + cr.Why[0];
-					else if (stepUnchecked && cr.Gaps.Count > 0) vnote = "  // 未校验：" + cr.Gaps[0];
-					else if (!stepInvalid && !stepUnchecked && cr.Notes.Count > 0) vnote = "  // " + cr.Notes[0];
+					line = XyStepTree.Prefix(node) + node.Text;
+				}
+				else
+				{
+					// 树结构读不出来（不是 .fan / 文件坏了）：退化成平铺，不带层级
+					line = "   " + st.ClassName + "." + ActionText(i);
 				}
 				Label lb = new Label
 				{
-					Text = line + (note.Length > 0 ? ("  // " + note) : "") + vnote,
-					FontSize = d0 == 0 ? 14 : 13,
+					Text = line,
+					FontSize = 13,
 					TextColor = stepInvalid ? Colors.Red : (stepUnchecked ? WarnColor : TitleColor),
 					LineBreakMode = LineBreakMode.WordWrap
 				};
@@ -2835,6 +2888,7 @@ public class PlanPage : ContentPage
 
 		Stopwatch sw = Stopwatch.StartNew();
 		string outp = "";
+		string baseLine = "";
 		try
 		{
 			if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
@@ -2846,6 +2900,10 @@ public class PlanPage : ContentPage
 			if (terms > 100) terms = 100;   // 历史/连算期数统一上限 100 期
 
 			int total = DrawStore.Rows.Count;
+			// 基准期 = 期次选中项（默认最新开出一期）；只影响基准，连算期数照旧
+			int baseRow = SelectedOpBaseRow(total);
+			if (baseRow < 0) baseRow = Math.Max(0, total - 1);
+			baseLine = BaseLineOf(DrawStore.Rows, baseRow);
 			List<XyVerify.Row> rows = new List<XyVerify.Row>(total);
 			foreach (Draw d in DrawStore.Rows)
 			{
@@ -2859,7 +2917,7 @@ public class PlanPage : ContentPage
 			{
 				Input = _currentPath ?? "",
 				Rows = rows,
-				EndIndex = Math.Max(0, total - 1),
+				EndIndex = Math.Max(0, baseRow),
 				Terms = terms,
 				Dir = _opDir.SelectedIndex <= 0 ? 6 : _opDir.SelectedIndex - 1,
 				ParamAText = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""),
@@ -2895,53 +2953,9 @@ public class PlanPage : ContentPage
 		{
 			outp = "[注意] 方案含无效步骤（见「管理」页 ✗），按原版规则整个方案无效，以下结果仅供参考。\n" + outp;
 		}
-		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + ResultFormat.Tidy(outp));
+		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + "\n") + ResultFormat.Tidy(outp));
 	}
 
-	/// <summary>动作名后面补的参数明细（原版「加减公式项数 1项」「数字循环 从4开始到35结束共32次」）：
-	/// 模板里带 %d 的动作，数字已经写在动作名里，这里不重复；只有模板没写数字的动作
-	/// （基本操作/设置类）才补 h1 / h2。0 不写。</summary>
-	private static string FlowParamDetail(XyFanStep fs, FanFile.Step st)
-	{
-		int win = fs != null ? fs.Window : (st != null ? st.Sub : -1);
-		int act = fs != null ? fs.WorkType : (st != null ? st.Act : -1);
-		if (win == 1 && act == 20) return "";   // 设置球序：动作名里已经写了「落球序/大小序」
-		string tpl = fs != null ? fs.ActionName : (st != null ? st.ActionName : "");
-		if (HasNumberPlaceholder(tpl)) return "";
-		int h1 = fs != null ? fs.WorkHelp1
-			: (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
-		int h2 = fs != null ? fs.WorkHelp2
-			: (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
-		StringBuilder sb = new StringBuilder();
-		if (h1 != 0) sb.Append(' ').Append(h1);
-		if (h2 != 0) sb.Append(' ').Append(h2);
-		return sb.ToString();
-	}
-
-	/// <summary>模板里有没有 %d/%i/%u 这种数字占位符（「%号」「%s」不算）。</summary>
-	private static bool HasNumberPlaceholder(string tpl)
-	{
-		if (string.IsNullOrEmpty(tpl)) return false;
-		for (int i = 0; i < tpl.Length; i++)
-		{
-			if (tpl[i] != '%') continue;
-			int j = i + 1;
-			while (j < tpl.Length && tpl[j] >= '0' && tpl[j] <= '9') j++;
-			if (j < tpl.Length && (tpl[j] == 'd' || tpl[j] == 'i' || tpl[j] == 'u')) return true;
-		}
-		return false;
-	}
-
-	/// <summary>行尾注释：提取方式 + 上交方式（原版「// 取结果综合 上交给父步骤」）。
-	/// 两个字段都是 0 的纯设置步骤不写注释（和原版一致）。</summary>
-	private static string StepFlowNote(XyFanStep fs, FanFile.Step st)
-	{
-		int rm = fs != null ? fs.ResultMake : (st != null && st.Params != null && st.Params.Length > 2 ? st.Params[2] : 0);
-		int save = fs != null ? fs.ResultSaveTo : (st != null && st.Params != null && st.Params.Length > 3 ? st.Params[3] : 0);
-		string saveText = save > 0 ? ("存暂存器" + save) : "上交给父步骤";
-		if (rm > 0) return XyFanNames.ResultMakeName(rm) + " " + saveText;
-		return save > 0 ? saveText : "";
-	}
 
 	// ---------------------------------------------------------------- 步骤弹出菜单（行旁小菜单）
 	/// <summary>菜单项顺序照逍遥原版截图；「查看查询参数表」保留在最后（原 ⋮ 菜单里的功能不丢）。</summary>
