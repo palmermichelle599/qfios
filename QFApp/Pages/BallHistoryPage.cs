@@ -21,6 +21,12 @@ public class BallHistoryPage : ContentPage
 	private readonly int _ball;
 	private int _cap = 60;   // 每次最多列多少期；点「显示完整历史」后放开
 
+	// 顶部「列出全部期」开关的记忆：键名固定，默认关（与原默认值一致）
+	private const string ShowAllKey = "ballhist_show_all";
+	private readonly Switch _allSwitch;
+	private Action _rebuild;          // 重建列表（开关变化时用）
+	private bool _restoringPrefs;     // 正在按记忆恢复开关，期间不写 Preferences
+
 	public BallHistoryPage(int ball)
 	{
 		_ball = ball;
@@ -68,8 +74,9 @@ public class BallHistoryPage : ContentPage
 		root.Children.Add(hint);
 
 		HorizontalStackLayout swRow = new HorizontalStackLayout { Spacing = 6 };
-		Switch allSwitch = new Switch { IsToggled = false, VerticalOptions = LayoutOptions.Center };
-		swRow.Children.Add(allSwitch);
+		// 先读记忆再挂事件：构造时恢复 IsToggled 不会触发保存
+		_allSwitch = new Switch { IsToggled = ReadShowAllPref(), VerticalOptions = LayoutOptions.Center };
+		swRow.Children.Add(_allSwitch);
 		swRow.Children.Add(new Label
 		{
 			Text = "列出全部期（没出过的也显示）",
@@ -102,7 +109,7 @@ public class BallHistoryPage : ContentPage
 				list.Children.Clear();
 				if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
 				List<Draw> rows = DrawStore.Rows;
-				bool showAll = allSwitch.IsToggled;
+				bool showAll = _allSwitch.IsToggled;
 				int shown = 0;
 				int scanned = 0;
 				bool specialOnly = false;
@@ -129,7 +136,10 @@ public class BallHistoryPage : ContentPage
 				list.Children.Add(new Label { Text = "读取失败：" + ex.Message, FontSize = 12, TextColor = SubColor });
 			}
 		};
-		allSwitch.Toggled += delegate { rebuild(); };
+		_rebuild = rebuild;
+		// 构造时已按记忆设过 IsToggled，这里才挂事件；
+		// 用户拨动 -> 立即写 Preferences，再重建列表
+		_allSwitch.Toggled += OnShowAllToggled;
 		more.Clicked += delegate
 		{
 			_cap = int.MaxValue;
@@ -140,6 +150,36 @@ public class BallHistoryPage : ContentPage
 		rebuild();
 
 		Content = new ScrollView { Content = root };
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		// 回到页面时再校准一次记忆值；恢复期间不写 Preferences（见 OnShowAllToggled 的标志位）
+		RestoreShowAllPref();
+	}
+
+	private static bool ReadShowAllPref()
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(ShowAllKey, false); }
+		catch { return false; }
+	}
+
+	private void RestoreShowAllPref()
+	{
+		bool saved = ReadShowAllPref();
+		if (_allSwitch == null || _allSwitch.IsToggled == saved) return;
+		_restoringPrefs = true;
+		try { _allSwitch.IsToggled = saved; }
+		finally { _restoringPrefs = false; }
+		if (_rebuild != null) _rebuild();
+	}
+
+	private void OnShowAllToggled(object sender, ToggledEventArgs e)
+	{
+		if (_restoringPrefs) return;   // 恢复记忆时赋值也会触发 Toggled，不能当作用户操作再存一次
+		try { Microsoft.Maui.Storage.Preferences.Set(ShowAllKey, e.Value); } catch { }
+		if (_rebuild != null) _rebuild();
 	}
 
 	private View BuildRow(Draw d, int[] balls, int pos, int ball, string typeName, bool has)

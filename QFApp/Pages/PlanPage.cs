@@ -65,11 +65,14 @@ public class PlanPage : ContentPage
 	private XyFanScheme _tree;
 	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private static readonly Color WarnColor = Color.FromArgb("#B26A00");
-	// 流程树连接线：竖向虚线 ┆(U+2506)，横向用短横拼虚线。
-	// 横向没用 ┄(U+2504)/╌(U+256C) 是刻意的兜底：这类冷门制表字形在 iOS 某些字体里会变成方块，
-	// 短横任何字体都有；真机上看起来仍是虚线。想换回 ┄/╌ 只改这两个常量。
-	private const string FlowVDash = "┆ ";
-	private const string FlowHDash = "- -";
+	// 流程树格式（照逍遥原版截图）：
+	//   [⊟]-■ 方案名称：…       根（方案名称）
+	//   [⊟]-● 类.动作(参数..)    有子步骤的节点
+	//   |--类.动作(参数..)       叶子
+	// 缩进：第 1 层 3 空格，之后每层 +5（正好落在上一层「[⊟]-●」的右边，形成原图那种阶梯）
+	private const string TreeNodeMark = "[⊟]-";
+	private const int TreeIndentFirst = 3;
+	private const int TreeIndentStep = 5;
 	private Border _listBox;
 	private int _sel = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
@@ -86,6 +89,29 @@ public class PlanPage : ContentPage
 	private IDispatcherTimer _progTimer;
 	private bool _running;
 	private System.Threading.CancellationTokenSource _cts;
+
+	// ---------------------------------------------------------------- 设置记忆
+	// 只记「用户看得见、下次还想沿用」的选项（键统一 plan_ui_ 前缀），
+	// 不记选中的步骤索引、剪贴板这类内部状态。
+	private const string UiPrefPrefix = "plan_ui_";
+	private const string PrefPeriod = UiPrefPrefix + "period";     // 期次（存标签文本，如 2026年342期）
+	private const string PrefRounds = UiPrefPrefix + "rounds";     // 连算N期
+	private const string PrefDir = UiPrefPrefix + "dir";           // 方向（SelectedIndex）
+	private const string PrefTongwei = UiPrefPrefix + "tongwei";   // 同位（SelectedIndex）
+	private const string PrefCalc = UiPrefPrefix + "calc";         // 计算方案（SelectedIndex）
+	private const string PrefTiqu = UiPrefPrefix + "tiqu";         // 结果提取/提取方式（SelectedIndex）
+	private const string PrefDetail = UiPrefPrefix + "detail";     // 详细内容勾选
+	private bool _restoringPrefs;   // 正在按 Preferences 恢复：这期间的选择变化不写回，免得把默认值盖掉
+
+	// ---------------------------------------------------------------- 步骤弹出菜单
+	// 贴在按下的那一行旁边的小菜单（页面级浮层），点空白处关闭
+	private AbsoluteLayout _menuLayer;
+	private Border _menuCard;
+	private VerticalStackLayout _menuList;
+	private ScrollView _pageScroll;
+	private Border _flowPanelBox;
+	private ScrollView _flowPanelScroll;
+	private Label _flowPanelHeader;
 
 	private void StopRun()
 	{
@@ -159,9 +185,14 @@ public class PlanPage : ContentPage
 			HeightRequest = 320
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
-		flowIn.Children.Add(new Label { Text = "🌳 方案流程（点按选中，长按弹出步骤菜单）", FontSize = 14, TextColor = TitleColor });
-		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 270 });
+		Label flowHeader = new Label { Text = "🌳 方案流程（点按选中，长按弹出步骤菜单）", FontSize = 14, TextColor = TitleColor };
+		_flowPanelHeader = flowHeader;
+		flowIn.Children.Add(flowHeader);
+		ScrollView flowScroll = new ScrollView { Content = _flowList, HeightRequest = 270 };
+		_flowPanelScroll = flowScroll;
+		flowIn.Children.Add(flowScroll);
 		flowBox.Content = flowIn;
+		_flowPanelBox = flowBox;
 		root.Children.Add(flowBox);
 
 		// 页签：方案运算已并进「设计」页，和桌面版一样设计/运行同一个窗口
@@ -337,7 +368,33 @@ public class PlanPage : ContentPage
 		root.Children.Add(_infoPanel);
 		root.Children.Add(_ops);   // 「运算」页签（信息后面第四个）
 
-		Content = WindowNav.Pin(this, 6, new ScrollView { Content = root });
+		// 页面级浮层：方案流程里长按步骤时，小菜单贴在那行旁边弹出；点空白关闭。
+		// （MAUI 的 FlyoutBase.ContextFlyout 只在 Mac Catalyst/Windows 生效，iOS 不会弹，
+		//   所以这里自己做一个同样形态的小菜单，iOS/Android 都能用。）
+		_pageScroll = new ScrollView { Content = root };
+		Grid pageHost = new Grid();
+		pageHost.Add(_pageScroll);
+		_menuLayer = new AbsoluteLayout { IsVisible = false };
+		BoxView scrim = new BoxView { Color = Color.FromArgb("#22000000") };
+		AbsoluteLayout.SetLayoutBounds(scrim, new Rect(0, 0, 1, 1));
+		AbsoluteLayout.SetLayoutFlags(scrim, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.All);
+		TapGestureRecognizer closeMenu = new TapGestureRecognizer();
+		closeMenu.Tapped += delegate { HideStepMenuPopup(); };
+		scrim.GestureRecognizers.Add(closeMenu);
+		_menuLayer.Children.Add(scrim);
+		_menuList = new VerticalStackLayout { Spacing = 0 };
+		_menuCard = new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#D5DBE3"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = new Thickness(4),
+			Content = _menuList
+		};
+		_menuLayer.Children.Add(_menuCard);
+		pageHost.Add(_menuLayer);
+		Content = WindowNav.Pin(this, 6, pageHost);
 
 		// 运算页的选项
 		_opDir.Items.Add("特别号");
@@ -355,6 +412,10 @@ public class PlanPage : ContentPage
 		_opCalc.Items.Add("送数据中心");
 		_opCalc.SelectedIndex = 0;
 
+		// 上面是「没存过」时的默认值；存过就用上次的，再挂上「一改就存」的监听
+		RestoreUiPrefs();
+		HookUiPrefs();
+
 		LoadList();
 	}
 
@@ -362,30 +423,123 @@ public class PlanPage : ContentPage
 	{
 		base.OnAppearing();
 		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
-		_opPeriod.Items.Clear();
-		List<Draw> rows = DrawStore.Rows;
-		if (rows.Count > 0)
+		// 重建期次列表不算「用户改设置」，这段里不写 Preferences，免得把上次选的期次盖掉
+		_restoringPrefs = true;
+		try
 		{
-			int from = Math.Max(0, rows.Count - 60);
-			for (int i = from; i < rows.Count; i++)
+			_opPeriod.Items.Clear();
+			List<Draw> rows = DrawStore.Rows;
+			if (rows.Count > 0)
 			{
-				_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
-			}
-			// 默认选「下一期」（最新已开奖+1）= 预测期，和电脑/安卓一致
-			if (_opPeriod.Items.Count > 0)
-			{
-				// 期次标签形如 2026年337期 或 2026337：提取末尾数字 +1 作为预测期
-				string lastPeriod = _opPeriod.Items[_opPeriod.Items.Count - 1];
-				System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(lastPeriod, "(\\d+)(?!.*\\d)");
-				int lastNo;
-				if (mm.Success && int.TryParse(mm.Value, out lastNo))
+				int from = Math.Max(0, rows.Count - 60);
+				for (int i = from; i < rows.Count; i++)
 				{
-					string nextLabel = lastPeriod.Substring(0, mm.Index) + (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0') + lastPeriod.Substring(mm.Index + mm.Length);
-					if (!_opPeriod.Items.Contains(nextLabel)) _opPeriod.Items.Add(nextLabel);
+					_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 				}
+				// 默认选「下一期」（最新已开奖+1）= 预测期，和电脑/安卓一致
+				if (_opPeriod.Items.Count > 0)
+				{
+					// 期次标签形如 2026年337期 或 2026337：提取末尾数字 +1 作为预测期
+					string lastPeriod = _opPeriod.Items[_opPeriod.Items.Count - 1];
+					System.Text.RegularExpressions.Match mm = System.Text.RegularExpressions.Regex.Match(lastPeriod, "(\\d+)(?!.*\\d)");
+					int lastNo;
+					if (mm.Success && int.TryParse(mm.Value, out lastNo))
+					{
+						string nextLabel = lastPeriod.Substring(0, mm.Index) + (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0') + lastPeriod.Substring(mm.Index + mm.Length);
+						if (!_opPeriod.Items.Contains(nextLabel)) _opPeriod.Items.Add(nextLabel);
+					}
+				}
+				// 上次选过的期次还在列表里就恢复它；被新开奖挤出 60 期窗口才退回默认的「下一期」
+				string savedPeriod = PrefText(PrefPeriod, "");
+				int savedIdx = savedPeriod.Length > 0 ? _opPeriod.Items.IndexOf(savedPeriod) : -1;
+				_opPeriod.SelectedIndex = savedIdx >= 0 ? savedIdx : _opPeriod.Items.Count - 1;
 			}
-			_opPeriod.SelectedIndex = _opPeriod.Items.Count - 1;
 		}
+		finally
+		{
+			_restoringPrefs = false;
+		}
+	}
+
+	protected override void OnDisappearing()
+	{
+		HideStepMenuPopup();
+		base.OnDisappearing();
+	}
+
+	private static string PrefText(string key, string def)
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(key, def) ?? def; } catch { return def; }
+	}
+
+	private static int PrefInt(string key, int def)
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(key, def); } catch { return def; }
+	}
+
+	private static bool PrefFlag(string key, bool def)
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(key, def); } catch { return def; }
+	}
+
+	private static int PrefIndex(string key, int def, int count)
+	{
+		if (count <= 0) return -1;
+		return Math.Max(0, Math.Min(PrefInt(key, def), count - 1));
+	}
+
+	private void SavePref(string key, string value)
+	{
+		if (_restoringPrefs) return;
+		try { Microsoft.Maui.Storage.Preferences.Set(key, value ?? ""); } catch { }
+	}
+
+	private void SavePref(string key, int value)
+	{
+		if (_restoringPrefs) return;
+		try { Microsoft.Maui.Storage.Preferences.Set(key, value); } catch { }
+	}
+
+	private void SavePref(string key, bool value)
+	{
+		if (_restoringPrefs) return;
+		try { Microsoft.Maui.Storage.Preferences.Set(key, value); } catch { }
+	}
+
+	/// <summary>按上次保存的选择恢复「运算/设计」页的控件；没存过就保持构造函数里的默认值。</summary>
+	private void RestoreUiPrefs()
+	{
+		_restoringPrefs = true;
+		try
+		{
+			_opTerms.Text = PrefText(PrefRounds, "10");
+			_opDir.SelectedIndex = PrefIndex(PrefDir, 0, _opDir.Items.Count);
+			_opTongwei.SelectedIndex = PrefIndex(PrefTongwei, 0, _opTongwei.Items.Count);
+			_opCalc.SelectedIndex = PrefIndex(PrefCalc, 0, _opCalc.Items.Count);
+			_dTiqu.SelectedIndex = PrefIndex(PrefTiqu, 0, _dTiqu.Items.Count);
+			_opDetail.IsChecked = PrefFlag(PrefDetail, true);
+			// 期次要等 OnAppearing 建好列表再按标签恢复
+		}
+		finally
+		{
+			_restoringPrefs = false;
+		}
+	}
+
+	/// <summary>用户改哪项就记哪项（恢复阶段被 _restoringPrefs 挡住）。</summary>
+	private void HookUiPrefs()
+	{
+		_opTerms.TextChanged += delegate { SavePref(PrefRounds, _opTerms.Text ?? ""); };
+		_opDir.SelectedIndexChanged += delegate { if (_opDir.SelectedIndex >= 0) SavePref(PrefDir, _opDir.SelectedIndex); };
+		_opTongwei.SelectedIndexChanged += delegate { if (_opTongwei.SelectedIndex >= 0) SavePref(PrefTongwei, _opTongwei.SelectedIndex); };
+		_opCalc.SelectedIndexChanged += delegate { if (_opCalc.SelectedIndex >= 0) SavePref(PrefCalc, _opCalc.SelectedIndex); };
+		_dTiqu.SelectedIndexChanged += delegate { if (_dTiqu.SelectedIndex >= 0) SavePref(PrefTiqu, _dTiqu.SelectedIndex); };
+		_opDetail.CheckedChanged += delegate { SavePref(PrefDetail, _opDetail.IsChecked); };
+		_opPeriod.SelectedIndexChanged += delegate
+		{
+			if (_opPeriod.SelectedIndex >= 0 && _opPeriod.SelectedIndex < _opPeriod.Items.Count)
+				SavePref(PrefPeriod, _opPeriod.Items[_opPeriod.SelectedIndex] ?? "");
+		};
 	}
 
 	/// <summary>从「文件」页点某个 .fan 进来：直接载入并切到「运算」页签。</summary>
@@ -404,6 +558,7 @@ public class PlanPage : ContentPage
 
 	private void SwitchTab(int index)
 	{
+		HideStepMenuPopup();
 		for (int i = 0; i < _tabs.Length; i++)
 		{
 			_tabs[i].BackgroundColor = i == index ? Colors.White : Color.FromArgb("#EEF2F6");
@@ -1054,62 +1209,14 @@ public class PlanPage : ContentPage
 		return row;
 	}
 
-	/// <summary>步骤行长按（原来行尾那个「⋮」）：返回设置 / 详细设置 / 增删步骤等（对应桌面版长按菜单）。</summary>
+	/// <summary>步骤菜单（全屏列表版，保留给别处用）：长按现在走 ShowStepMenuPopup 的行旁小菜单。</summary>
 	private async System.Threading.Tasks.Task ShowStepMenu(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		_sel = index;
-		string pick = await Pickers.Choose(this, "步骤操作（第 " + (index + 1) + " 步）", new string[] { "结果数据", "详细设置", "返回设置", "添加子步骤", "添加前步骤", "添加后步骤", "修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤", "查看查询参数表" });
+		string pick = await Pickers.Choose(this, "步骤操作（第 " + (index + 1) + " 步）", StepMenuItems);
 		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
-
-		switch (pick)
-		{
-			case "返回设置":
-				await GoWindowForStep(index);
-				break;
-			case "详细设置":
-				ShowStepDetail(index);
-				break;
-			case "结果数据":
-			{
-				FanFile.Step st = _current.Steps[index];
-				_ = DisplayAlert("结果数据",
-					"这一步的结果在「运算」页执行后显示。\n\n步骤：" + st.ClassName + "." + ActionText(index)
-					+ "\n数据空间：" + (st.Params.Length > 19 ? st.Params[19] : 0), "好");
-				break;
-			}
-			case "添加子步骤":
-				AddChildStep();
-				break;
-			case "添加前步骤":
-			case "添加后步骤":
-				_ = DisplayAlert("暂未开放", pick + " 需要重排整棵步骤树，下一步再补；现在可以先用「添加子步骤」或复制/粘贴。", "好");
-				break;
-			case "修改同类步骤":
-				ApplyToSameKind(index);
-				break;
-			case "复制步骤":
-			{
-				FanFile.Step st = _current.Steps[index];
-				byte[] data = _current.Save();
-				if (st.Offset >= 0 && st.Offset + 100 <= data.Length)
-				{
-					_copiedStep = new byte[100];
-					Array.Copy(data, st.Offset, _copiedStep, 0, 100);
-					_ = DisplayAlert("已复制", "已复制：" + st.ClassName + "." + ActionText(index) + "\n在别的步骤上选「粘贴后步骤」即可插入。", "好");
-				}
-				break;
-			}
-			case "粘贴后步骤":
-				PasteAfter(index);
-				break;
-			case "删除步骤":
-				DeleteStep(index);
-				break;
-			case "查看查询参数表":
-				ShowCanshuTable(index);
-				break;
-		}
+		RunStepMenu(index, pick);
 	}
 
 	/// <summary>返回设置：跳到这一步所属窗口（公式查询类→窗口1，验证→窗口2…）。</summary>
@@ -1343,7 +1450,7 @@ public class PlanPage : ContentPage
 		// XyFanStep.ActionName 带前导「.」（FanFile.Step 的已 TrimStart），这里统一去掉，
 		// 免得拼成「目录循环类..数字循环」
 		tpl = (tpl ?? "").TrimStart('.');
-		if (string.IsNullOrEmpty(tpl) || tpl.IndexOf('%') < 0) return tpl;
+		if (string.IsNullOrEmpty(tpl) || tpl.IndexOf('%') < 0) return tpl.Trim();
 		int h1 = fs != null ? fs.WorkHelp1 : (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
 		int h2 = fs != null ? fs.WorkHelp2 : (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
 		string text = sc != null && fs != null ? StepTextOf(sc, fs) : "";
@@ -2194,6 +2301,7 @@ public class PlanPage : ContentPage
 
 	private void LoadPlan(string path)
 	{
+		HideStepMenuPopup();
 		try
 		{
 			byte[] data = File.ReadAllBytes(path);
@@ -2259,7 +2367,8 @@ public class PlanPage : ContentPage
 			}
 			_flowHasInvalid = badSteps > 0;
 
-			string headText = "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path);
+			string headText = TreeNodeMark + "■ 方案名称：" + System.IO.Path.GetFileNameWithoutExtension(path);
+			// 全部有效时标题就是原版那一行；有无效/未校验才在后面补说明
 			if (badSteps > 0 || gapSteps > 0)
 			{
 				headText += "（";
@@ -2268,7 +2377,6 @@ public class PlanPage : ContentPage
 				if (gapSteps > 0) headText += gapSteps + " 个步骤未校验";
 				headText += "）";
 			}
-			else headText += "（有效）";
 			_flowList.Children.Add(new Label
 			{
 				Text = headText,
@@ -2284,54 +2392,31 @@ public class PlanPage : ContentPage
 				StepCheckResult cr = i < _stepChecks.Count ? _stepChecks[i] : null;
 				bool stepInvalid = cr != null && cr.State == StepCheckState.Invalid;
 				bool stepUnchecked = cr != null && cr.State == StepCheckState.Unchecked;
-				// 照逍遥：这一步的参数表勾了几个（选择公式查询参数 共0个 就是无效）
-				int pickCount = -1;
-				try { pickCount = CountPickedParams(tree, (tree != null && i < tree.Flat.Count) ? tree.Flat[i] : null); } catch { }
-				string note = StepNote(st);
+				// 照逍遥原版「方案流程」的格式：
+				//   [⊟]-■ 方案名称：xxx                              （第 0 层）
+				//      [⊟]-● 类.动作(h1.. h2..)  // 取结果综合 上交给父步骤
+				//         |--类.动作(h1.. h2..) (有详细参数)
+				// 缩进：第 1 层 3 空格，之后每层 +5，正好落在上一层「[⊟]-●」的右边，形成原图那种阶梯
 				int d0;
 				if (!dep.TryGetValue(i, out d0)) d0 = 0;
-				// 照桌面版画树：父步骤「└-●」，叶子步骤「--」，按层级缩进；
-				// 有参数取值的叶子后面标「(有详细参数)」
 				bool hasChild = false;
 				int dNext = -1;
 				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext) && dNext > d0) hasChild = true;
-				bool hasParams = st.Params != null && st.Params.Length > 0 && st.Params[0] != 0;
-				// 照桌面版：每层一根竖虚线（┆，U+2506），父步骤 └- -●，叶子 ├- -，子步骤整体缩进。
-				// 每一级都用同一个 ┆，不混实线 │；横向统一 FlowHDash（短横拼的虚线）。
-				System.Text.StringBuilder pre = new System.Text.StringBuilder();
-				for (int lv = 0; lv < d0; lv++)
-					pre.Append(FlowVDash);
-				string indent = pre.ToString();
-				// 是否还有下一个同层步骤：有就画 ├（竖线继续），没有才画 └（到此结束）
-				bool hasNextSame = false;
-				if (i + 1 < steps.Count && dep.TryGetValue(i + 1, out dNext)) hasNextSame = dNext == d0;
-				string branch = (hasNextSame ? "├" : "└") + FlowHDash + (hasChild ? "● " : "");
-				// 照桌面版显示步骤的两个数字参数：数字循环(1.. 100..)
-				int p1 = 0, p2 = 0;
-				try
-				{
-					byte[] raw = _current.Data;
-					if (raw != null && st.Offset >= 0 && st.Offset + 28 <= raw.Length)
-					{
-						p1 = BitConverter.ToInt32(raw, st.Offset + 20);
-						p2 = BitConverter.ToInt32(raw, st.Offset + 24);
-					}
-				}
-				catch
-				{
-				}
-				// 数字范围只显示有值的部分：原来 p2=0 会显示成「(2.. 0.)」，看着像参数没填好
-				string pa = "";
-				if (p1 != 0 && p2 != 0) pa = "(" + p1 + ".. " + p2 + "..)";
-				else if (p1 != 0) pa = "(" + p1 + "..)";
-				else if (p2 != 0) pa = "(.. " + p2 + "..)";
-				string pcount = pickCount > 0 ? (" 共" + pickCount + "个") : (pickCount == 0 ? " 共0个" : "");
-				// 无效步骤照原版画 ✗，后面再标「（无效）」；规则没实现/没法判的标 ? 和「（未校验）」，
-				// 让人一眼看出来它不是「已通过」。
-				string mark = stepInvalid ? "✗ " : (stepUnchecked ? "? " : branch);
+				XyFanStep fsLine = (tree != null && i < tree.Flat.Count) ? tree.Flat[i] : null;
+				string indent = new string(' ', TreeIndentFirst + d0 * TreeIndentStep);
+				string connector = hasChild ? TreeNodeMark + "● " : "|--";
+				// ✗/？跟在连接符后面，不破坏树形；完整原因仍附在行尾和信息页
+				string mark = stepInvalid ? "✗ " : (stepUnchecked ? "? " : "");
+				// 参数紧跟动作名：h1.. h2..（只填有值的，负数原样保留）
+				string pa = ParamRange(fsLine, st);
+				// 行尾注释：提取方式 + 上交方式（原版「// 取结果综合 上交给父步骤」）
+				string note = StepFlowNote(fsLine, st);
 				string verdict = stepInvalid ? "（无效）" : (stepUnchecked ? "（未校验）" : "");
-				string line = indent + mark + st.ClassName + "." + ActionText(i) + pa + pcount
-					+ (!hasChild && hasParams ? " (有详细参数)" : "") + verdict;
+				bool xiangxi = fsLine != null ? fsLine.HasXiangxi != 0
+					: (st.Params != null && st.Params.Length > 4 && (st.Params[4] & 0xFF) != 0);
+				string shortName = ShortActionName(fsLine != null ? fsLine.ActionName : (st != null ? st.ActionName : ""));
+				string line = indent + connector + mark + st.ClassName + "." + shortName + pa
+					+ (!hasChild && xiangxi ? " (有详细参数)" : "") + verdict;
 				// 第一处原因直接写在行尾，完整原因在信息页「校验明细」和「详细设置」里
 				string vnote = "";
 				if (cr != null)
@@ -2348,7 +2433,7 @@ public class PlanPage : ContentPage
 					LineBreakMode = LineBreakMode.WordWrap
 				};
 				// 行尾不再放「⋮」按钮：整行可点可长按。
-				// 点按 = 选中这一步（回填设计页）；长按 = 弹和原「⋮」同一份菜单（ShowStepMenu）。
+				// 点按 = 选中这一步（回填设计页）；长按 = 整行高亮 + 在这一行旁边弹出步骤菜单。
 				// 用 Toolkit 的 TouchBehavior 而不是自拼计时器：iOS 上是 UIGestureRecognizer，
 				// ScrollView 的 pan 一动就会被取消（不会滑一下弹菜单），滚动手感和原来一样。
 				Border row = new Border
@@ -2367,9 +2452,9 @@ public class PlanPage : ContentPage
 					Command = new Command(() => SelectStep(captured)),
 					LongPressCommand = new Command(() =>
 					{
-						// 长按选中态：整行变蓝（和点选同一套高亮），再弹原来的步骤菜单
+						// 长按选中态：整行变蓝，再在这行旁边弹出步骤菜单（点空白关闭）
 						HighlightFlow(captured);
-						_ = ShowStepMenu(captured);
+						ShowStepMenuPopup(captured, row);
 					})
 				};
 				row.Behaviors.Add(touch);
@@ -2464,14 +2549,201 @@ public class PlanPage : ContentPage
 		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + ResultFormat.Tidy(outp));
 	}
 
-	private static string StepNote(FanFile.Step st)
+	/// <summary>流程树里只显示动作短名（照原版）：取模板「第一个空格 / 第一个占位符」之前的部分，
+	/// 再收掉没闭合的左括号（「分公式(命中」→「分公式」、「幸运同位(」→「幸运同位」）。
+	/// 只影响流程行；FanNames 里的模板本身不动（信息页/弹窗仍用完整描述）。</summary>
+	private static string ShortActionName(string tpl)
 	{
-		string cls = st.ClassName ?? "";
-		if (cls.Contains("查询")) return st.ActionName != null && st.ActionName.Contains("查询") ? "直送数据中心 上交给父步骤" : "";
-		if (cls.Contains("汇总")) return "取结果综合 上交给父步骤";
-		if (cls.Contains("数据中心")) return "取结果综合 上交给父步骤";
-		if (cls.Contains("循环")) return "上交给父步骤";
+		if (string.IsNullOrEmpty(tpl)) return "";
+		string s = tpl.TrimStart('.').Trim();
+		int cut = s.Length;
+		for (int i = 0; i < s.Length; i++)
+		{
+			if (s[i] == ' ') { cut = i; break; }
+			if (s[i] != '%') continue;
+			int j = i + 1;
+			while (j < s.Length && s[j] >= '0' && s[j] <= '9') j++;
+			if (j < s.Length && (s[j] == 'd' || s[j] == 'i' || s[j] == 'u' || s[j] == 's')) { cut = i; break; }
+		}
+		s = s.Substring(0, cut).TrimEnd();
+		if (s.EndsWith("(") || s.EndsWith("（")) s = s.Substring(0, s.Length - 1).TrimEnd();
+		// 「分公式(命中」这种括号没闭合的：从左括号处截断
+		int lp = s.LastIndexOf('('), rp = s.LastIndexOf(')');
+		if (lp > rp && lp > 0) s = s.Substring(0, lp).TrimEnd();
+		int lp2 = s.LastIndexOf('（'), rp2 = s.LastIndexOf('）');
+		if (lp2 > rp2 && lp2 > 0) s = s.Substring(0, lp2).TrimEnd();
+		return s;
+	}
+
+	/// <summary>步骤参数括号：h1.. h2..（只写有值的，负数原样保留）。</summary>
+	private static string ParamRange(XyFanStep fs, FanFile.Step st)
+	{
+		int p1 = fs != null ? fs.WorkHelp1 : (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
+		int p2 = fs != null ? fs.WorkHelp2 : (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
+		if (p1 != 0 && p2 != 0) return "(" + p1 + ".. " + p2 + "..)";
+		if (p1 != 0) return "(" + p1 + "..)";
+		if (p2 != 0) return "(.. " + p2 + "..)";
 		return "";
+	}
+
+	/// <summary>行尾注释：提取方式 + 上交方式（原版「// 取结果综合 上交给父步骤」）。
+	/// 两个字段都是 0 的纯设置步骤不写注释（和原版一致）。</summary>
+	private static string StepFlowNote(XyFanStep fs, FanFile.Step st)
+	{
+		int rm = fs != null ? fs.ResultMake : (st != null && st.Params != null && st.Params.Length > 2 ? st.Params[2] : 0);
+		int save = fs != null ? fs.ResultSaveTo : (st != null && st.Params != null && st.Params.Length > 3 ? st.Params[3] : 0);
+		string saveText = save > 0 ? ("存暂存器" + save) : "上交给父步骤";
+		if (rm > 0) return XyFanNames.ResultMakeName(rm) + " " + saveText;
+		return save > 0 ? saveText : "";
+	}
+
+	// ---------------------------------------------------------------- 步骤弹出菜单（行旁小菜单）
+	/// <summary>菜单项顺序照逍遥原版截图；「查看查询参数表」保留在最后（原 ⋮ 菜单里的功能不丢）。</summary>
+	private static readonly string[] StepMenuItems =
+	{
+		"结果数据", "详细设置", "返回设置", "添加子步骤", "添加前步骤", "添加后步骤",
+		"修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤", "查看查询参数表"
+	};
+
+	/// <summary>在这一行旁边弹出步骤菜单（页面级浮层，贴着按下的行；点空白处关闭）。</summary>
+	private void ShowStepMenuPopup(int index, Border row)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count || _menuLayer == null || _menuCard == null) return;
+		_sel = index;
+		BuildStepMenuItems(index);
+		double menuH = StepMenuItems.Length * 34 + 8;
+		double viewH = _menuLayer.Height > 0 ? _menuLayer.Height : (Height > 0 ? Height : 640);
+		double rowY = RowYInPage(row);
+		// 默认从这一行往下展开；下面放不下就翻到这一行上方，再夹在可视区内
+		double y = rowY;
+		if (y + menuH > viewH - 8) y = rowY - menuH + (row != null && row.Height > 0 ? row.Height : 0);
+		if (y < 8) y = 8;
+		double x = 16;
+		if (Width > 0 && x + 212 > Width) x = Math.Max(8, Width - 220);
+		AbsoluteLayout.SetLayoutBounds(_menuCard, new Rect(x, y, 208, menuH));
+		_menuLayer.IsVisible = true;
+	}
+
+	private void HideStepMenuPopup()
+	{
+		try
+		{
+			if (_menuLayer != null) _menuLayer.IsVisible = false;
+			if (_menuList != null) _menuList.Children.Clear();
+		}
+		catch
+		{
+		}
+	}
+
+	private void BuildStepMenuItems(int index)
+	{
+		_menuList.Children.Clear();
+		foreach (string item in StepMenuItems)
+		{
+			string capturedItem = item;
+			bool enabled = item != "粘贴后步骤" || _copiedStep != null;
+			// Button 没有左对齐文本的属性，菜单项用「整行 Grid + 左对齐 Label」做，
+			// 点整行都算命中；置灰项不挂手势（「粘贴后步骤」没剪贴板时点不动）
+			Grid row = new Grid { HeightRequest = 34, BackgroundColor = Colors.Transparent, Padding = new Thickness(12, 0, 12, 0) };
+			row.Add(new Label
+			{
+				Text = item,
+				FontSize = 13,
+				TextColor = enabled ? TitleColor : SubColor,
+				VerticalOptions = LayoutOptions.Center,
+				VerticalTextAlignment = TextAlignment.Center
+			});
+			if (enabled)
+			{
+				TapGestureRecognizer tap = new TapGestureRecognizer();
+				tap.Tapped += delegate { HideStepMenuPopup(); RunStepMenu(index, capturedItem); };
+				row.GestureRecognizers.Add(tap);
+			}
+			_menuList.Children.Add(row);
+		}
+	}
+
+	/// <summary>这一行在页面浮层坐标系里的 Y（页面滚动、流程面板滚动都算进去）。</summary>
+	private double RowYInPage(Border row)
+	{
+		try
+		{
+			double y = _flowPanelBox != null ? _flowPanelBox.Y : 0;          // 相对页面内容 root
+			y += 10;                                                         // flowBox 的 Padding
+			y += _flowPanelHeader != null ? _flowPanelHeader.Height + 6 : 0;  // 标题 + flowIn 间距
+			y += row != null ? row.Y : 0;                                    // 相对 _flowList（滚动内容）
+			if (_flowPanelScroll != null) y -= _flowPanelScroll.ScrollY;
+			if (_pageScroll != null) y -= _pageScroll.ScrollY;
+			return y;
+		}
+		catch
+		{
+			return 0;
+		}
+	}
+
+	/// <summary>菜单项分发：全部走原来 ShowStepMenu 的分支（返回设置/复制/删除… 行为不变）。</summary>
+	private void RunStepMenu(int index, string item)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		_sel = index;
+		switch (item)
+		{
+			case "结果数据":
+				ShowStepResult(index);
+				break;
+			case "详细设置":
+				ShowStepDetail(index);
+				break;
+			case "返回设置":
+				_ = GoWindowForStep(index);
+				break;
+			case "添加子步骤":
+				AddChildStep();
+				break;
+			case "添加前步骤":
+			case "添加后步骤":
+				_ = DisplayAlert("暂未开放", item + " 需要重排整棵步骤树，下一步再补；现在可以先用「添加子步骤」或复制/粘贴。", "好");
+				break;
+			case "修改同类步骤":
+				ApplyToSameKind(index);
+				break;
+			case "复制步骤":
+				CopyStep(index);
+				break;
+			case "粘贴后步骤":
+				PasteAfter(index);
+				break;
+			case "删除步骤":
+				DeleteStep(index);
+				break;
+			case "查看查询参数表":
+				ShowCanshuTable(index);
+				break;
+		}
+	}
+
+	private void ShowStepResult(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[index];
+		_ = DisplayAlert("结果数据",
+			"这一步的结果在「运算」页执行后显示。\n\n步骤：" + st.ClassName + "." + ActionText(index)
+			+ "\n数据空间：" + (st.Params.Length > 19 ? st.Params[19] : 0), "好");
+	}
+
+	private void CopyStep(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[index];
+		byte[] data = _current.Save();
+		if (st.Offset >= 0 && st.Offset + 100 <= data.Length)
+		{
+			_copiedStep = new byte[100];
+			Array.Copy(data, st.Offset, _copiedStep, 0, 100);
+			_ = DisplayAlert("已复制", "已复制：" + st.ClassName + "." + ActionText(index) + "\n在别的步骤上长按选「粘贴后步骤」即可插入。", "好");
+		}
 	}
 
 	private static View F(string label, View control)

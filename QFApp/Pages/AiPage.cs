@@ -39,6 +39,9 @@ public class AiPage : ContentPage
 	/// <summary>页面顶部的红条：初始化/刷新出错时显示一行原因，而不是让整个进程崩掉。</summary>
 	private Label _errBar;
 
+	/// <summary>本地模型入口「本次构建时已经提示过风险」，避免构造后紧接着的 OnAppearing 又弹一遍。</summary>
+	private bool _localWarnedOnBuild;
+
 	/// <summary>恢复历史时最多画多少个气泡（整页几十上百个自增高 Editor 会让 iOS 首次布局卡死被杀）。</summary>
 	private const int MaxRestoreBubbles = 80;
 
@@ -278,17 +281,24 @@ public class AiPage : ContentPage
 		{
 			RunSafe(delegate { return OnLocalCheckedAsync(e.Value); }, "勾选本地模型");
 		};
-		// 设置里可以把这个入口整个隐藏（Preferences 开关，默认显示）
-		try { localRow.IsVisible = !LocalEntryHidden; } catch { }
+		// 实验功能：默认整行隐藏（Preferences ai_local_hidden 默认 true）。
+		// 隐藏时下面的 RefreshLocalState/OnAppearing 都不会执行，本页默认不调用任何 NativeLlama 成员。
+		bool showLocal = !LocalEntryHidden;
+		try { localRow.IsVisible = showLocal; } catch { }
 		root.Children.Add(localRow);
-		try
+		if (showLocal)
 		{
-			RefreshLocalState();
-		}
-		catch (Exception ex)
-		{
-			LogSoft(ex, "初始化本地状态");
-			ShowFatal("本地模型状态检查失败：" + ex.Message);
+			try
+			{
+				RefreshLocalState();
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "初始化本地状态");
+				ShowFatal("本地模型状态检查失败：" + ex.Message);
+			}
+			WarnLocalExperimental();
+			_localWarnedOnBuild = true;
 		}
 
 		Border card = new Border
@@ -360,18 +370,31 @@ public class AiPage : ContentPage
 		});
 		form.Children.Add(docs);
 
-		// 「这台机器跑不动本地模型」时，可以把这个入口整个藏掉（只藏 UI，不删模型文件）。
-		CheckBox hideLocal = new CheckBox { IsChecked = LocalEntryHidden, VerticalOptions = LayoutOptions.Center };
+		// 本地推理是「实验」功能：默认关闭（ai_local_hidden 默认 true），这里只留一个显示开关。
+		// 打开开关才会出现「本地模型（离线）」那一行，并且每次打开/勾选都先弹风险提示。
+		CheckBox hideLocal = new CheckBox { IsChecked = !LocalEntryHidden, VerticalOptions = LayoutOptions.Center };
 		hideLocal.CheckedChanged += delegate (object s2, CheckedChangedEventArgs e)
 		{
-			try { Microsoft.Maui.Storage.Preferences.Set("ai_local_hidden", e.Value); } catch { }
-			try { localRow.IsVisible = !e.Value; } catch { }
+			bool show = e.Value;
+			try { Microsoft.Maui.Storage.Preferences.Set("ai_local_hidden", !show); } catch { }
+			try { localRow.IsVisible = show; } catch { }
+			try { App.LogNote("本地模型 实验入口 => " + (show ? "打开" : "关闭")); } catch { }
+			if (show)
+			{
+				// 每次打开都先提示：本机跑本地推理可能闪退
+				WarnLocalExperimental();
+				try { RefreshLocalState(); } catch { }
+				return;
+			}
+			// 关掉：取消勾选并释放句柄，之后本页不再碰本地推理
+			try { if (_localCheck != null) _localCheck.IsChecked = false; } catch { }
+			try { NativeLlama.Unload(); } catch { }
 		};
 		HorizontalStackLayout hideRow = new HorizontalStackLayout { Spacing = 4 };
 		hideRow.Children.Add(hideLocal);
 		hideRow.Children.Add(new Label
 		{
-			Text = "隐藏「本地模型」入口（这台机器跑不动时）",
+			Text = "显示本地模型（实验）",
 			FontSize = 11,
 			TextColor = SubColor,
 			VerticalOptions = LayoutOptions.Center
@@ -1820,9 +1843,30 @@ public class AiPage : ContentPage
 		}
 	}
 
+	/// <summary>本地推理的「实验功能」风险提示（每次打开入口、每次勾选都先弹一次）。</summary>
+	private void WarnLocalExperimental()
+	{
+		RunSafe(WarnLocalExperimentalAsync, "本地模型风险提示");
+	}
+
+	private async Task WarnLocalExperimentalAsync()
+	{
+		try
+		{
+			await DisplayAlert("本地模型（实验）",
+				"本地推理在本机可能闪退，出问题请关掉。\n\n"
+				+ "· 这是实验功能：默认隐藏，只有你在「⚙️ AI 设置」里打开「显示本地模型（实验）」才会出现\n"
+				+ "· 如果勾选后还是闪退，请把那个开关关掉——AI 页会完全走联网/本地知识库，不再碰本地推理",
+				"知道了");
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>
 	/// 用户手动勾选/取消「本地模型（离线）」。
-	/// 勾选时先做内存体检（模型 + n_ctx 512 的 KV 预算 vs 可用内存），不通过就直接取消勾选、
+	/// 勾选时先弹风险提示，再做内存体检（模型 + n_ctx 512 的 KV 预算 vs 可用内存），不通过就直接取消勾选、
 	/// 弹提示，绝不尝试 qf_load——之前「加载成功、生成闪退」就是从这一步开始的。
 	/// 通过才后台加载（不占 UI 线程），加载失败也自动取消勾选。
 	/// </summary>
@@ -1833,6 +1877,8 @@ public class AiPage : ContentPage
 			try { App.LogNote("本地模型 取消勾选（不加载）"); } catch { }
 			return;
 		}
+		// 每次勾选都先提示：本地推理可能闪退
+		await WarnLocalExperimentalAsync();
 		string why = "";
 		bool admit = false;
 		try { admit = NativeLlama.AdmitLocalModel(out why); }
@@ -2010,12 +2056,31 @@ public class AiPage : ContentPage
 		}
 	}
 
-	/// <summary>设置里的「隐藏本地模型入口」开关（Preferences，默认 false = 显示但默认不勾选）。</summary>
+	/// <summary>
+	/// 「本地模型（离线）」入口是否隐藏。默认 true（隐藏）：这台机器上本地推理必闪退，
+	/// 默认状态下 AI 页完全走联网/本地知识库，不引用任何 NativeLlama 成员。
+	/// 优先级：读取失败也按隐藏处理（宁可看不到入口，也不要误加载原生库）。
+	/// </summary>
 	private static bool LocalEntryHidden
 	{
 		get
 		{
-			try { return Microsoft.Maui.Storage.Preferences.Get("ai_local_hidden", false); } catch { return false; }
+			try
+			{
+				// 老版本里 ai_local_hidden 存的是「隐藏」开关（默认 false）。为了这次改成「默认隐藏」
+				// 不被老值（false）顶掉，做一次性迁移：没写过新标记的机器先强制设为隐藏。
+				if (!Microsoft.Maui.Storage.Preferences.Get("ai_local_migrated_v2", false))
+				{
+					Microsoft.Maui.Storage.Preferences.Set("ai_local_hidden", true);
+					Microsoft.Maui.Storage.Preferences.Set("ai_local_migrated_v2", true);
+				}
+				return Microsoft.Maui.Storage.Preferences.Get("ai_local_hidden", true);
+			}
+			catch
+			{
+				// 读不到就按隐藏处理（宁可看不到入口，也不要误加载原生库）
+				return true;
+			}
 		}
 	}
 
@@ -2130,24 +2195,32 @@ public class AiPage : ContentPage
 		{
 			LogSoft(ex, "OnAppearing 基类");
 		}
-		try
+		// 本地推理入口默认隐藏：隐藏时这一整段都不执行，OnAppearing 不调用任何 NativeLlama 成员
+		// （包括 EngineLinked / IsAvailable / ModelPath）——没本地引擎时页面就是纯联网那条路。
+		if (!LocalEntryHidden)
 		{
-			RefreshLocalState();
-		}
-		catch (Exception ex)
-		{
-			LogSoft(ex, "OnAppearing 刷新本地状态");
-			ShowFatal("刷新本地模型状态失败：" + ex.Message);
-		}
-		// 每次进页面都回到「未勾选 + 不占内存」：本地模型必须用户手动勾选才会加载。
-		try
-		{
-			if (_localCheck != null && _localCheck.IsChecked) _localCheck.IsChecked = false;
-			NativeLlama.Unload();
-		}
-		catch (Exception ex)
-		{
-			LogSoft(ex, "OnAppearing 复位本地模型");
+			// 「每次出现都先提示」：构造时已经提示过的那一次不重复，之后每次回到这一页都提示
+			if (_localWarnedOnBuild) _localWarnedOnBuild = false;
+			else WarnLocalExperimental();
+			try
+			{
+				RefreshLocalState();
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "OnAppearing 刷新本地状态");
+				ShowFatal("刷新本地模型状态失败：" + ex.Message);
+			}
+			// 每次进页面都回到「未勾选 + 不占内存」：本地模型必须用户手动勾选才会加载。
+			try
+			{
+				if (_localCheck != null && _localCheck.IsChecked) _localCheck.IsChecked = false;
+				NativeLlama.Unload();
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "OnAppearing 复位本地模型");
+			}
 		}
 		try { App.LogNote("AI页 OnAppearing 完成"); } catch { }
 #if IOS

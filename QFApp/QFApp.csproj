@@ -83,6 +83,9 @@
     <!-- Resources/Images 下的图（logo/放大图标）同样按散图放进 App 根目录，
          ImageSource.FromFile("expand.png") 才找得到 -->
     <BundleResource Include="Resources\Images\*.png" LogicalName="%(Filename)%(Extension)" />
+    <!-- 生肖动态图（zodiac_ma.gif 等）：同样按散图放到 App 根目录，
+         FFImageLoading 的 CachedImage 用 Source="zodiac_ma.gif" 就能找到并自动播动画 -->
+    <BundleResource Include="Resources\Images\*.gif" LogicalName="%(Filename)%(Extension)" />
     <MauiImage Remove="Resources\Images\**" />
     <ImageAsset Include="Platforms\iOS\Assets.xcassets\**" />
   </ItemGroup>

@@ -156,16 +156,29 @@ public class HomePage : ContentPage
 			else _ = DisplayAlert("已切到离线", "不会再联网更新，查询/验证/方案都用本地缓存和包内数据计算。", "好");
 		};
 
-		HorizontalStackLayout topRow = new HorizontalStackLayout { Spacing = 8 };
-		topRow.Children.Add(switchBtn);
-		topRow.Children.Add(refresh);
+		// 左边两个按钮，右边生肖图标：用 Grid 的 Star + Auto 两列，图标才能贴住卡片右边缘
+		Grid topRow = new Grid
+		{
+			ColumnSpacing = 8,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		HorizontalStackLayout topLeft = new HorizontalStackLayout { Spacing = 8, VerticalOptions = LayoutOptions.Center };
+		topLeft.Children.Add(switchBtn);
+		topLeft.Children.Add(refresh);
 		// 按用户要求：主页不再显示「离线」切换按钮，默认走在线
-		// topRow.Children.Add(modeBtn);
-		// 当年生肖图标（随年份自动变：2026 马、2027 羊…）
+		// topLeft.Children.Add(modeBtn);
+		topRow.Add(topLeft, 0, 0);
+		// 当年生肖图标（随年份自动变：2026 马、2027 羊…），靠右对齐
 		try
 		{
-			topRow.Children.Add(QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
-				Color.FromArgb("#2E9E7E"), Colors.White));
+			View zodiac = QFApp.Services.ZodiacIcon.Chip(QFApp.Services.ZodiacIcon.CurrentYear(),
+				Color.FromArgb("#2E9E7E"), Colors.White);
+			zodiac.HorizontalOptions = LayoutOptions.End;
+			topRow.Add(zodiac, 1, 0);
 		}
 		catch
 		{
