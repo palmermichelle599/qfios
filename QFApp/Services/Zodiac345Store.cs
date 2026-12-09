@@ -25,14 +25,25 @@ public static class Zodiac345Store
 	/// <summary>存一份统计结果。文件名用「日期_期号」，同一期重复保存会覆盖。</summary>
 	public static string Save(string qiText, string text)
 	{
+		return Save(qiText, text, "");
+	}
+
+	/// <summary>
+	/// 同上，带类型前缀（例如一肖存成「20261209_一肖_343期.txt」），
+	/// 和三肖/四肖/五肖的存档分开，不混在一起。
+	/// </summary>
+	public static string Save(string qiText, string text, string prefix)
+	{
 		try
 		{
 			string safe = (qiText ?? "").Replace("/", "-").Replace("\\", "-").Replace(":", "").Trim();
 			if (safe.Length == 0) safe = DateTime.Now.ToString("yyyyMMdd-HHmm");
-			string name = DateTime.Now.ToString("yyyyMMdd") + "_" + safe + ".txt";
+			string head = string.IsNullOrEmpty(prefix) ? "" : prefix.Trim() + "_";
+			string name = DateTime.Now.ToString("yyyyMMdd") + "_" + head + safe + ".txt";
 			string path = Path.Combine(Dir, name);
 			StringBuilder sb = new StringBuilder();
 			sb.Append("期号=").Append(qiText ?? "").Append("\r\n");
+			if (!string.IsNullOrEmpty(prefix)) sb.Append("类型=").Append(prefix.Trim()).Append("\r\n");
 			sb.Append("保存时间=").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("\r\n");
 			sb.Append("----\r\n");
 			sb.Append(text ?? "");
@@ -49,6 +60,8 @@ public static class Zodiac345Store
 	{
 		public string Path = "";
 		public string Qi = "";
+		/// <summary>存档类型（「一肖」这类带前缀的存档；普通三/四/五肖为空）。</summary>
+		public string Type = "";
 		public string SavedAt = "";
 		public string Text = "";
 	}
@@ -68,6 +81,7 @@ public static class Zodiac345Store
 				foreach (string line in lines)
 				{
 					if (line.StartsWith("期号=", StringComparison.Ordinal)) e.Qi = line.Substring(3).Trim();
+					else if (line.StartsWith("类型=", StringComparison.Ordinal)) e.Type = line.Substring(3).Trim();
 					else if (line.StartsWith("保存时间=", StringComparison.Ordinal)) e.SavedAt = line.Substring(5).Trim();
 					else if (line == "----") continue;
 					else e.Text += line + "\n";

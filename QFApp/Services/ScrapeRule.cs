@@ -91,6 +91,33 @@ public sealed class ScrapeRule
 		}
 	}
 
+	/// <summary>按名字片段找规则：先看用户保存的 scrape_rules.json，没有再退回内置规则（老存档里没有新规则）。</summary>
+	public static ScrapeRule Find(string namePart)
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(namePart)) return null;
+			foreach (ScrapeRule r in Load())
+			{
+				if (r != null && (r.Name ?? "").Contains(namePart)) return r;
+			}
+		}
+		catch
+		{
+		}
+		try
+		{
+			foreach (ScrapeRule r in Builtin())
+			{
+				if (r != null && (r.Name ?? "").Contains(namePart)) return r;
+			}
+		}
+		catch
+		{
+		}
+		return null;
+	}
+
 	// 常用正则片段（逐字字符串，避免转义出错）
 	private const string ListPat = @"href=[""']([^""']*(?:show|article)\.aspx\?id=\d+)[""']";
 	private const string NamePat = @"[〖【\[]?\s*([\u4e00-\u9fa5A-Za-z0-9]{2,10})\s*[〗】\]]?";
@@ -210,6 +237,25 @@ public sealed class ScrapeRule
 				StatsTitle = "四肖出场概率",
 				TheoryPct = 33.33,
 				TheoryLabel = "12选4"
+			},
+			new ScrapeRule
+			{
+				// 澳门资料站的「①肖中特」：列表页只有最新一期，每个条目链到一个专栏详情页，
+				// 详情页里一行一个历史期（343期:『专栏①肖』【兔】开 ?? 准），取该期那一行即可。
+				// 统计在「三/四/五肖统计」页里选「一肖」模式，用 Services/YiXiaoScraper.cs 跑；
+				// 这里的 Url / ListPattern 就是抓取源，页面不写死地址。
+				Name = "一肖（澳门①肖中特 am1x）",
+				Url = "https://aa.5705755.com/Article/am1x",
+				ListPattern = "href=[\"']([^\"']*?/am1xinfo/id/\\d+\\.html)[\"'][^>]*>([^<]{0,160})</a>",
+				ItemPattern = @"(\d+)\s*期\s*[:：]\s*『([^』]{1,16}?)①肖』\s*[【\[]?\s*([鼠牛虎兔龙蛇马羊猴鸡狗猪])",
+				ItemPattern2 = "",
+				StopKeyword = "",
+				PeriodPattern = @"(\d+)\s*期",
+				ValueLength = 1,
+				Universe = "鼠牛虎兔龙蛇马羊猴鸡狗猪",
+				StatsTitle = "一肖出场概率",
+				TheoryPct = 8.33,
+				TheoryLabel = "12选1"
 			},
 			new ScrapeRule
 			{

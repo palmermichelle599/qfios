@@ -100,15 +100,16 @@ internal sealed class XyYearIndex
 ///      「期次或范围设置无效,不能计算.」，绝不回退到别的年份。
 ///   2. 往前期数跨年累计：从基准期往前数 need 期，本年期数不够就接着数上一年最后一期；
 ///      仍然不够就报「期次或范围设置无效,不能计算.」并不进入计算。
-///   3. need = 各项「会往回读多少期」的最大值：
-///        · 基准期在本年的期号（本年第 N 期，要求本年第 1 期起的数据）
+///   3. need = 各项「会往回读多少期」的最大值（只要真正用到的期数，放开到最小）：
 ///        · 期数 N（命令行 --periods / 界面「期数」）
 ///        · 各级「连对/连错」期数合计（窗口1 级别阈值 [41..52]，按级别实际用到的段求和）
 ///        · 历史分析期数（窗口1 [12]）
 ///        · 各窗口验证/批量/分析/统计期数（窗口2 [37]、窗口3 [9]、窗口4 [12]、窗口6 [12]）
 ///        · 排除相同公式期数（窗口1 [5]）、方案后期分析期数等提取条件里用到的期数
+///      注意：「基准期在本年的期号」（例如 342）只是年份定位，**不算** need ——
+///      只拿最近几十期数据也能算，只要够 need 期就行。
 ///   4. 每次运行往 stderr 打一行固定格式，便于和逍遥对拍：
-///        [base] 2026-342 FALS1437 本年已开 342 期 数据范围 2023-001..2026-342 往前可用 1438 期
+///        [base] 2026-342 FALS1437 本年已开 342 期 need=10 数据范围 2023-001..2026-342 往前可用 1438 期
 /// </summary>
 internal static class XyRangeGuard
 {
@@ -152,10 +153,8 @@ internal static class XyRangeGuard
 			if (v > need) need = v;
 		};
 
-		// 基准期在本年的期号：2026-342 是 2026 年第 342 期，要求本年从第 1 期起的数据。
-		// 拿错年份的数据（例如只剩最近几十期）会在这里被挡住 →「期次或范围设置无效」。
-		if (rows != null && endIndex >= 0 && endIndex < rows.Count && rows[endIndex] != null)
-			add("基准年内期号", rows[endIndex].Period);
+		// 注意：这里不把「基准期在本年的期号」算进来。342 只是年份里的定位，
+		// 不是查询深度 —— 数据只留最近几十期、但够 need 期，就应该照常算。
 		add("期数N", terms);
 
 		if (scheme != null && scheme.Flat != null && scheme.SetValues != null)
@@ -332,9 +331,9 @@ internal static class XyRangeGuard
 
 	/// <summary>
 	/// 往 stderr 打固定格式的基准诊断行（每次运行一行，方便和逍遥对拍）：
-	/// <c>[base] 2026-342 FALS1437 本年已开 342 期 数据范围 2023-001..2026-342 往前可用 1438 期</c>
+	/// <c>[base] 2026-342 FALS1437 本年已开 342 期 need=10 数据范围 2023-001..2026-342 往前可用 1438 期</c>
 	/// </summary>
-	public static void WriteDiag(List<XyVerify.Row> rows, int endIndex)
+	public static void WriteDiag(List<XyVerify.Row> rows, int endIndex, int need)
 	{
 		if (rows == null || rows.Count == 0 || endIndex < 0 || endIndex >= rows.Count) return;
 		try
@@ -343,6 +342,7 @@ internal static class XyRangeGuard
 			Console.Error.WriteLine("[base] " + Label(b)
 				+ " FALS" + endIndex
 				+ " 本年已开 " + (b == null ? 0 : b.Period) + " 期"
+				+ " need=" + need
 				+ " 数据范围 " + Label(rows[0]) + ".." + Label(b)
 				+ " 往前可用 " + (endIndex + 1) + " 期");
 		}

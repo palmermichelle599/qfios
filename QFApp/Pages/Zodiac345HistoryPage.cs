@@ -71,7 +71,7 @@ namespace QFApp.Pages
 
 		public Zodiac345HistoryPage()
 		{
-			Title = "三肖统计历史";
+			Title = "肖统计历史";
 			BackgroundColor = PageColor;
 			Build();
 		}
@@ -314,7 +314,7 @@ namespace QFApp.Pages
 			head.Add(back, 0, 0);
 			head.Add(new Label
 			{
-				Text = "三肖统计历史（★ = 本期特肖）",
+				Text = "肖统计历史（三/四/五·一肖　★ = 本期特肖）",
 				FontSize = 15,
 				FontAttributes = FontAttributes.Bold,
 				TextColor = TitleColor,
@@ -784,6 +784,8 @@ namespace QFApp.Pages
 			string title = period > 0
 				? "第" + QiText(e.Qi) + "期"
 				: "期号 " + (string.IsNullOrEmpty(e.Qi) ? "?" : e.Qi.Trim());
+			// 一份存档标了类型（例如「一肖」）就在期号前戴上，和三肖/四肖/五肖的存档一眼分开
+			if (!string.IsNullOrEmpty(e.Type)) title = "【" + e.Type + "】" + title;
 			if (sx.Length > 0) title += "　已开奖：特肖 " + sx;
 			else if (period <= 0) title += "　（期号认不出来，没法对照开奖）";
 			else title += "　开奖库里没有这一期";
