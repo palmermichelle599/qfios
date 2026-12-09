@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using CommunityToolkit.Maui.Behaviors;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Controls.Shapes;
@@ -158,7 +159,7 @@ public class PlanPage : ContentPage
 			HeightRequest = 320
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
-		flowIn.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor });
+		flowIn.Children.Add(new Label { Text = "🌳 方案流程（点按选中，长按弹出步骤菜单）", FontSize = 14, TextColor = TitleColor });
 		flowIn.Children.Add(new ScrollView { Content = _flowList, HeightRequest = 270 });
 		flowBox.Content = flowIn;
 		root.Children.Add(flowBox);
@@ -665,7 +666,7 @@ public class PlanPage : ContentPage
 
 		_design.Children.Add(new Label
 		{
-			Text = "点选步骤回填参数，点步骤行右侧「⋮」弹出操作菜单（返回设置/复制/删除…）；红字=无效步骤",
+			Text = "点按步骤选中并回填参数，长按步骤弹出操作菜单（返回设置/复制/删除…）；红字=无效步骤",
 			FontSize = 11,
 			TextColor = SubColor
 		});
@@ -1053,7 +1054,7 @@ public class PlanPage : ContentPage
 		return row;
 	}
 
-	/// <summary>步骤行右侧 ⋮：返回设置 / 详细设置 / 增删步骤等（对应桌面版长按菜单）。</summary>
+	/// <summary>步骤行长按（原来行尾那个「⋮」）：返回设置 / 详细设置 / 增删步骤等（对应桌面版长按菜单）。</summary>
 	private async System.Threading.Tasks.Task ShowStepMenu(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
@@ -2331,7 +2332,7 @@ public class PlanPage : ContentPage
 				string verdict = stepInvalid ? "（无效）" : (stepUnchecked ? "（未校验）" : "");
 				string line = indent + mark + st.ClassName + "." + ActionText(i) + pa + pcount
 					+ (!hasChild && hasParams ? " (有详细参数)" : "") + verdict;
-				// 第一处原因直接写在行尾，完整原因在信息页「校验明细」和 ⋮「详细设置」里
+				// 第一处原因直接写在行尾，完整原因在信息页「校验明细」和「详细设置」里
 				string vnote = "";
 				if (cr != null)
 				{
@@ -2346,40 +2347,32 @@ public class PlanPage : ContentPage
 					TextColor = stepInvalid ? Colors.Red : (stepUnchecked ? WarnColor : TitleColor),
 					LineBreakMode = LineBreakMode.WordWrap
 				};
-				Grid lineBox = new Grid
-				{
-					ColumnSpacing = 4,
-					ColumnDefinitions =
-					{
-						new ColumnDefinition { Width = GridLength.Star },
-						new ColumnDefinition { Width = GridLength.Auto }
-					}
-				};
-				lineBox.Add(lb, 0, 0);
-				Button menu = new Button
-				{
-					Text = "⋮",
-					FontSize = 18,
-					WidthRequest = 36,
-					HeightRequest = 30,
-					Padding = new Thickness(0),
-					BackgroundColor = Colors.Transparent,
-					TextColor = SubColor
-				};
-				menu.Clicked += delegate { _ = ShowStepMenu(captured); };
-				lineBox.Add(menu, 1, 0);
-
+				// 行尾不再放「⋮」按钮：整行可点可长按。
+				// 点按 = 选中这一步（回填设计页）；长按 = 弹和原「⋮」同一份菜单（ShowStepMenu）。
+				// 用 Toolkit 的 TouchBehavior 而不是自拼计时器：iOS 上是 UIGestureRecognizer，
+				// ScrollView 的 pan 一动就会被取消（不会滑一下弹菜单），滚动手感和原来一样。
 				Border row = new Border
 				{
 					Padding = new Thickness(8, 6),
 					BackgroundColor = Colors.Transparent,
 					StrokeThickness = 0,
 					StrokeShape = new RoundRectangle { CornerRadius = 8 },
-					Content = lineBox
+					Content = lb
 				};
-				TapGestureRecognizer tap = new TapGestureRecognizer();
-				tap.Tapped += delegate { SelectStep(captured); };
-				row.GestureRecognizers.Add(tap);
+				// 设了 LongPressCommand 后，长按就不会再触发 Command（Toolkit 明确保证），所以点按/长按不会同时响应
+				TouchBehavior touch = new TouchBehavior
+				{
+					LongPressDuration = 500,
+					PressedBackgroundColor = Color.FromArgb("#DCE8FF"),   // 按住时的浅色底，先让用户看见按到哪一行
+					Command = new Command(() => SelectStep(captured)),
+					LongPressCommand = new Command(() =>
+					{
+						// 长按选中态：整行变蓝（和点选同一套高亮），再弹原来的步骤菜单
+						HighlightFlow(captured);
+						_ = ShowStepMenu(captured);
+					})
+				};
+				row.Behaviors.Add(touch);
 				_flowRows.Add(row);
 				_flowRowLabels.Add(lb);
 				_flowRowInvalid.Add(stepInvalid);
