@@ -1262,16 +1262,320 @@ public class PlanPage : ContentPage
 		}
 		if (page == null)
 		{
-			// 循环类（目录循环/数字循环）、基本操作类、方案后期类没有独立窗口：
-			// 选中这一步，并在下方表单里编辑它的参数，给个提示免得以为没反应。
-			SelectStep(index);
-			await DisplayAlert("这一步没有独立窗口",
-				"「" + _current.Steps[index].ClassName + "." + ActionText(index) + "」属于"
-				+ (w == 7 || w == 0 ? "循环/基本操作类" : "方案后期处理类")
-				+ "，没有单独的设置窗口。\n\n它的参数就在下方步骤设置里编辑（数字循环的起止数、上交方式等）。",
+			// 循环类（窗口0）、基本操作类（窗口7）、方案后期处理类（窗口9）没有独立页面：
+			// 给它们弹一个按动作定制的设置窗口（字段照着源码 m_nWorkHelp1/2 和文本参数来）。
+			await ShowStepParamEditor(index);
+			return;
+		}
+		await Navigation.PushAsync(page);
+	}
+
+	/// <summary>步骤参数编辑窗口的一个字段。</summary>
+	private sealed class StepField
+	{
+		public string Label;
+		public string Kind;        // int / pick / text
+		public string[] Options;   // pick 用
+		public int ParamIndex;     // 0 = m_nWorkHelp1，1 = m_nWorkHelp2
+		public int Offset;         // pick：写入值 = SelectedIndex + Offset
+		public int Min, Max;
+		public int Value;
+		public string Text;
+		public string Hint;
+		public Entry Entry;
+		public Picker Picker;
+	}
+
+	private static StepField IntField(string label, int paramIndex, int value, int min, int max, string hint = "")
+	{
+		return new StepField { Label = label, Kind = "int", ParamIndex = paramIndex, Value = value, Min = min, Max = max, Hint = hint ?? "" };
+	}
+
+	private static StepField PickField(string label, int paramIndex, int value, string[] options, int offset, string hint = "")
+	{
+		return new StepField { Label = label, Kind = "pick", ParamIndex = paramIndex, Value = value, Options = options, Offset = offset, Hint = hint ?? "" };
+	}
+
+	private static StepField TextField(string label, string text, string hint = "")
+	{
+		return new StepField { Label = label, Kind = "text", Text = text ?? "", Hint = hint ?? "" };
+	}
+
+	/// <summary>按「窗口 + 动作码」列这一步真正需要的参数（照 ChuliFanganWindowN / m_nWorkHelp1/2）。</summary>
+	private static List<StepField> BuildStepFields(FanFile.Step st)
+	{
+		List<StepField> f = new List<StepField>();
+		if (st == null) return f;
+		int h1 = st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0;
+		int h2 = st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0;
+		string[] tongwei = { "同位", "最高同位", "最低同位", "绝对同位", "最高绝对同位", "最低绝对同位" };
+		switch (st.Sub)
+		{
+			case 0:   // 目录循环类
+				switch (st.Act)
+				{
+					case 1:   // 数字循环
+						f.Add(IntField("起始数", 0, h1, 1, 100000, "从起始数开始，每次 +1"));
+						f.Add(IntField("结束数", 1, h2, 1, 100000, "到结束数为止；起始 > 结束时倒着数"));
+						break;
+					case 3:   // 默认目录的名称循环
+						f.Add(PickField("用库", 0, h1, new[] { "通用库 (.txt)", "专用库 (.xyk)" }, 0, "按扩展名挑文件"));
+						break;
+					case 5:   // 同位循环
+						f.Add(IntField("判断期数", 0, h1, 1, 99, "往前看几期的同位"));
+						f.Add(PickField("同位模式", 1, h2, tongwei, 1, "对应 m_nWorkHelp2 = 1..6"));
+						break;
+					case 6:   // 多期计算直送数据中心
+						f.Add(IntField("期数", 0, h1, 2, 99, "最近 N 期整批送数据中心"));
+						break;
+				}
+				break;
+
+			case 7:   // 基本操作类
+				switch (st.Act)
+				{
+					case 21:  // 修改当前循环的计算方向
+						f.Add(IntField("计算方向", 0, h1, 1, 9, "1..6 平码一~六，7 特别号"));
+						break;
+					case 22:  // 增减当前循环的期次位置
+						f.Add(IntField("增减期次", 0, h1, -1000, 1000, "负数为往前调"));
+						break;
+					case 23:  // 当前循环数字 → 默认名称
+					case 24:  // 默认名称 → 默认目录
+					case 27:  // 清空所有文本框
+						break;
+					case 25:  // 设置当前循环默认目录（文本参数在下面统一加）
+					case 26:  // 设置当前循环默认名称
+						break;
+					case 13:  // 文本框内容添到另一文本框
+					case 14:  // 文本框内容替换另一文本框
+						f.Add(IntField("源文本框号", 0, h1, 12, 82, "12..82"));
+						f.Add(IntField("目标文本框号", 1, h2, 12, 82, "12..82"));
+						break;
+					case 15:  // 保存到指定文本文件
+					case 28:  // 添加到指定文本文件
+					case 16:  // 指定文本文件替换文本框
+					case 29:  // 指定文本文件添加文本框
+						f.Add(IntField("文本框号", 0, h1, 12, 82, "12..82"));
+						break;
+					default:  // 其余都是「文本框号」
+						f.Add(IntField("文本框号", 0, h1, 12, 82, "12..82（原版文本框编号）"));
+						break;
+				}
+				break;
+
+			case 9:   // 方案后期处理类
+				switch (st.Act)
+				{
+					case 1:   // 设置写测试暂存器
+						f.Add(PickField("写测试暂存器", 0, h1, new[] { "不允许", "允许" }, 0, "是否允许写 11 号测试暂存器"));
+						break;
+					case 2:   // 默认方案结果的组合提取（组合条件在下面统一加）
+						f.Add(IntField("分析期数", 0, h1, 1, 99, ""));
+						break;
+					case 4:   // 默认方案结果的同位
+						f.Add(IntField("判断期数", 0, h1, 1, 99, ""));
+						f.Add(PickField("同位模式", 1, h2, tongwei, 1, "对应 m_nWorkHelp2 = 1..6"));
+						break;
+					case 6:   // 清空指定暂存器
+						f.Add(IntField("暂存器号", 0, h1, 1, 11, "1..11"));
+						break;
+					case 7:   // 暂存器替换文本框
+					case 8:   // 暂存器添加文本框
+						f.Add(IntField("暂存器号", 0, h1, 1, 11, "1..11"));
+						f.Add(IntField("文本框号", 1, h2, 12, 82, "12..82"));
+						break;
+					case 9:   // 数据中心组合处理（组合条件在下面统一加）
+					case 10:  // 数据中心带次数组合处理
+						break;
+					case 11:  // 默认方案结果送数据中心
+						f.Add(IntField("期数", 0, h1, 1, 99, "最近 N 期方案结果送数据中心"));
+						break;
+					case 12:  // 数据中心显示到文本框
+						f.Add(IntField("文本框号", 0, h1, 12, 82, "12..82"));
+						break;
+				}
+				break;
+		}
+		return f;
+	}
+
+	/// <summary>这一步要不要文本参数（目录/名称/文件路径/组合条件）。</summary>
+	private static bool StepNeedsText(FanFile.Step st)
+	{
+		if (st == null) return false;
+		if (st.Sub == 7) return st.Act == 25 || st.Act == 26 || st.Act == 15 || st.Act == 16 || st.Act == 28 || st.Act == 29;
+		if (st.Sub == 9) return st.Act == 2 || st.Act == 9 || st.Act == 10;
+		return false;
+	}
+
+	/// <summary>窗口0/7/9 的步骤设置窗口：按动作给出字段，改完写回 h1/h2/文本参数并重载方案（流程树跟着变）。</summary>
+	private async System.Threading.Tasks.Task ShowStepParamEditor(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[index];
+		int rm = st.Params != null && st.Params.Length > 2 ? st.Params[2] : 0;
+		int save = st.Params != null && st.Params.Length > 3 ? st.Params[3] : 0;
+		string oldText = "";
+		bool hasTextSlot = false;
+		try
+		{
+			oldText = FanParamEdit.GetText(_current, st);
+			hasTextSlot = FanParamEdit.StringIndex(_current, st) > 0;
+		}
+		catch
+		{
+		}
+
+		List<StepField> fields = BuildStepFields(st);
+		bool wantsText = StepNeedsText(st);
+		if (fields.Count == 0 && !(wantsText && hasTextSlot) && rm == 0 && save == 0)
+		{
+			await DisplayAlert("该步骤没有可编辑参数",
+				"「" + st.ClassName + "." + ActionText(index) + "」这一步没有需要填写的参数"
+				+ (wantsText ? "（原方案里也没有它的文本参数槽）" : "") + "。",
 				"好");
 			return;
 		}
+
+		ContentPage page = new ContentPage { Title = "步骤设置", BackgroundColor = PageColor };
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(14, 12, 14, 24) };
+		root.Children.Add(new Label
+		{
+			Text = "第 " + (index + 1) + " 步  " + st.ClassName + "." + ActionText(index),
+			FontSize = 15,
+			TextColor = TitleColor,
+			FontAttributes = FontAttributes.Bold,
+			LineBreakMode = LineBreakMode.WordWrap
+		});
+		root.Children.Add(new Label
+		{
+			Text = "字段照逍遥源码这一步真正用的参数（m_nWorkHelp1/2、文本参数）。保存后写回方案，流程树会立刻更新。",
+			FontSize = 11,
+			TextColor = SubColor,
+			LineBreakMode = LineBreakMode.WordWrap
+		});
+
+		foreach (StepField f in fields)
+		{
+			if (f.Kind == "int")
+			{
+				f.Entry = new Entry { Text = f.Value.ToString(), Keyboard = Keyboard.Numeric, FontSize = 14 };
+				root.Children.Add(F(f.Label + "（" + f.Min + ".." + f.Max + "）", f.Entry));
+			}
+			else if (f.Kind == "pick")
+			{
+				f.Picker = new Picker { Title = f.Label, FontSize = 14 };
+				foreach (string o in f.Options) f.Picker.Items.Add(o);
+				f.Picker.SelectedIndex = Math.Max(0, Math.Min(f.Options.Length - 1, f.Value - f.Offset));
+				root.Children.Add(F(f.Label, f.Picker));
+			}
+			else
+			{
+				f.Entry = new Entry { Text = f.Text ?? "", FontSize = 14 };
+				root.Children.Add(F(f.Label, f.Entry));
+			}
+			if (!string.IsNullOrEmpty(f.Hint))
+				root.Children.Add(new Label { Text = f.Hint, FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
+		}
+
+		StepField textField = null;
+		if (wantsText)
+		{
+			if (hasTextSlot)
+			{
+				textField = TextField("文本参数", oldText, "目录 / 名称 / 文件路径 / 组合条件");
+				textField.Entry = new Entry { Text = oldText ?? "", FontSize = 14 };
+				root.Children.Add(F("文本参数", textField.Entry));
+				root.Children.Add(new Label { Text = "目录 / 名称 / 文件路径 / 组合条件", FontSize = 10, TextColor = SubColor });
+			}
+			else
+			{
+				root.Children.Add(new Label
+				{
+					Text = "这一步在原方案里没有文本参数槽，这里改不了文本参数。",
+					FontSize = 10,
+					TextColor = WarnColor,
+					LineBreakMode = LineBreakMode.WordWrap
+				});
+			}
+		}
+
+		Picker tiqu = new Picker { Title = "结果提取", FontSize = 14 };
+		string[] makes = (_makeNames != null && _makeNames.Length > 0)
+			? _makeNames
+			: new[] { "不提取", "结果综合", "取最低位", "取最高位", "取次数", "直送数据中心" };
+		foreach (string m in makes) tiqu.Items.Add(m);
+		tiqu.SelectedIndex = Math.Max(0, Math.Min(makes.Length - 1, rm));
+		root.Children.Add(F("结果提取", tiqu));
+
+		Picker submit = new Picker { Title = "上交方式", FontSize = 14 };
+		submit.Items.Add("上交父步骤");
+		for (int k = 1; k <= 11; k++) submit.Items.Add("添加暂存器" + k);
+		submit.SelectedIndex = Math.Max(0, Math.Min(11, save));
+		root.Children.Add(F("上交方式", submit));
+
+		Button saveBtn = new Button
+		{
+			Text = "保存到方案",
+			FontSize = 13,
+			CornerRadius = 18,
+			HeightRequest = 42,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		Button cancelBtn = new Button
+		{
+			Text = "取消",
+			FontSize = 13,
+			CornerRadius = 18,
+			HeightRequest = 42,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor
+		};
+		HorizontalStackLayout btns = new HorizontalStackLayout { Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+		btns.Children.Add(saveBtn);
+		btns.Children.Add(cancelBtn);
+		root.Children.Add(btns);
+		page.Content = new ScrollView { Content = root };
+		cancelBtn.Clicked += delegate { _ = Navigation.PopAsync(); };
+
+		saveBtn.Clicked += delegate
+		{
+			byte[] oldData = _current.Save();
+			foreach (StepField f in fields)
+			{
+				if (f.Kind == "int")
+				{
+					int v;
+					if (!int.TryParse((f.Entry.Text ?? "").Trim(), out v))
+					{
+						_ = DisplayAlert("参数无效", f.Label + " 要填数字。", "好");
+						return;
+					}
+					if (v < f.Min) v = f.Min;
+					if (v > f.Max) v = f.Max;
+					_current.SetParam(index, f.ParamIndex, v);
+				}
+				else if (f.Kind == "pick")
+				{
+					if (f.Picker.SelectedIndex < 0)
+					{
+						_ = DisplayAlert("参数无效", "请选择「" + f.Label + "」。", "好");
+						return;
+					}
+					_current.SetParam(index, f.ParamIndex, f.Picker.SelectedIndex + f.Offset);
+				}
+			}
+			if (textField != null && textField.Entry != null)
+				FanParamEdit.SetText(_current, st, textField.Entry.Text ?? "");
+			if (tiqu.SelectedIndex >= 0) _current.SetParam(index, 2, tiqu.SelectedIndex);
+			if (submit.SelectedIndex >= 0) _current.SetParam(index, 3, submit.SelectedIndex);
+			byte[] newData = _current.Save();
+			WritePlanAndReload(oldData, newData, -1);   // 写 .bak + 方案文件并重载，流程树文字跟着变
+			_ = Navigation.PopAsync();
+		};
+
 		await Navigation.PushAsync(page);
 	}
 
