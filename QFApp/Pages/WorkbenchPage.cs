@@ -80,8 +80,8 @@ public class WorkbenchPage : ContentPage
 	{
 		_mode = mode;
 		Title = TitleOf(mode);
-		// 项数：一到八项（按用户要求上限 8）
-		for (int i = 1; i <= 8; i++) _terms.Items.Add(CnNum(i) + "项");
+		// 项数：1..36（原版「设置公式项数」范围 1..36），用全屏列表选，不再用 iOS 原生小滚轮
+		for (int i = 1; i <= 36; i++) _terms.Items.Add(CnNum(i) + "项");
 		_terms.SelectedIndex = 5;   // 原版默认六项
 
 		// 属性类型：显示成「肖位类[模12]」这种原版写法
@@ -217,7 +217,7 @@ public class WorkbenchPage : ContentPage
 		Grid r3 = ThreeCol();
 		r3.Add(Field("查询期", PickList.Attach(this, _period, "查询期")), 0, 0);
 		r3.Add(Field("参数", _pickParams), 1, 0);
-		r3.Add(Field("项数", _terms), 2, 0);
+		r3.Add(Field("项数", PickList.Attach(this, _terms, "项数")), 2, 0);
 		form.Children.Add(r3);
 
 		// ④ 公式显示和保存 / 专用格式

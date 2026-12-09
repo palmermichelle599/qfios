@@ -1,4 +1,5 @@
 using System;
+using Microsoft.Maui.Controls.PlatformConfiguration;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Graphics;
@@ -51,6 +52,11 @@ internal static class PickList
 					BarBackgroundColor = Color.FromArgb("#F5F6F8"),
 					BarTextColor = Fg
 				};
+				// iOS 13+ 的 modal 默认是「页 sheet」卡片样式（看起来就是半屏）；强制全屏呈现，
+				// 让列表和以前一样占满整屏（弹层自己的「先关、再回调」顺序不受影响）。
+				Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.Page.SetModalPresentationStyle(
+					np.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>(),
+					Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
 				await page.Navigation.PushModalAsync(np);
 			}
 			catch

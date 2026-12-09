@@ -894,7 +894,9 @@ public static class MxyEngine
         v[Index["总合尾"]] = DigitSum(total) % 10;
         v[Index["总分数"]] = total;
         // 源码 BaseData.cpp:17760：参数下标 8 = m_nTimes（该行期号），不是上期和值
-        v[Index["上期数"]] = prevPeriod > 0 ? prevPeriod : period;
+        // 2026-12-09 实测校准：逍遥 2026-342 的「上期数」= 342（该行期号），
+        // 我们原来填 341（上一行期号）→ 所有含「上期数」的公式常数整体偏 1，集合 100% 对不上。
+        v[Index["上期数"]] = period;
         v[Index["开奖年"]] = year;
         v[Index["开奖月"]] = month;
         v[Index["开奖日"]] = day;
