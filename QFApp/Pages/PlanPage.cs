@@ -1368,7 +1368,7 @@ public class PlanPage : ContentPage
 				switch (st.Act)
 				{
 					case 1:   // 设置写测试暂存器
-						f.Add(PickField("写测试暂存器", 0, h1, new[] { "不允许", "允许" }, 0, "是否允许写 11 号测试暂存器"));
+						f.Add(PickField("写测试暂存器", 0, h1, new[] { "不允许", "允许" }, 0, "源码固定写 11 号测试暂存器；0=不允许、1=允许"));
 						break;
 					case 2:   // 默认方案结果的组合提取（组合条件在下面统一加）
 						f.Add(IntField("分析期数", 0, h1, 1, 99, ""));
@@ -1573,6 +1573,7 @@ public class PlanPage : ContentPage
 			if (submit.SelectedIndex >= 0) _current.SetParam(index, 3, submit.SelectedIndex);
 			byte[] newData = _current.Save();
 			WritePlanAndReload(oldData, newData, -1);   // 写 .bak + 方案文件并重载，流程树文字跟着变
+			SwitchTab(0);                               // 回到「管理」页，直接看到流程树的新参数
 			_ = Navigation.PopAsync();
 		};
 
