@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -87,6 +88,7 @@ public static class DrawStore
 	/// <summary>当前 Rows 属于哪个彩种（下标）。换了彩种就要重载。</summary>
 	public static int LoadedType = -1;
 
+	/// <summary>装载开奖记录：本地缓存（XY\开奖数据\xxx记录.txt）优先，其次包内数据。绝不用没抓到的期次凑数。</summary>
 	public static async Task<List<Draw>> LoadAsync(bool force)
 	{
 		if (Rows.Count > 0 && !force)
@@ -94,30 +96,150 @@ public static class DrawStore
 			return Rows;
 		}
 		string text = await DrawRepo.LoadAsync();
-		// 换彩种后如果拿不到数据，必须清空，否则会显示上一个彩种的旧记录
-		if (string.IsNullOrWhiteSpace(text))
-		{
-			Rows.Clear();
-			LoadedType = DrawRepo.Current;
-			return Rows;
-		}
-		List<Draw> list = Parse(text);
-		// 显示期号对齐网站：源期号 + 该彩种的偏移
+		// 换彩种后如果拿不到数据，list 为空 → Rows 必须清空，否则会显示上一个彩种的旧记录
+		List<Draw> list = string.IsNullOrWhiteSpace(text) ? new List<Draw>() : Parse(text);
+		ApplyOffset(list);
+		Rows.Clear();
+		Rows.AddRange(list);
+		LoadedType = DrawRepo.Current;
+		return Rows;
+	}
+
+	/// <summary>显示期号对齐网站：源期号 + 该彩种的偏移（写入本地文件的一律是源期号，不带偏移）。</summary>
+	private static void ApplyOffset(List<Draw> list)
+	{
 		try
 		{
 			int off = DrawRepo.Cur != null ? DrawRepo.Cur.PeriodOffset : 0;
-			if (off != 0)
+			if (off == 0 || list == null) return;
+			foreach (Draw d in list) d.Period += off;
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>重新读本地开奖记录文件 + 重新解析 + 重新装进内存（历史页 ⟳ 用，绝不联网造数据）。</summary>
+	public static async Task ReloadLocalAsync()
+	{
+		await LoadAsync(true);
+	}
+
+	/// <summary>
+	/// 把「抓到的单期」并进本地开奖库并落盘（XY\开奖数据\xxx记录.txt），然后重新装进内存。
+	/// 只写真实抓到的记录：同（日期, 期号）已有记录会被这条覆盖，其它期次一字不动。
+	/// </summary>
+	public static async Task<bool> SaveDrawAsync(Draw one)
+	{
+		if (one == null || string.IsNullOrEmpty(one.Date)) return false;
+		try
+		{
+			DrawType t = DrawRepo.Cur;
+			if (t == null || t.IsCustom) return false;
+			string text = await DrawRepo.LoadAsync();
+			List<Draw> list = string.IsNullOrWhiteSpace(text) ? new List<Draw>() : Parse(text);
+			List<Draw> merged = Merge(list, new List<Draw> { one });
+			WriteCache(merged);
+			await LoadAsync(true);
+			return true;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>把合并后的记录写回本地缓存（源格式，不含期号偏移）。</summary>
+	private static void WriteCache(List<Draw> rows)
+	{
+		try
+		{
+			DrawType t = DrawRepo.Cur;
+			if (t == null || t.IsCustom) return;
+			string path = DrawRepo.LocalPath(t);
+			string dir = Path.GetDirectoryName(path);
+			if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+			File.WriteAllText(path, ToText(rows));
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>记录格式化成「YYYY-MM-DD 期号 7 个号码」（和包内 qf/q00011.txt、桌面版记录文件一致）。</summary>
+	public static string ToText(List<Draw> rows)
+	{
+		StringBuilder sb = new StringBuilder();
+		if (rows == null) return "";
+		foreach (Draw d in rows)
+		{
+			if (d == null || string.IsNullOrEmpty(d.Date)) continue;
+			sb.Append(d.Date).Append(' ').Append(d.Period.ToString("000"));
+			int n = d.BallCount > 0 && d.BallCount <= d.Balls.Length ? d.BallCount : 7;
+			for (int i = 0; i < n; i++) sb.Append(' ').Append(d.Balls[i].ToString("00"));
+			sb.Append('\n');
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>最近一期（按开奖日期，其次期号）。</summary>
+	public static Draw Latest(List<Draw> list)
+	{
+		Draw best = null;
+		try
+		{
+			if (list == null) return null;
+			foreach (Draw d in list)
 			{
-				foreach (Draw d in list) d.Period += off;
+				if (d == null || string.IsNullOrEmpty(d.Date)) continue;
+				if (best == null || CompareDraw(d, best) > 0) best = d;
 			}
 		}
 		catch
 		{
 		}
-		Rows.Clear();
-		Rows.AddRange(list);
-		LoadedType = DrawRepo.Current;
-		return Rows;
+		return best;
+	}
+
+	/// <summary>比较两期的先后：先比开奖日期，再比期号（期号每年从 001 重来，单比期号会乱）。</summary>
+	private static int CompareDraw(Draw a, Draw b)
+	{
+		int c = string.CompareOrdinal(a.Date ?? "", b.Date ?? "");
+		if (c != 0) return c;
+		return a.Period.CompareTo(b.Period);
+	}
+
+	/// <summary>按（日期, 期号）合并两份记录：second 里同键的覆盖 first，结果按日期排序。</summary>
+	private static List<Draw> Merge(List<Draw> first, List<Draw> second)
+	{
+		List<Draw> result = new List<Draw>(first.Count + second.Count);
+		Dictionary<string, int> index = new Dictionary<string, int>(StringComparer.Ordinal);
+		if (first != null)
+		{
+			foreach (Draw d in first)
+			{
+				if (d == null || string.IsNullOrEmpty(d.Date)) continue;
+				index[d.Date + "|" + d.Period] = result.Count;
+				result.Add(d);
+			}
+		}
+		if (second != null)
+		{
+			foreach (Draw d in second)
+			{
+				if (d == null || string.IsNullOrEmpty(d.Date)) continue;
+				string key = d.Date + "|" + d.Period;
+				int at;
+				if (index.TryGetValue(key, out at)) result[at] = d;
+				else
+				{
+					index[key] = result.Count;
+					result.Add(d);
+				}
+			}
+		}
+		result.Sort(CompareDraw);
+		return result;
 	}
 
 	public static List<Draw> Parse(string text)

@@ -75,6 +75,8 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(LocalCheck)' != 'true'">
+    <!-- Resources\Raw\ 全部打进 App（LogicalName 去掉目录前缀），qf\*.txt 是各彩种随附开奖数据。
+         注意：不要再为单个数据文件写第二条 MauiAsset Include，否则同一个 LogicalName 会重复打包。 -->
     <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- 图标：传统散图方式（本工程的 actool/Assets.car 一直不生成） -->
     <BundleResource Include="Platforms\iOS\Icons\*.png" LogicalName="%(Filename)%(Extension)" />

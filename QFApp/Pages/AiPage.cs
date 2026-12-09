@@ -52,7 +52,7 @@ public class AiPage : ContentPage
 	private readonly Entry _vKey = new Entry { Placeholder = "视觉模型 Key（可选，如通义千问）", IsPassword = true, FontSize = 12 };
 	private readonly Entry _vModel = new Entry { Text = "qwen-vl-max", FontSize = 12 };
 	private readonly Entry _vBase = new Entry { Text = "https://dashscope.aliyuncs.com/compatible-mode/v1", FontSize = 12 };
-	private readonly Editor _input = new Editor { Placeholder = "问点什么，比如：帮我验证这 200 条公式最近 10 期命中如何", HeightRequest = 76, FontSize = 13, BackgroundColor = Colors.White, AutoSize = EditorAutoSizeOption.Disabled };
+	private readonly Editor _input = new Editor { Placeholder = "问点什么…", HeightRequest = 76, FontSize = 13, BackgroundColor = Colors.White, AutoSize = EditorAutoSizeOption.Disabled, VerticalOptions = LayoutOptions.Fill };
 	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4) };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
@@ -160,7 +160,10 @@ public class AiPage : ContentPage
 		{
 		}
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
+		// 头部整体收紧：间距 10→6、顶部内边距 8→0，标题/说明字号也降一档，
+		// 目标是把「标题 + 模型按钮 + 设置按钮 + 说明 + 本地模型行」这块高度砍掉约三分之一，
+		// 一屏里能多看到几条聊天内容（下面的聊天框同时加高，见 logBox）。
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(12, 0, 12, 12) };
 		// 红条永远在最上面：初始化/刷新出错的唯一提示位（正常时不占高度）
 		if (_errBar != null)
 		{
@@ -175,30 +178,34 @@ public class AiPage : ContentPage
 			}
 			root.Children.Add(_errBar);
 		}
-		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 20, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		root.Children.Add(new Label { Text = "🤖 AI 助手", FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) });
 		root.Children.Add(new Label
 		{
 			Text = "接入 DeepSeek 后可对话；它能调用本机的「验证公式 / 开奖数据」自己算，再回答你",
-			FontSize = 11,
-			TextColor = SubColor
+			FontSize = 10,
+			TextColor = SubColor,
+			// 这行说明只占一行（原来换行成两行，白占十几像素），放不下就用省略号
+			MaxLines = 1,
+			LineBreakMode = LineBreakMode.TailTruncation
 		});
 
 		// 本地模型（离线推理）：只有「本地引擎包」链接了 libqf，并且 models 目录里有 >50MB 的 .gguf 才可用
 		_localCheck = new CheckBox { IsChecked = false };
-		_localState = new Label { FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
-		HorizontalStackLayout localRow = new HorizontalStackLayout { Spacing = 6 };
+		_localState = new Label { FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center };
+		HorizontalStackLayout localRow = new HorizontalStackLayout { Spacing = 4, Margin = new Thickness(0, -2, 0, 0) };
 		localRow.Children.Add(_localCheck);
-		localRow.Children.Add(new Label { Text = "🤖 本地模型（离线）", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
+		localRow.Children.Add(new Label { Text = "🤖 本地模型（离线）", FontSize = 11, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
 		localRow.Children.Add(_localState);
 		Button reloadLocal = new Button
 		{
 			Text = "重载",
-			FontSize = 11,
-			HeightRequest = 26,
-			Padding = new Thickness(8, 0),
-			CornerRadius = 8,
+			FontSize = 10,
+			HeightRequest = 22,
+			Padding = new Thickness(6, 0),
+			CornerRadius = 7,
 			BackgroundColor = Color.FromArgb("#EEF2F6"),
-			TextColor = TitleColor
+			TextColor = TitleColor,
+			VerticalOptions = LayoutOptions.Center
 		};
 		reloadLocal.Clicked += delegate
 		{
@@ -214,12 +221,13 @@ public class AiPage : ContentPage
 		Button pickModel = new Button
 		{
 			Text = "模型 ▾",
-			FontSize = 11,
-			HeightRequest = 26,
-			Padding = new Thickness(8, 0),
-			CornerRadius = 8,
+			FontSize = 10,
+			HeightRequest = 22,
+			Padding = new Thickness(6, 0),
+			CornerRadius = 7,
 			BackgroundColor = Color.FromArgb("#E8F0FF"),
-			TextColor = Color.FromArgb("#2F6BFF")
+			TextColor = Color.FromArgb("#2F6BFF"),
+			VerticalOptions = LayoutOptions.Center
 		};
 		pickModel.Clicked += async delegate
 		{
@@ -256,8 +264,8 @@ public class AiPage : ContentPage
 		Button toggle = new Button
 		{
 			Text = "⚙️ AI 设置（点开填写 Key）",
-			FontSize = 12,
-			HeightRequest = 34,
+			FontSize = 11,
+			HeightRequest = 30,
 			CornerRadius = 8,
 			BackgroundColor = Color.FromArgb("#EEF2F8"),
 			TextColor = TitleColor
@@ -348,8 +356,9 @@ public class AiPage : ContentPage
 		{
 			RunSafe(() => Navigation.PushModalAsync(Modal(new ModelPage())), "打开模型页");
 		});
-		models.WidthRequest = 104;
-		models.FontSize = 13;
+		models.WidthRequest = 100;
+		models.HeightRequest = 30;
+		models.FontSize = 12;
 		models.VerticalOptions = LayoutOptions.Center;
 		toggle.VerticalOptions = LayoutOptions.Center;
 		modelRow.Add(models, 0, 0);
@@ -364,10 +373,12 @@ public class AiPage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(10)
 		};
-		logBox.Content = new ScrollView { Content = _log, HeightRequest = 240 };
+		logBox.Content = new ScrollView { Content = _log, HeightRequest = 300 };
 		root.Children.Add(logBox);
 
-		// 输入框 + 右侧「➤ 发送」按钮（原来发送按钮在最下面，要滑下去才够得着）
+		// 输入框 + 右侧「➤ 发送」按钮：同一行、同一高度（VerticalOptions=Fill 撑满这一行，
+		// 行高由左边输入框的 76 决定），所以按钮上下边和输入框完全平齐、文字居中，
+		// 不会再出现「按钮偏下、和输入框不在一行」。
 		Grid inputRow = new Grid { ColumnSpacing = 8 };
 		inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -376,12 +387,12 @@ public class AiPage : ContentPage
 			Text = "➤",
 			FontSize = 18,
 			WidthRequest = 52,
-			HeightRequest = 52,
 			CornerRadius = 12,
 			Padding = new Thickness(0),
 			BackgroundColor = Color.FromArgb("#2F6BFF"),
 			TextColor = Colors.White,
-			VerticalOptions = LayoutOptions.End
+			VerticalOptions = LayoutOptions.Fill,
+			HorizontalOptions = LayoutOptions.Fill
 		};
 		sendInline.Clicked += delegate { RunSafe(SendAsync, "发送"); };
 		inputRow.Add(_input, 0, 0);
@@ -1608,18 +1619,65 @@ public class AiPage : ContentPage
 		}
 	}
 
-	/// <summary>本地推理（离线）：加载 gguf → 生成 → 气泡显示。失败自动给出原因，不影响联网那条路。</summary>
+	/// <summary>
+	/// 本地推理（离线）：加载 gguf → 生成 → 气泡显示。失败自动给出原因，不影响联网那条路。
+	///
+	/// 闪退加固（2026-12）：真机日志停在「模型加载返回 ok=True」之后就没有下文，
+	/// 说明进程是在「生成」阶段被原生层干掉的（SIGSEGV / iOS jetsam OOM），托管 catch 抓不到。
+	/// 所以这里：① 生成前后都写面包屑；② 大模型先提示；③ 参数全用 NativeLlama 里的固定小值。
+	/// </summary>
 	private async Task RunLocalAsync(string text)
 	{
 		string model = "";
-		try { model = System.IO.Path.GetFileName(NativeLlama.ModelPath()); } catch { }
+		long modelMB = 0;
+		try
+		{
+			model = System.IO.Path.GetFileName(NativeLlama.ModelPath());
+			modelMB = NativeLlama.ModelSizeMB();
+		}
+		catch
+		{
+		}
+
+		// 模型 > 800MB：iPhone 内存不够时会在生成阶段被系统直接杀掉（没有任何报错）。
+		// 只提示、不强制阻止——用户点了「仍然生成」就照常走。
+		if (modelMB > 800)
+		{
+			bool go = true;
+			try
+			{
+				go = await DisplayAlert("模型较大（" + modelMB + " MB）",
+					"这个模型超过 800 MB，iPhone 内存不足时会在生成阶段直接闪退（没有报错信息）。\n"
+					+ "建议改用 Qwen2.5-0.5B（约 400 MB）这类小模型。\n\n仍然要生成吗？",
+					"仍然生成", "先不生成");
+			}
+			catch
+			{
+				go = true;   // 弹窗本身失败就不拦
+			}
+			if (!go)
+			{
+				try { App.LogNote("本地生成 用户取消(模型=" + modelMB + " MB > 800 MB)"); } catch { }
+				AddBubble("assistant", "已取消。可以在「📦 模型」里换一个更小的模型（如 Qwen2.5-0.5B）再试，"
+					+ "或继续用联网 AI。");
+				return;
+			}
+		}
+
 		Editor view = AddBubbleOnly("assistant", "🤖 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		try
 		{
-			try { App.LogNote("准备加载本地模型"); } catch { }
-			bool ok = await NativeLlama.EnsureLoadedAsync(2048);
+			try
+			{
+				App.LogNote("准备加载本地模型(模型=" + modelMB + " MB, n_ctx=" + NativeLlama.DefaultContextSize
+					+ ", n_threads=" + NativeLlama.DefaultThreads + ", 物理内存=" + NativeLlama.PhysicalMemoryMB() + " MB)");
+			}
+			catch
+			{
+			}
+			bool ok = await NativeLlama.EnsureLoadedAsync(NativeLlama.DefaultContextSize);
 			try { App.LogNote("模型加载返回 ok=" + ok + " 错误=" + (NativeLlama.LastError ?? "")); } catch { }
 			if (!ok)
 			{
@@ -1629,7 +1687,25 @@ public class AiPage : ContentPage
 			// 数据上下文必须异步取：在 UI 线程上同步等 LoadAsync 会死锁（iOS 直接杀进程）
 			string dataCtx = await BuildLocalDataContextAsync(text);
 			string prompt = BuildLocalPrompt(text, dataCtx);
-			string reply = await Task.Run(delegate { return NativeLlama.Generate(prompt, 256, null); });
+
+			// 生成前的最后一条面包屑：闪退时日志停在这里 = 死在 qf_generate 里面
+			try
+			{
+				App.LogNote("本地生成 调用前(模型=" + modelMB + " MB, n_ctx=" + NativeLlama.DefaultContextSize
+					+ ", max=" + NativeLlama.DefaultMaxTokens + ", 提示词=" + prompt.Length + "字符)");
+			}
+			catch
+			{
+			}
+			string reply = await Task.Run(delegate { return NativeLlama.Generate(prompt, NativeLlama.DefaultMaxTokens, null); });
+			try
+			{
+				App.LogNote("本地生成 返回(字符=" + (reply != null ? reply.Length : 0)
+					+ ", 已出=" + NativeLlama.LastOutputChars + ", 错误=" + (NativeLlama.LastError ?? "") + ")");
+			}
+			catch
+			{
+			}
 			if (string.IsNullOrWhiteSpace(reply))
 			{
 				SetBubble(view, "本地模型没有出字：\n· " + NativeLlama.LastErrorText()
@@ -1643,12 +1719,14 @@ public class AiPage : ContentPage
 		}
 		catch (Exception ex)
 		{
+			// 能进这里的只有托管异常：原生段错误 / jetsam OOM 不会走到 catch
+			try { App.LogNote("本地生成 托管异常：" + ex.GetType().Name + " " + ex.Message); } catch { }
 			SetBubble(view, "本地推理出错：" + ex.Message);
 		}
 		finally
 		{
 			// 每轮结束释放原生句柄：否则第二次提问复用上下文会直接崩（原生 abort，catch 不到）
-			try { App.LogNote("本地生成结束，释放模型"); } catch { }
+			try { App.LogNote("本地生成 结束，释放模型"); } catch { }
 			try { NativeLlama.Unload(); } catch { }
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
@@ -1759,9 +1837,16 @@ public class AiPage : ContentPage
 			sb.Append("助手：");
 		}
 		string prompt = sb.ToString();
-		// 2048 上下文放不下太长的历史：留头部系统提示 + 尾部最近的对话
-		if (prompt.Length > 3500)
-			prompt = prompt.Substring(0, 300) + "\n…\n" + prompt.Substring(prompt.Length - 3000);
+		// n_ctx 现在只有 512（约 512 个 token），中文大致 1 字 1 token，还要给 128 个输出 token
+		// 留位置，所以提示词压在 600 字符内。超了保留「头部系统提示 + 尾部最近的对话」——
+		// 提示词太长会让 qf_tokenize 返回负数，界面就只剩一句「本地模型没有出字」。
+		const int LocalPromptCharCap = 600;
+		if (prompt.Length > LocalPromptCharCap)
+		{
+			int head = 200;
+			int tail = LocalPromptCharCap - head - 5;
+			prompt = prompt.Substring(0, head) + "\n…\n" + prompt.Substring(prompt.Length - tail);
+		}
 		return prompt;
 	}
 
@@ -1930,9 +2015,11 @@ public class AiPage : ContentPage
 			if (DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 			List<Draw> rows = DrawStore.Rows;
 			if (rows.Count == 0) return "";
-			int n = 20;
+			int n = 8;
 			System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(question ?? "", @"(\d{1,2})\s*期");
-			if (m.Success) { int v; if (int.TryParse(m.Groups[1].Value, out v) && v >= 3 && v <= 50) n = v; }
+			// 512 上下文塞不下 20 期：默认只喂最近 8 期（多问也最多 10 期），
+			// 否则提示词必超长，native 侧截断后系统提示就没了，模型只会胡答。
+			if (m.Success) { int v; if (int.TryParse(m.Groups[1].Value, out v) && v >= 3 && v <= 10) n = v; }
 			if (n > rows.Count) n = rows.Count;
 
 			StringBuilder sb = new StringBuilder();
@@ -2024,7 +2111,7 @@ public class AiPage : ContentPage
 			if (pick.StartsWith("⟳"))
 			{
 				NativeLlama.Unload();
-				await NativeLlama.EnsureLoadedAsync(2048);
+				await NativeLlama.EnsureLoadedAsync(NativeLlama.DefaultContextSize);
 				RefreshLocalState();
 				await DisplayAlert("已重新加载", LocalStateText(), "好");
 				return;
@@ -2033,7 +2120,7 @@ public class AiPage : ContentPage
 			if (idx < 0 || idx >= names.Count) return;
 			Microsoft.Maui.Storage.Preferences.Set("local_model_file", names[idx]);
 			NativeLlama.Unload();
-			bool ok = await NativeLlama.EnsureLoadedAsync(2048);
+			bool ok = await NativeLlama.EnsureLoadedAsync(NativeLlama.DefaultContextSize);
 			RefreshLocalState();
 			await DisplayAlert(ok ? "已切换" : "切换失败",
 				names[idx] + "\n" + LocalStateText(), "好");

@@ -341,19 +341,25 @@ public class HomePage : ContentPage
 		}
 	}
 
-	/// <summary>手动「更新到最新」。</summary>
+	/// <summary>手动「更新到最新」：强制联网 + 重读本地记录并重新解析。</summary>
 	private async System.Threading.Tasks.Task RefreshNowAsync(bool toast)
 	{
 		_drawTitle.Text = "正在更新…";
 		bool changed = false;
-		try { changed = await DrawRepo.UpdateAsync(); } catch (Exception ex) { DrawRepo.LastDetail = "异常：" + ex.Message; }
-		await DrawStore.LoadAsync(true);
+		try { changed = await DrawRepo.UpdateAsync(); }
+		catch (Exception ex) { DrawRepo.LastFailText = "刷新开奖数据异常：" + ex.GetType().Name + " " + ex.Message; }
+		try { await DrawStore.ReloadLocalAsync(); } catch { }
 		FillDraws();
 		if (toast)
 		{
-			await DisplayAlert(changed ? "已更新" : "没有新数据",
-				DrawRepo.LastDetail + "\n\n当前显示：" + DrawStore.Rows.Count + " 期",
-				"好");
+			Draw newest = DrawStore.Latest(DrawStore.Rows);
+			string body = "拉到第 " + (newest != null ? newest.Period.ToString() : "?") + " 期"
+				+ (newest != null ? "（" + newest.Date + "）" : "")
+				+ "\n当前显示：" + DrawStore.Rows.Count + " 期"
+				+ "\n" + DrawRepo.LastDetail;
+			// 失败原因（含地址）也摆出来，不再静默
+			if (!string.IsNullOrEmpty(DrawRepo.LastFailText)) body += "\n\n" + DrawRepo.LastFailText;
+			await DisplayAlert(changed ? "已更新" : "没有新数据", body, "好");
 		}
 	}
 
