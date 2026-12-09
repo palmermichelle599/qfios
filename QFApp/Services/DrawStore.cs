@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace QFApp.Services;
@@ -134,7 +135,8 @@ public static class DrawStore
 			string[] parts = line.Replace(',', ' ').Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
 			if (parts.Length < 9) continue;
 			int period;
-			if (!int.TryParse(parts[1], out period)) continue;
+			// 期号兼容两种写法：App/仓库的「342」和网站导出格式的「{0342期}」
+			if (!int.TryParse(Digits(parts[1]), out period) || period <= 0) continue;
 			Draw d = new Draw();
 			d.Date = parts[0];
 			d.Period = period;
@@ -146,13 +148,35 @@ public static class DrawStore
 			for (int i = 0; i < cnt; i++)
 			{
 				int n;
-				if (!int.TryParse(parts[2 + i], out n)) { ok = false; break; }
+				// 号码兼容「02」和网站导出的「★02」（特码前面的星号）
+				if (!int.TryParse(Digits(parts[2 + i]), out n)) { ok = false; break; }
 				d.Balls[i] = n;
 				d.Total += n;
 			}
 			if (ok) list.Add(d);
 		}
 		return list;
+	}
+
+	/// <summary>
+	/// 只取字符串里的数字：「{0342期}」→「342」、「★02」→「02」、「342」原样返回。
+	/// 网站的期号/特码带括号和星号，直接 int.TryParse 会失败，整行都会被丢掉。
+	/// </summary>
+	private static string Digits(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return "";
+		bool pure = true;
+		foreach (char c in s)
+		{
+			if (c < '0' || c > '9') { pure = false; break; }
+		}
+		if (pure) return s;
+		StringBuilder sb = new StringBuilder(s.Length);
+		foreach (char c in s)
+		{
+			if (c >= '0' && c <= '9') sb.Append(c);
+		}
+		return sb.ToString();
 	}
 
 	public static DrawInput InputAt(int index)

@@ -32,19 +32,23 @@ namespace QFApp.Pages
 			Build();
 		}
 
-		private bool _refreshed;
-
-		/// <summary>进页面时先联网更新开奖数据（21:36 之后开奖的期号也能取到），然后再重绘一次。</summary>
+		/// <summary>
+		/// 进页面：先用本地开奖库把对得上的期次标好 ★（页面立刻有内容）；
+		/// 只要还有哪一期在开奖库里查不到（本地库太旧，比如只到 341），就自动联网刷新一次，
+		/// 刷新后仍没有才在卡片上提示「开奖库里没有这一期」。
+		/// </summary>
 		protected override async void OnAppearing()
 		{
 			base.OnAppearing();
-			if (_refreshed) return;
-			_refreshed = true;
 			try
 			{
-				await DrawRepo.UpdateAsync();
 				await DrawStore.LoadAsync(true);
 				Build();
+				if (MissingCount() > 0)
+				{
+					await RefreshDrawsAsync();
+					Build();
+				}
 				StartAutoStar();
 			}
 			catch
@@ -52,9 +56,16 @@ namespace QFApp.Pages
 			}
 		}
 
+		/// <summary>联网更新开奖数据再重新装进 DrawStore；失败也不抛，界面照样能画。</summary>
+		private async System.Threading.Tasks.Task RefreshDrawsAsync()
+		{
+			try { await DrawRepo.UpdateAsync(); } catch { }
+			try { await DrawStore.LoadAsync(true); } catch { }
+		}
+
 		/// <summary>
 		/// 21:36 以后开奖的期号要自动补上 ★：每分钟拉一次数据，
-		/// 只要有哪一期还没拿到开奖号就一直重试（最多 3 小时），拿到就重绘。
+		/// 只要哪一期还没拿到开奖号就继续重试，拿到就重绘。
 		/// </summary>
 		private void StartAutoStar()
 		{
@@ -71,9 +82,10 @@ namespace QFApp.Pages
 						try { if (DrawRepo.Cur != null) { sh = DrawRepo.Cur.StarHour; sm = DrawRepo.Cur.StarMinute; } } catch { }
 						if (DateTime.Now.Hour * 60 + DateTime.Now.Minute < sh * 60 + sm) return;   // 各彩种开奖时间之后才补星
 
+						bool missing = MissingCount() > 0;
 						bool changed = await DrawRepo.UpdateAsync();
 						await DrawStore.LoadAsync(true);
-						if (changed) Build();
+						if (changed || missing) Build();
 					}
 					catch
 					{
@@ -107,6 +119,7 @@ namespace QFApp.Pages
 			Grid head = new Grid { ColumnSpacing = 8 };
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+			head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 			Button back = new Button
 			{
 				Text = "← 返回",
@@ -134,16 +147,53 @@ namespace QFApp.Pages
 				TextColor = TitleColor,
 				VerticalOptions = LayoutOptions.Center
 			}, 1, 0);
+			// 右上角刷新开奖数据：卡片提示里说的「点右上角刷新」就是这个按钮
+			Button refresh = new Button
+			{
+				Text = "⟳",
+				FontSize = 18,
+				WidthRequest = 40,
+				HeightRequest = 32,
+				Padding = new Thickness(0),
+				CornerRadius = 8,
+				BackgroundColor = Color.FromArgb("#EEF2F6"),
+				TextColor = TitleColor
+			};
+			refresh.Clicked += async delegate
+			{
+				try
+				{
+					refresh.IsEnabled = false;
+					await RefreshDrawsAsync();
+					Build();
+				}
+				catch
+				{
+				}
+			};
+			head.Add(refresh, 2, 0);
 			root.Children.Add(head);
 
 			List<Zodiac345Store.Entry> list = Zodiac345Store.List();
+			int missing = MissingCount();
+			string hintText;
+			if (list.Count == 0)
+			{
+				hintText = "还没有保存过统计。回到「三肖统计」跑一次，结果会自动存下来。";
+			}
+			else if (missing > 0)
+			{
+				hintText = "共 " + list.Count + " 期存档，目录：XY\\三肖统计　｜　开奖库里还差 " + missing + " 期（已自动刷新一次，可点右上角 ⟳ 再试）";
+			}
+			else
+			{
+				hintText = "共 " + list.Count + " 期存档，目录：XY\\三肖统计　｜　开奖库已对上全部期次";
+			}
 			Label hint = new Label
 			{
-				Text = list.Count == 0
-					? "还没有保存过统计。回到「三肖统计」跑一次，结果会自动存下来。"
-					: "共 " + list.Count + " 期存档，目录：XY\\三肖统计",
+				Text = hintText,
 				FontSize = 11,
-				TextColor = SubColor
+				TextColor = missing > 0 ? Hit : SubColor
 			};
 			root.Children.Add(hint);
 
@@ -166,14 +216,18 @@ namespace QFApp.Pages
 			};
 			VerticalStackLayout v = new VerticalStackLayout { Spacing = 6 };
 
-			int period;
-			int.TryParse((e.Qi ?? "").Trim(), out period);
-			string sx = period > 0 ? Zodiac345Store.SpecialZodiac(period) : "";
-			HashSet<string> drawn = DrawnZodiacs(period);
+			// 存档期号是「342期」这种写法，先取出数字；年份用存档年份，避免拿去年同号的那一期
+			int period = PeriodOf(e.Qi);
+			int year = SavedYear(e.SavedAt);
+			string sx = period > 0 ? Zodiac345Store.SpecialZodiac(period, year) : "";
+			HashSet<string> drawn = period > 0 ? Zodiac345Store.DrawnZodiacs(period, year) : new HashSet<string>();
 
-			string title = "第" + (string.IsNullOrEmpty(e.Qi) ? "?" : e.Qi) + "期";
+			string title = period > 0
+				? "第" + QiText(e.Qi) + "期"
+				: "期号 " + (string.IsNullOrEmpty(e.Qi) ? "?" : e.Qi.Trim());
 			if (sx.Length > 0) title += "　开奖特肖：" + sx;
-			else title += "　（还没开奖 / 开奖库里没有这一期）";
+			else if (period <= 0) title += "　（期号认不出来，没法对照开奖）";
+			else title += "　开奖库里没有这一期（可点右上角刷新开奖数据）";
 			v.Children.Add(new Label
 			{
 				Text = title,
@@ -272,40 +326,77 @@ namespace QFApp.Pages
 		}
 
 		/// <summary>
-		/// 该期开奖开出的生肖集合：7 个球（6 平码 + 特码）各自的肖，开出几个算几个；
-		/// 开奖库里没有这一期就返回空集合（那样只排版、不标 ★）。
+		/// 存档里的期号文本取数字：「342」「342期」「第342期」「2026/342」都取 342。
+		/// 历史存档的期号写的是「342期」，直接 int.TryParse 整串会失败（期号=0 → 永远查不到开奖）。
 		/// </summary>
-		private static HashSet<string> DrawnZodiacs(int period)
+		private static int PeriodOf(string qi)
 		{
-			HashSet<string> set = new HashSet<string>();
 			try
 			{
-				if (period <= 0) return set;
-				List<Draw> rows = DrawStore.Rows;
-				if (rows == null) return set;
-				for (int i = rows.Count - 1; i >= 0 && i >= rows.Count - 200; i--)
+				if (string.IsNullOrEmpty(qi)) return 0;
+				MatchCollection ms = Regex.Matches(qi, @"\d+");
+				if (ms.Count == 0) return 0;
+				string digits = ms[ms.Count - 1].Value;                 // 多段数字取最后一段
+				if (digits.Length > 4) digits = digits.Substring(digits.Length - 3);   // 2026342 → 342
+				int p;
+				if (int.TryParse(digits, out p) && p > 0 && p < 1000) return p;
+			}
+			catch
+			{
+			}
+			return 0;
+		}
+
+		/// <summary>期号显示：去掉「第」「期」，避免出现「第342期期」。</summary>
+		private static string QiText(string qi)
+		{
+			try
+			{
+				string s = (qi ?? "").Trim().Replace(" ", "").Replace("　", "");
+				if (s.StartsWith("第", StringComparison.Ordinal)) s = s.Substring(1);
+				if (s.EndsWith("期", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 1);
+				return s.Length == 0 ? "?" : s;
+			}
+			catch
+			{
+				return "?";
+			}
+		}
+
+		/// <summary>存档年份（保存时间前 4 位）：期号每年从 001 重来，靠它区分去年同号的期。</summary>
+		private static int SavedYear(string savedAt)
+		{
+			try
+			{
+				if (!string.IsNullOrEmpty(savedAt) && savedAt.Length >= 4)
 				{
-					Draw d = rows[i];
-					if (d.Period != period) continue;
-					int year = 2026;
-					if (!string.IsNullOrEmpty(d.Date) && d.Date.Length >= 4) int.TryParse(d.Date.Substring(0, 4), out year);
-					string[] sxs = MxyEngine.ShengXiaoNames(year);
-					if (sxs.Length < 12) return set;
-					int count = d.BallCount > 0 ? d.BallCount : 7;
-					for (int k = 0; k < count && k < d.Balls.Length; k++)
-					{
-						int idx = MxyEngine.ShengXiaoOf(d.Balls[k]);
-						if (idx < 1 || idx > 12) continue;
-						string z = sxs[idx - 1];
-						if (!string.IsNullOrEmpty(z) && z.Length == 1) set.Add(z);
-					}
-					break;
+					int y;
+					if (int.TryParse(savedAt.Substring(0, 4), out y) && y >= 2000 && y <= 3000) return y;
 				}
 			}
 			catch
 			{
 			}
-			return set;
+			return DateTime.Now.Year;
+		}
+
+		/// <summary>开奖库里还查不到的期次数量（期号认不出来的不算，因为本来就没法查）。</summary>
+		private int MissingCount()
+		{
+			int n = 0;
+			try
+			{
+				foreach (Zodiac345Store.Entry e in Zodiac345Store.List())
+				{
+					int period = PeriodOf(e.Qi);
+					if (period <= 0) continue;
+					if (Zodiac345Store.FindDraw(period, SavedYear(e.SavedAt)) == null) n++;
+				}
+			}
+			catch
+			{
+			}
+			return n;
 		}
 	}
 }

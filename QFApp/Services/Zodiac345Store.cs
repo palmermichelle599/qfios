@@ -81,24 +81,97 @@ public static class Zodiac345Store
 		return list;
 	}
 
-	/// <summary>按开奖库找出某一期的特肖（特别号的生肖），找不到返回空。</summary>
-	public static string SpecialZodiac(int period)
+	/// <summary>开奖记录所属的年份（日期前 4 位；取不到就按今年，绝不写死）。</summary>
+	public static int DrawYear(Draw d)
+	{
+		int y = 0;
+		try
+		{
+			if (d != null && !string.IsNullOrEmpty(d.Date) && d.Date.Length >= 4)
+				int.TryParse(d.Date.Substring(0, 4), out y);
+		}
+		catch
+		{
+		}
+		if (y < 1900 || y > 3000) y = DateTime.Now.Year;
+		return y;
+	}
+
+	/// <summary>
+	/// 按（期号, 年份）在开奖库里找那一期。期号每年都从 001 重新数，
+	/// 所以 preferYear &gt; 0 时只认同一年的记录——找不到就返回 null，
+	/// 绝不能拿去年同号的那一期来冒充（否则会标错 ★）。
+	/// preferYear &lt;= 0 时退回「最近的一条同号记录」（兼容旧调用）。
+	/// </summary>
+	public static Draw FindDraw(int period, int preferYear)
 	{
 		try
 		{
+			if (period <= 0) return null;
 			List<Draw> rows = DrawStore.Rows;
-			for (int i = rows.Count - 1; i >= 0 && i >= rows.Count - 200; i--)
+			if (rows == null || rows.Count == 0) return null;
+			for (int i = rows.Count - 1; i >= 0; i--)
 			{
 				Draw d = rows[i];
-				if (d.Period != period) continue;
-				int year = 2026;
-				if (!string.IsNullOrEmpty(d.Date) && d.Date.Length >= 4) int.TryParse(d.Date.Substring(0, 4), out year);
-				int ball = d.Balls[6];
-				string[] sxs = MxyEngine.ShengXiaoNames(year);
-				int idx = MxyEngine.ShengXiaoOf(ball);
-				if (sxs.Length >= 12 && idx >= 1) return sxs[idx - 1];
-				return "";
+				if (d == null || d.Period != period) continue;
+				if (preferYear <= 0) return d;
+				if (DrawYear(d) == preferYear) return d;
 			}
+		}
+		catch
+		{
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// 该期「开出的生肖」集合：7 个球（6 个平码 + 特码）各自的生肖，开出几个算几个。
+	/// 和 SpecialZodiac 用同一套换算：MxyEngine.ShengXiaoOf + ShengXiaoNames(开奖日期那年)。
+	/// 开奖库里没有这一年这一期就返回空集合（只排版、不标 ★）。
+	/// </summary>
+	public static HashSet<string> DrawnZodiacs(int period, int preferYear)
+	{
+		HashSet<string> set = new HashSet<string>();
+		try
+		{
+			Draw d = FindDraw(period, preferYear);
+			if (d == null || d.Balls == null) return set;
+			string[] sxs = MxyEngine.ShengXiaoNames(DrawYear(d));
+			if (sxs == null || sxs.Length < 12) return set;
+			int count = d.BallCount > 0 ? d.BallCount : 7;
+			if (count > d.Balls.Length) count = d.Balls.Length;
+			for (int k = 0; k < count; k++)
+			{
+				int idx = MxyEngine.ShengXiaoOf(d.Balls[k]);
+				if (idx < 1 || idx > 12) continue;
+				string z = sxs[idx - 1];
+				if (!string.IsNullOrEmpty(z) && z.Length == 1) set.Add(z);
+			}
+		}
+		catch
+		{
+		}
+		return set;
+	}
+
+	/// <summary>按开奖库找出某一期的特肖（特别号的生肖），找不到返回空。</summary>
+	public static string SpecialZodiac(int period)
+	{
+		return SpecialZodiac(period, 0);
+	}
+
+	/// <summary>同上；preferYear &gt; 0 时只认这一年这一期（见 FindDraw）。</summary>
+	public static string SpecialZodiac(int period, int preferYear)
+	{
+		try
+		{
+			Draw d = FindDraw(period, preferYear);
+			if (d == null || d.Balls == null) return "";
+			int ball = d.Balls.Length > 6 ? d.Balls[6] : 0;
+			if (ball <= 0) return "";
+			string[] sxs = MxyEngine.ShengXiaoNames(DrawYear(d));
+			int idx = MxyEngine.ShengXiaoOf(ball);
+			if (sxs.Length >= 12 && idx >= 1 && idx <= 12) return sxs[idx - 1];
 		}
 		catch
 		{
