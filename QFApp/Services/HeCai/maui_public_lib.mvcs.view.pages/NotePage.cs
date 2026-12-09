@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Threading;
 using System.Xml;
@@ -24,6 +24,40 @@ public class NotePage : _PageBase
 		InitializeComponent();
 	}
 
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		ApplyStarMarks();
+	}
+
+	/// <summary>
+	/// 给保存记录里的特肖补 ★：读记录头部的「期号=NNN（YYYY年）」→ 开奖库查特码（第 7 个球）的生肖，
+	/// 只给这一个肖加 ★（口径同三肖统计历史页）。查不到开奖 / 老记录没有期号 → 不标星。
+	/// </summary>
+	private void ApplyStarMarks()
+	{
+		try
+		{
+			NoteBookModel model = NoteBookModel.Instance;
+			string before = model.Input;
+			string after = HeCaiStarMark.Refresh(before);
+			if (!string.Equals(before ?? "", after ?? "", StringComparison.Ordinal))
+			{
+				model.Input = after;
+				model.Save();
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private async void handlerRefreshStar(object sender, TappedEventArgs e)
+	{
+		ApplyStarMarks();
+		await ((IAlert)Toast.Make("已按开奖库对照特肖", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
+	}
+
 	private async void handlerClearNote(object sender, TappedEventArgs e)
 	{
 		if (await DisplayAlert("警告!", "是否清空?", "是", "否"))
@@ -36,6 +70,7 @@ public class NotePage : _PageBase
 
 	private async void handlerSaveNote(object sender, TappedEventArgs e)
 	{
+		ApplyStarMarks();
 		NoteBookModel.Instance.Save();
 		await ((IAlert)Toast.Make("保存成功", (ToastDuration)0, 14.0)).Show(default(CancellationToken));
 	}
@@ -99,6 +134,8 @@ public class NotePage : _PageBase
 		Label val2 = new Label();
 		TapGestureRecognizer val3 = new TapGestureRecognizer();
 		Label val4 = new Label();
+		TapGestureRecognizer valStar = new TapGestureRecognizer();
+		Label valStarLabel = new Label();
 		HorizontalStackLayout val5 = new HorizontalStackLayout();
 		StatusBarView statusBarView = new StatusBarView();
 		NoteBookModel instance = NoteBookModel.Instance;
@@ -134,6 +171,16 @@ public class NotePage : _PageBase
 		((BindableObject)val5).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
 		((BindableObject)val5).SetValue(StackBase.SpacingProperty, (object)20.0);
 		((BindableObject)val5).SetValue(View.MarginProperty, (object)new Thickness(0.0, 0.0, 10.0, 0.0));
+		// 「★对照」：按开奖库重新给保存记录里的特肖补 ★（页面打开时也会自动跑一次）
+		((BindableObject)valStarLabel).SetValue(Label.TextProperty, (object)"★对照");
+		((BindableObject)valStarLabel).SetValue(Label.TextColorProperty, (object)Colors.OrangeRed);
+		((BindableObject)valStarLabel).SetValue(Label.FontAttributesProperty, (object)(FontAttributes)1);
+		((BindableObject)valStarLabel).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.End);
+		((BindableObject)valStarLabel).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
+		((BindableObject)valStarLabel).SetValue(Label.VerticalTextAlignmentProperty, (object)(TextAlignment)1);
+		valStar.Tapped += notePage.handlerRefreshStar;
+		((View)valStarLabel).GestureRecognizers.Add((IGestureRecognizer)(object)valStar);
+		((Layout)val5).Children.Add((IView)(object)valStarLabel);
 		((BindableObject)val2).SetValue(Label.TextProperty, (object)"清空");
 		((BindableObject)val2).SetValue(Label.TextColorProperty, (object)Colors.DarkRed);
 		((BindableObject)val2).SetValue(Label.FontAttributesProperty, (object)(FontAttributes)1);
