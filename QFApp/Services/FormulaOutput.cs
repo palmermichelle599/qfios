@@ -5,27 +5,29 @@ using System.Text;
 namespace QFApp.Services;
 
 /// <summary>
-/// 窗口1「公式显示和保存」下拉的 6 个分支 —— 文案照源码 Dth742.rc 253 的
-/// IDD_XY_DIALOG1 COMBO5（原版就是「批里窗口」），顺序和 SetCurSel 的 0..5 一致：
+/// 窗口1「公式输出方式」下拉的 6 个分支 —— 文案照源码 Dth742.rc 252-256 的
+/// IDD_XY_DIALOG1 COMBO11（DLGINIT 第 5 项是「公式添入批量窗口」），顺序和 SetCurSel 的 0..5 一致：
 ///   0 公式在结果框显示      结果区就是原版「结果框」，原样输出（现状）
 ///   1 公式强制文本输出      不走结果清单，把公式强制转成纯文本输出到结果区
 ///   2 公式直接文本输出      直接输出公式文本（不加任何说明/统计）
 ///   3 公式添入分组窗口      追加到窗口6 的公式列表（FormulaInbox → GroupPage）
-///   4 公式添入批里窗口      追加到窗口3 的公式列表（FormulaInbox → BatchPage）
+///   4 公式添入批量窗口      追加到窗口3 的公式列表（FormulaInbox → BatchPage）
 ///   5 公式添入验证窗口      追加到窗口2 的公式列表（FormulaInbox → VerifyPage）
+/// 第 4 项源码就是「公式添入批量窗口」：Dth742.rc 的 DLGINIT（IDC_XIAOYAO1_COMBO11 第 5 项）
+/// 与 BaseData.cpp 32394 都是「批量」，早期本版误抄成「批里」，已按源码改正。
 /// 未实现的编号一定提示「该输出方式暂未实现」，不静默按第 0 项处理。
 /// 单独拆成服务是为了能脱离 MAUI 直接跑（见自检/控制台实测），页面只负责把结果写回结果区。
 /// </summary>
 public static class FormulaOutput
 {
-	/// <summary>下拉项文案（一个字都不许改）。</summary>
+	/// <summary>下拉项文案（照源码 DLGINIT，一个字都不许改）。</summary>
 	public static readonly string[] Names =
 	{
 		"公式在结果框显示",
 		"公式强制文本输出",
 		"公式直接文本输出",
 		"公式添入分组窗口",
-		"公式添入批里窗口",
+		"公式添入批量窗口",
 		"公式添入验证窗口"
 	};
 
@@ -33,7 +35,7 @@ public static class FormulaOutput
 	public static int TargetWindow(int mode)
 	{
 		if (mode == 3) return 6;   // 分组窗口
-		if (mode == 4) return 3;   // 批里窗口
+		if (mode == 4) return 3;   // 批量窗口
 		if (mode == 5) return 2;   // 验证窗口
 		return 0;
 	}
@@ -42,7 +44,7 @@ public static class FormulaOutput
 	public static string TargetName(int mode)
 	{
 		if (mode == 3) return "分组窗口";
-		if (mode == 4) return "批里窗口";
+		if (mode == 4) return "批量窗口";
 		if (mode == 5) return "验证窗口";
 		return "";
 	}

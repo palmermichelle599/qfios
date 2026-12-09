@@ -30,19 +30,51 @@ public class FolderPickerPage : ContentPage
 		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		Button up = new Button { Text = "↑", FontSize = 18, WidthRequest = 40, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		up.Clicked += delegate { GoUp(); };
 		top.Add(up, 0, 0);
 		top.Add(_crumb, 1, 0);
+		Button mkdir = new Button { Text = "＋", FontSize = 18, WidthRequest = 40, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
+		mkdir.Clicked += async delegate { await NewFolderAsync(); };
+		top.Add(mkdir, 2, 0);
 		Button refresh = new Button { Text = "⟳", FontSize = 16, WidthRequest = 40, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		refresh.Clicked += delegate { Refresh(); };
-		top.Add(refresh, 2, 0);
+		top.Add(refresh, 3, 0);
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 0 };
-		root.Children.Add(top);
-		root.Children.Add(new ScrollView { Content = _list, VerticalOptions = LayoutOptions.Fill });
+		// 用 Grid（行0 Auto / 行1 Star）而不是 VerticalStackLayout：
+		// 放进 Stack 里 ScrollView 会拿到无限高、永远不滚，列表就「堆死、滑不动」。
+		Grid root = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition { Height = GridLength.Auto },
+				new RowDefinition { Height = GridLength.Star }
+			}
+		};
+		root.Add(top, 0, 0);
+		root.Add(new ScrollView { Content = _list }, 0, 1);
 		Content = root;
 		Refresh();
+	}
+
+	/// <summary>在当前目录下新建文件夹（App 自带目录树，不用系统文件 App）。</summary>
+	private async Task NewFolderAsync()
+	{
+		string name = await DisplayPromptAsync("新建文件夹", "在 " + (string.IsNullOrEmpty(_rel) ? "XY" : "XY / " + _rel.Replace(Path.DirectorySeparatorChar, '/')) + " 下创建：", "创建", "取消", "文件夹名", maxLength: 60);
+		if (string.IsNullOrWhiteSpace(name)) return;
+		name = name.Trim();
+		foreach (char c in Path.GetInvalidFileNameChars()) if (name.IndexOf(c) >= 0) { await DisplayAlert("名称不合法", "不能包含：" + c, "好"); return; }
+		try
+		{
+			string dir = Path.Combine(string.IsNullOrEmpty(_rel) ? XyDirs.Root : Path.Combine(XyDirs.Root, _rel), name);
+			Directory.CreateDirectory(dir);
+			Refresh();
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("新建失败", ex.Message, "好");
+		}
 	}
 
 	public static async Task<string> PickAsync(Page from, string title)

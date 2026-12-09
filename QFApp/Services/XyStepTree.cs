@@ -23,8 +23,9 @@ namespace QFApp.Services;
 /// 且 cChildren 只在本结点有 m_pLChild 时才置 1 —— 所以**只有目录循环类那种有子步骤的
 /// 结点前面才有方框**），连接线（├ └ │）也是系统画的。
 /// => 源码的项文本里**一个缩进空格都没有**，层级完全靠树控件的缩进（每级一个方框宽）。
-///    这里用「一级 = 一个全角宽」补出来，方框用 ASCII 的 [-]（⊟ U+229F 在 iOS 中文字体里
-///    缺字形，真机会显示成「日」）。
+///    这里按原版实拍把这套画法补成纯文本（见 Prefix）：一级 = 两格半角，方框用 ASCII 的 [-]
+///    （⊟ U+229F 在 iOS 中文字体里缺字形，真机会显示成「日」），
+///    方框/连接符与后面的 ■/●/文字之间不加空格：`[-]-■方案名称: xxx`、`├-公式查询类.查询`。
 /// </summary>
 internal static class XyStepTree
 {
@@ -68,19 +69,33 @@ internal static class XyStepTree
 			Walk(c, depth + 1, c.RChild == null, childAnc, rows);
 	}
 
-	/// <summary>一行左边那截：祖先竖线 + 自己的 ├/└ + 展开框 + 空格（照 TVS_HASLINES 的画法）。</summary>
+	/// <summary>
+	/// 一行左边那截，逐字符对齐原版实拍：
+	///   [-]-■方案名称: 特围方案
+	///     [-]-●目录循环类.汇总  // 取结果综合 上交给父步骤
+	///       ├-公式查询类.选择公式查询参数 共44个  (有详细参数)
+	///       ├-公式查询类.公式查询窗口设置  (有详细参数)
+	///       [-]-●目录循环类.数字循环 从4开始到35结束共32次  // 取结果综合 上交给父步骤
+	/// 规则：
+	///   1) 一列 = 两个半角格；第 0 列是根项「■方案名称」自己的列（根项唯一，永远画空格），
+	///      第 k 列（k&gt;=1）是第 k-1 层祖先的列 —— 祖先不是同级最后一个就画「│ 」延续；
+	///   2) 有子步骤的结点：方框「[-]-」直接顶在连接符的位置（原版实拍里这种结点前面没有 ├/└），
+	///      方框、连字符、●/■ 三者紧贴，中间没有空格；
+	///   3) 叶子结点：`├-` / `└-`，连字符紧贴，不是「├ 」那种留空格的写法；
+	///   4) 全用半角填充，不用全角空格 \u3000（iOS 中文字体里宽度不定，会和下一列的竖线错开）。
+	/// </summary>
 	public static string Prefix(Node n)
 	{
 		if (n == null) return "";
-		StringBuilder sb = new StringBuilder(8);
-		// 祖先列：祖先不是同级最后一个 → 竖线延续；是最后一个 → 空（用全角空格占同样宽度）
-		for (int k = 0; k < n.Depth && k < n.AncestorIsLast.Count; k++)
-			sb.Append(n.AncestorIsLast[k] ? "\u3000" : "\u2502");
-		// 根步骤是根项「方案名称」唯一的孩子 → 也是最后一个 → └
-		sb.Append(n.IsLast ? "\u2514" : "\u251c");
-		// 叶子没有方框，但要留出同样宽度，文字才和同级的方框对齐
-		sb.Append(n.HasChild ? "[-]" : "   ");
-		sb.Append(' ');
+		StringBuilder sb = new StringBuilder(16);
+		for (int k = 0; k <= n.Depth; k++)
+		{
+			// k=0：根项列；k>=1：第 k-1 层祖先列（祖先 IsLast → 不再往下画竖线）
+			bool last = k < 1 || (k - 1 < n.AncestorIsLast.Count && n.AncestorIsLast[k - 1]);
+			sb.Append(last ? "  " : "\u2502 ");
+		}
+		if (n.HasChild) sb.Append("[-]-");
+		else sb.Append(n.IsLast ? "\u2514-" : "\u251c-");
 		return sb.ToString();
 	}
 
@@ -96,8 +111,19 @@ internal static class XyStepTree
 		return s;
 	}
 
-	/// <summary>根项前面那截（根项自己有子步骤，所以总带方框）。</summary>
-	public const string RootPrefix = "[-] ";
+	/// <summary>根项前面那截：方框和「■」紧贴（`[-]-■方案名称: xxx`）。</summary>
+	public const string RootPrefix = "[-]-";
+
+	/// <summary>
+	/// 一整行（前缀 + 项文本），供流程表直接显示。
+	/// 源码 GetTiaojianText 末尾会补一个空格再拼「// 提取约定」，没有提取约定时行尾就留着空格；
+	/// 显示时去掉，免得复制/对照时看着像多了一个字符。
+	/// </summary>
+	public static string Line(Node n)
+	{
+		if (n == null) return "";
+		return (Prefix(n) + n.Text).TrimEnd(' ');
+	}
 
 	// ================================================================== 一项文本
 	/// <summary>照 STEPOFFANGAN 需要的字段（PlanPage 从 XyFanStep 填，测试台从字节直接填）。</summary>
@@ -120,17 +146,22 @@ internal static class XyStepTree
 
 	/// <summary>
 	/// CBaseData::GetTiaojianText(38096)：
-	///   类名+动作（QingqiuXxxText）→ 有详细参数加「 (有详细参数)」→ 结尾补一个空格 →
+	///   类名+动作（QingqiuXxxText）→ 有详细参数加「 (有详细参数)」→ 结尾补空格 →
 	///   接 GetResultYueding 的「提取方式 + 上交方式」→ 最后按 m_bValidStep 在前面加「Ｘ 」/「？ 」
 	/// nXiangxiTishi 在树里恒为 1（GetText 只传 pNode，BaseData.h:1324 默认 1）。
+	/// 提取约定前按原版实拍留**两个**空格（源码是「空格 + ‖ 」，这里 ‖ 写成「//」），
+	/// 即「…汇总  // 取结果综合 上交给父步骤」。
 	/// </summary>
 	public static string Text(StepView s)
 	{
 		if (s == null) return "";
 		string name = ClassText(s);
 		if (s.HasXiangxi != 0) name += " (有详细参数)";
-		if (name.Length == 0 || name[name.Length - 1] != ' ') name += " ";
-		name += ResultYueding(s);
+		string yue = ResultYueding(s);
+		if (yue.Length > 0)
+			name = name.TrimEnd(' ') + "  " + yue;
+		else if (name.Length == 0 || name[name.Length - 1] != ' ')
+			name += " ";
 		if (s.ValidStep < 1) name = "\uff38 " + name;        // Ｘ
 		else if (s.ValidStep < 2) name = "\uff1f " + name;   // ？
 		return name;
@@ -188,7 +219,8 @@ internal static class XyStepTree
 		{
 			case 0:
 				t += ".选择公式查询参数";
-				t += " 共" + (s.PickCount > 0 ? s.PickCount : 0) + "个  ";   // 注意是「共N个」+两个空格
+				// 原版实拍：「共N个」后面 1 个空格 + GetTiaojianText 的「 (有详细参数)」= 共 2 个空格
+				t += " 共" + (s.PickCount > 0 ? s.PickCount : 0) + "个 ";
 				break;
 			case 1: t += ".公式查询窗口设置 "; break;
 			case 2: t += ".查询 "; break;

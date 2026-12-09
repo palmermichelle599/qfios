@@ -569,21 +569,24 @@ public class Ball_TiaoMa_View : ContentView
 		((Element)val34).transientNamescope = (INameScope)(object)val38;
 		((Element)val36).transientNamescope = (INameScope)(object)val38;
 		me = (ContentView)(object)ball_TiaoMa_View;
-		val.Phone = "30";
+		val.Phone = "31";
 		val.Default = "50";
 		XamlServiceProvider val39 = new XamlServiceProvider();
 		val39.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val37, (object)VisualElement.WidthRequestProperty));
 		val39.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(9, 12)));
 		object obj = ((IMarkupExtension)val).ProvideValue((IServiceProvider)val39);
 		((BindableObject)val37).SetValue(VisualElement.WidthRequestProperty, (obj == null || !typeof(BindingBase).IsAssignableFrom(obj.GetType())) ? ((object)(double)obj) : obj);
-		val2.Phone = "30";
+		val2.Phone = "31";
 		val2.Default = "50";
 		XamlServiceProvider val40 = new XamlServiceProvider();
 		val40.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val37, (object)VisualElement.HeightRequestProperty));
 		val40.Add(typeof(IXmlLineInfoProvider), (object)new XmlLineInfoProvider((IXmlLineInfo)new XmlLineInfo(9, 49)));
 		object obj2 = ((IMarkupExtension)val2).ProvideValue((IServiceProvider)val40);
 		((BindableObject)val37).SetValue(VisualElement.HeightRequestProperty, (obj2 == null || !typeof(BindingBase).IsAssignableFrom(obj2.GetType())) ? ((object)(double)obj2) : obj2);
-		((BindableObject)val37).SetValue(View.MarginProperty, (object)new Thickness(1.0));
+		((BindableObject)val37).SetValue(View.MarginProperty, (object)new Thickness(0.5, 1.5));
+		// 固定 36×36 居中，列宽变化时不会被拉成椭圆
+		((BindableObject)val37).SetValue(View.HorizontalOptionsProperty, (object)LayoutOptions.Center);
+		((BindableObject)val37).SetValue(View.VerticalOptionsProperty, (object)LayoutOptions.Center);
 		val3.Name = "me";
 		XamlServiceProvider val41 = new XamlServiceProvider();
 		Type? typeFromHandle = typeof(IProvideValueTarget);
@@ -847,7 +850,7 @@ public class Ball_TiaoMa_View : ContentView
 		BindingBase val88 = ((IMarkupExtension<BindingBase>)(object)val23).ProvideValue((IServiceProvider)val86);
 		((BindableObject)val29).SetBinding(Label.TextProperty, val88);
 		((BindableObject)val29).SetValue(Label.FontAttributesProperty, (object)(FontAttributes)1);
-		val24.Phone = "12";
+		val24.Phone = "13";
 		val24.Default = "18";
 		XamlServiceProvider val89 = new XamlServiceProvider();
 		val89.Add(typeof(IProvideValueTarget), (object)new ValueTargetProvider((object)val29, (object)Label.FontSizeProperty));

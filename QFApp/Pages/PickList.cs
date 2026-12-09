@@ -47,20 +47,17 @@ internal static class PickList
 				// 期次类下拉：最后一条就是最新一期，默认落到底部
 				bool toEnd = title.IndexOf("期", StringComparison.Ordinal) >= 0;
 				PickListSheet sheet = new PickListSheet(title, items, sel, idx => picker.SelectedIndex = idx, toEnd);
-				NavigationPage np = new NavigationPage(sheet)
-				{
-					BarBackgroundColor = Color.FromArgb("#F5F6F8"),
-					BarTextColor = Fg
-				};
-				// iOS 13+ 的 modal 默认是「页 sheet」卡片样式（看起来就是半屏）；强制全屏呈现，
-				// 让列表和以前一样占满整屏（弹层自己的「先关、再回调」顺序不受影响）。
+				// 直接以模态推 sheet（不套 NavigationPage）：
+				// 以前套了 NavigationPage，sheet 自己在 np 里是根页，DismissAsync 只会 PopAsync，
+				// np 这个模态页永远不退 → 表现就是「级别/项数等下拉点不开、改不了」。
 				Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.Page.SetModalPresentationStyle(
-					np.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>(),
+					sheet.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>(),
 					Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
-				await page.Navigation.PushModalAsync(np);
+				await page.Navigation.PushModalAsync(sheet);
 			}
-			catch
+			catch (Exception ex)
 			{
+				try { await page.DisplayAlert(title, "打开选择器失败：" + ex.Message, "好"); } catch { }
 			}
 		};
 

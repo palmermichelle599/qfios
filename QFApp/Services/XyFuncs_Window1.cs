@@ -206,7 +206,7 @@ internal sealed class W1P
 				case "取数值项": p.UseNumber = true; break;
 				case "只要": p.MaxValid = Math.Max(0, ToInt(val, 0)); break;
 				case "排除": p.ExcludeSame = true; p.NoSameTerms = Math.Max(1, ToInt(val, 1)); break;
-				case "显示": p.ShowMode = Clamp(ToInt(val, 0), 0, 4); break;
+				case "显示": p.ShowMode = Clamp(ToInt(val, 0), 0, 5); break;   // COMBO5：0..5（5=只分析不显示）
 				case "显码次": p.ShowMaCi = true; break;
 				case "显百分比": p.ShowPercent = true; break;
 				case "显期": p.ShowWager = true; break;
@@ -706,22 +706,57 @@ internal static class W1Kit
 		return "平特码";
 	}
 
+	/// <summary>
+	/// GetFmNianQiText（BaseData.cpp 8900）：参数是「基准行」，返回的是它**下一行**的年期文本。
+	/// 源码的开奖数组 m_Tx50DataDA1 在 [g_nTxRecordTotal] 放了一条「下一期占位行」
+	/// （BaseData.cpp 514-533：日期 +2 天、期号 +1），所以基准行 = 最后一期时，这里返回的是目标期；
+	/// 本版 Rows 只有已开出的行，用 [Count] 表示那条占位行（不再像以前那样夹回最后一期，
+	/// 否则「查询期 344 / 块头 343」差一期）。
+	/// </summary>
 	public static string QiText(List<XyVerify.Row> rows, int row)
 	{
 		if (rows == null || rows.Count == 0) return "";
 		if (row < 0) row = 0;
-		if (row >= rows.Count) row = rows.Count - 1;
+		if (row == rows.Count) return NextQiText(rows[rows.Count - 1]);
+		if (row > rows.Count) row = rows.Count - 1;
 		return rows[row].Year + "年" + rows[row].Period.ToString("000") + "期";
 	}
 
-	/// <summary>GetWagerText（7007）的本版写法：期次 + 6 平码 + 特码。</summary>
+	/// <summary>当前块的目标期文本（基准+1）；保存公式的文件名必须用它，不能用块序号/下标。</summary>
+	public static string TargetQiText(W1D d)
+	{
+		if (d == null) return "";
+		return QiText(d.Rows, d.P.Pos + 1);
+	}
+
+	/// <summary>占位行的年期：最后一期 +1（跨年时年份 +1、期号回 001）。</summary>
+	private static string NextQiText(XyVerify.Row last)
+	{
+		int year = last == null ? DateTime.Now.Year : last.Year;
+		int period = (last == null ? 0 : last.Period) + 1;
+		if (period > 999)
+		{
+			period = 1;
+			year++;
+		}
+		return year + "年" + period.ToString("000") + "期";
+	}
+
+	/// <summary>GetWagerText（7007）的本版写法：YYYY年MM月DD日第NNN期: + 6 平码 + T特码。</summary>
 	public static string WagerText(W1D d, int row, int sort)
 	{
 		if (row < 0 || row >= d.Rows.Count) return "";
 		XyVerify.Row r = d.Rows[row];
 		if (r.Balls == null || r.Balls.Length < 7) return "";
+		bool any = false;
+		for (int i = 0; i < 7; i++) if (r.Balls[i] >= 1) { any = true; break; }
+		if (!any) return "";   // 还没有开奖的占位行不显示
 		StringBuilder sb = new StringBuilder();
-		sb.Append(r.Year).Append("年第").Append(r.Period).Append("期:");
+		// 源码 GetWagerText 7022：ctime1.Format("%Y年%m月%d日") + "第%03d期"
+		sb.Append(r.Year).Append('年')
+		  .Append((r.Month < 1 || r.Month > 12 ? 1 : r.Month).ToString("00")).Append('月')
+		  .Append((r.Day < 1 || r.Day > 31 ? 1 : r.Day).ToString("00")).Append('日')
+		  .Append("第").Append(r.Period.ToString("000")).Append("期:");
 		for (int i = 0; i < 6; i++) sb.Append(d.Ball(row, sort, i).ToString("00")).Append('-');
 		sb.Append('T').Append(r.Balls[6].ToString("00"));
 		return sb.ToString();
@@ -1223,7 +1258,7 @@ internal static class W1Kit
 		{
 			string dir = TempDir;
 			if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-			string name = d.NianQi(d.Pos) + d.ClassName + (d.P.SaveZy ? ".xyk" : ".txt");
+			string name = TargetQiText(d) + d.ClassName + (d.P.SaveZy ? ".xyk" : ".txt");
 			string path = Path.Combine(dir, name);
 			File.AppendAllText(path, content, Encoding.UTF8);
 			// 同时写一份到 XY\公式库，导入窗口里能直接选（完整保存查询到的公式）
@@ -1585,6 +1620,8 @@ internal static class W1Run
 		// 以前这里是 “sb.Length > 120000 就 break”，等于把当前期整段丢掉、只留最早那期，
 		// 池子直接错了 9 期；也已经没有按字符截断的余地了 —— 段内公式行必须完整。
 		List<string> parts = new List<string>();
+		List<int> blockPos = new List<int>();
+		List<int[]> blockCounts = new List<int[]>();
 		int blocks = 0;
 		// 历史分析会按块重复枚举，进度总数要乘块数（窗口1 的 N/M 口径 = 组合数 × 期块数）
 		XyProgress.Blocks = Math.Max(1, Math.Min(60, end - from + 1));
@@ -1593,27 +1630,10 @@ internal static class W1Run
 		{
 			for (int p = from; p <= end && blocks < 60; p++)
 			{
-			XyFuncContext sub = new XyFuncContext
-			{
-				Input = ctx.Input,
-				Rows = ctx.Rows,
-				EndIndex = p,
-				Terms = terms,
-				ClassIdx = ctx.ClassIdx,
-				Dir = ctx.Dir,
-				// 设置表必须一起带过去：级别[2]、分析期数[12]、阈值[41..] 全在里面
-				Setting = ctx.Setting,
-				TextParam = ctx.TextParam,
-				ParamA = ctx.ParamA,
-				ParamB = ctx.ParamB,
-				ParamAText = ctx.ParamAText,
-				ParamBText = ctx.ParamBText,
-				Left = ctx.Left,
-				Right = ctx.Right,
-				SizeOrder = ctx.SizeOrder,
-				Note = ctx.Note
-			};
-			parts.Add(ChaXun(sub, mode));
+			int[] cnt;
+			parts.Add(ChaXun(SubCtx(ctx, p, terms), mode, out cnt));
+			blockPos.Add(p);
+			blockCounts.Add(cnt);
 			blocks++;
 			}
 		}
@@ -1629,6 +1649,91 @@ internal static class W1Run
 			if (i > 0) sb.Append("\r\n");
 			sb.Append(parts[i]);
 		}
+		// 历史分析小结（源码 MakeXy1ChaXun 19456-19525）：每块目标期的「开在」+ 最多/最少 + 出特率
+		if (blocks > 1) sb.Append(HistorySummary(ctx, terms, blockPos, blockCounts, end));
+		return sb.ToString();
+	}
+
+	/// <summary>复制一份「基准行 = p」的上下文（块循环和历史小结共用）。</summary>
+	private static XyFuncContext SubCtx(XyFuncContext ctx, int p, int terms)
+	{
+		return new XyFuncContext
+		{
+			Input = ctx.Input,
+			Rows = ctx.Rows,
+			EndIndex = p,
+			Terms = terms,
+			ClassIdx = ctx.ClassIdx,
+			Dir = ctx.Dir,
+			// 设置表必须一起带过去：级别[2]、分析期数[12]、阈值[41..] 全在里面
+			Setting = ctx.Setting,
+			TextParam = ctx.TextParam,
+			ParamA = ctx.ParamA,
+			ParamB = ctx.ParamB,
+			ParamAText = ctx.ParamAText,
+			ParamBText = ctx.ParamBText,
+			Left = ctx.Left,
+			Right = ctx.Right,
+			SizeOrder = ctx.SizeOrder,
+			Note = ctx.Note,
+			AutoSaveFormula = ctx.AutoSaveFormula,
+			SavedFormulas = ctx.SavedFormulas
+		};
+	}
+
+	/// <summary>
+	/// 历史分析末尾的小结（逐条照 BaseData.cpp 19456-19525）：
+	///   strBegin = 第一块目标期，strEnd = 最后一块目标期；
+	///   每行「目标期 - 开在( X次 … )」，X = 目标期开出号码在**本块统计**里的次数（升序去重）；
+	///   最多/最少 = 所有块里这些次数的最小/最大；
+	///   出特率 = (nCiShuTotal - nCiShuZero) / nCiShuTotal × 100%，nCiShuZero = 出现过 0 次的块数。
+	/// 只统计「目标期已经开出」的块（源码 nPosScroll &lt; nPosScrollEnd）。
+	/// </summary>
+	private static string HistorySummary(XyFuncContext ctx, int terms, List<int> blockPos, List<int[]> blockCounts, int end)
+	{
+		int nCiShuTotal = 0, nCiShuZero = 0;
+		int max = -1, min = -1;
+		string strBegin = "", strEnd = "";
+		StringBuilder mid = new StringBuilder();
+		for (int i = 0; i < blockPos.Count; i++)
+		{
+			int p = blockPos[i];
+			if (p >= end) continue;                       // 最后一块的目标期还没开出，不入小结
+			if (blockCounts[i] == null) continue;
+			if (p + 1 >= ctx.Rows.Count) continue;
+			W1D d = W1D.Build(SubCtx(ctx, p, terms), false);
+			List<int> vals = ChumaCounts(d, blockCounts[i], p);
+			if (vals.Count == 0) continue;
+			nCiShuTotal++;
+			if (vals[0] == 0) nCiShuZero++;
+			string cur = d.NianQi(p);                     // 目标期（基准 +1）
+			mid.Append(cur).Append(" - 开在(");
+			for (int k = 0; k < vals.Count; k++) mid.Append(' ').Append(vals[k]).Append("次");
+			mid.Append(" )\r\n");
+			if (max < 0)
+			{
+				max = vals[vals.Count - 1];
+				min = vals[0];
+				strBegin = cur;
+			}
+			else
+			{
+				if (vals[0] < min) min = vals[0];
+				if (vals[vals.Count - 1] > max) max = vals[vals.Count - 1];
+			}
+			strEnd = cur;
+		}
+		if (min < 0) return "";
+		StringBuilder sb = new StringBuilder();
+		sb.Append("\r\n").Append(strBegin).Append(" -- ").Append(strEnd).Append("的分析结果如下:\r\n");
+		sb.Append(mid);
+		sb.Append("最多出在").Append(max).Append("次,最少出在").Append(min).Append("次.\r\n");
+		if (nCiShuTotal > 0)
+		{
+			double pct = 100.0 * (nCiShuTotal - nCiShuZero) / nCiShuTotal;
+			sb.Append("前").Append(nCiShuTotal).Append("期,共有").Append(nCiShuZero).Append("期开出0次,出特率为:")
+			  .Append(pct.ToString("0.00")).Append("%\r\n");
+		}
 		return sb.ToString();
 	}
 
@@ -1636,6 +1741,14 @@ internal static class W1Run
 	/// <summary>单期查询内核（MakeXy1ChaXun / M49 / 区域共用）。</summary>
 	public static string ChaXun(XyFuncContext ctx, int mode)
 	{
+		int[] ignored;
+		return ChaXun(ctx, mode, out ignored);
+	}
+
+	/// <summary>同上；counts 返回本块的次数统计（历史小结要用它算「开在」）。</summary>
+	public static string ChaXun(XyFuncContext ctx, int mode, out int[] counts)
+	{
+		counts = null;
 		try
 		{
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
@@ -1759,10 +1872,19 @@ internal static class W1Run
 				formulaText.Append(W1Kit.FormulaLine(d, f, d.P.Pos, d.P.ShowMode, mode, value));
 				shown++;
 			}
-			if (d.P.SaveFormula) saveText.Append(W1Kit.SaveLine(d, f, d.P.Pos)).Append('\n');
+			if (d.P.SaveFormula)
+			{
+				string saveLine = W1Kit.SaveLine(d, f, d.P.Pos);
+				saveText.Append(saveLine).Append('\n');
+				// 窗口1 页面改成「用户自己选目录」：内核只把公式行收集到 ctx，页面落盘
+				if (d.Ctx != null && d.Ctx.SavedFormulas != null && !d.Ctx.SavedFormulas.Contains(saveLine))
+					d.Ctx.SavedFormulas.Add(saveLine);
+			}
 		}
 
-		if (d.P.SaveFormula && saveText.Length > 0) W1Kit.AppendTempFormula(d, saveText.ToString());
+		// 方案步骤仍旧自动写临时库/公式库；窗口1 页面把 AutoSaveFormula=false，由页面弹选择器
+		if (d.P.SaveFormula && saveText.Length > 0 && (d.Ctx == null || d.Ctx.AutoSaveFormula))
+			W1Kit.AppendTempFormula(d, saveText.ToString());
 
 		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
 		{
@@ -1807,10 +1929,11 @@ internal static class W1Run
 			sb.Append("本次查询条件:\r\n  ");
 		}
 		sb.Append(d.P.CondText(d.Ctx, d.ClassName, d.Mod)).Append('\n');
-		if (d.Note.Length > 0) sb.Append("  ").Append(d.Note).Append('\n');
+		// 不再把「输入公式 N 条」这类内部说明写进结果：安卓端输出里没有这一行，
+		// 导入状态在页面「功能注解」里已经显示。
 
-		// 本期/下期出码（[11] 打开时才显示）
-		if (d.P.ShowWager)
+		// 本期/下期出码（源码 37453：m_anXy1Second[11] 打开时才显示 = 勾了「历史分析」）
+		if (d.P.HistoryMode || d.P.ShowWager)
 		{
 			sb.Append(' ').Append(W1Kit.WagerText(d, d.P.Pos, d.P.Sort)).Append('\n');
 			if (d.P.Pos + 1 < d.Rows.Count) sb.Append(' ').Append(W1Kit.WagerText(d, d.P.Pos + 1, d.P.Sort)).Append('\n');
@@ -1848,42 +1971,62 @@ internal static class W1Run
 			sb.Append("平均值:[").Append(avg.ToString("0.00")).Append("次]\r\n\r\n");
 		}
 
-		// 符合条件的所有公式，统一列在最后（原版「此次查询到的公式有：」）
-		sb.Append("\r\n此次查询到的公式有：\r\n");
-		if (formulaText.Length > 0)
+		// 符合条件的所有公式，统一列在最后（原版「此次查询到的公式有：」）。
+		// 符合条件的所有公式：源码把「此次查询到的公式有:」写在最前（BaseData.cpp 36085-36088），
+		// 公式行本身由 m_strXyGongshi 合并进结果（37420-37443）。本版把表头和公式行一起放在块首，
+		// 保证顺序是「公式清单 → 本次查询条件 → 查询结果如下」，并且下拉「添入窗口」能直接抓到这段。
+		StringBuilder head = new StringBuilder();
+		if (d.P.ShowMode < 5)
 		{
-			sb.Append(formulaText.ToString());
-			if (valid > shown) sb.Append("……共 ").Append(valid).Append(" 条公式，只列出前 ").Append(shown).Append(" 条\n");
+			head.Append("此次查询到的公式有:\r\n");
+			if (formulaText.Length > 0)
+			{
+				head.Append(formulaText.ToString());
+				if (valid > shown) head.Append("……共 ").Append(valid).Append(" 条公式，只列出前 ").Append(shown).Append(" 条\n");
+			}
+			else if (valid == 0)
+			{
+				head.Append("（本次没有符合条件的公式）\r\n");
+			}
+			if (head.Length > 0) head.Append("\r\n");
 		}
-		else
-		{
-			sb.Append("（本次没有符合条件的公式）\r\n");
-		}
-		return sb.ToString();
+		counts = cnt;   // 本块统计结果，历史小结按目标期号码查它
+		return head.ToString() + sb.ToString();
 	}
 
 	/// <summary>JudgeXyChumaPosNew（37646）+ GetChumaText（37688）。</summary>
 	private static string ChumaText(W1D d, int[] cnt, int pos)
 	{
-		if (pos + 1 >= d.Rows.Count) return "";
-		XyVerify.Row nxt = d.Rows[pos + 1];
+		List<int> vals = ChumaCounts(d, cnt, pos);
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < vals.Count; i++) sb.Append(' ').Append(vals[i]).Append("次");
+		return sb.ToString();
+	}
+
+	/// <summary>
+	/// 「开在」的码次：目标行（pos+1）各方向号码在本块统计里的次数，升序去重。
+	/// 对应源码 JudgeXyChumaPosNew(37646) 填 anPosChuma + LongDataSortQuci 排序；
+	/// 同时给历史小结用（[0]=最少、最后一位=最多、[0]==0 记一期开出 0 次）。
+	/// </summary>
+	public static List<int> ChumaCounts(W1D d, int[] cnt, int pos)
+	{
 		List<int> vals = new List<int>();
+		if (d == null || cnt == null || pos + 1 >= d.Rows.Count) return vals;
+		XyVerify.Row nxt = d.Rows[pos + 1];
+		if (nxt == null || nxt.Balls == null) return vals;
 		for (int dir = d.DirMin; dir <= d.DirMax; dir++)
 		{
-			if (nxt.Balls == null || dir < 0 || dir > 6) continue;
+			if (dir < 0 || dir > 6) continue;
 			int v = XyClassValue.Of(d.P.Type, nxt.Balls[dir], nxt.Year);
 			if (v > 0 && v < cnt.Length) vals.Add(cnt[v]);
 		}
 		vals.Sort();
-		StringBuilder sb = new StringBuilder();
-		int old = int.MinValue;
+		List<int> distinct = new List<int>();
 		for (int i = 0; i < vals.Count; i++)
 		{
-			if (vals[i] == old) continue;
-			old = vals[i];
-			sb.Append(' ').Append(old).Append("次");
+			if (distinct.Count == 0 || distinct[distinct.Count - 1] != vals[i]) distinct.Add(vals[i]);
 		}
-		return sb.ToString();
+		return distinct;
 	}
 
 	/// <summary>极限（MakeXy1Jixian 22629 / …M49 22850 / …Dawei 22740）。</summary>
@@ -1941,7 +2084,8 @@ internal static class W1Run
 		else if (mode == M49) sb.Append("本次球模极限分析条件:\r\n  ");
 		else sb.Append("本次极限分析条件:\r\n  ");
 		sb.Append(d.P.CondText(d.Ctx, d.ClassName, d.Mod)).Append('\n');
-		if (d.Note.Length > 0) sb.Append("  ").Append(d.Note).Append('\n');
+		// 不再把「输入公式 N 条」这类内部说明写进结果：安卓端输出里没有这一行，
+		// 导入状态在页面「功能注解」里已经显示。
 		if (spanCapped) sb.Append("  （期数范围超过 200 期，本次极限只回溯最近 200 期）\n");
 
 		// 年 + 期列表（每行 15 期）。原版标签取 data[nPosScroll+1]（= 该期预测的那一期），

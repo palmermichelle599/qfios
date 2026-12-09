@@ -25,11 +25,24 @@ public class WorkbenchPage : ContentPage
 	private readonly string _mode;
 	private readonly Picker _sort = new Picker { Title = "号码球序" };
 	private readonly Picker _level = new Picker { Title = "公式级别" };
+	/// <summary>级别段数提示（源码 Finish()：不同级别要 1~12 段期数）。</summary>
+	private Label _levelNote;
 	private readonly Picker _period = new Picker { Title = "查询期" };
+	/// <summary>
+	/// 公式显示格式（源码窗口1 IDD_XY_DIALOG1 COMBO5，Dth742.rc 253；DLGINIT 里的 6 项，
+	/// 顺序就是 m_anXy1SetValue[8] 的 0..5；BaseData.cpp 32337-32353 的分支文案与之一致）。
+	/// 0 带数值带结果 / 1 带数值无结果 / 2 无数值带结果 / 3 无数值无结果 / 4 不显示公式 / 5 只分析不显示
+	/// </summary>
+	private static readonly string[] ShowModeNames =
+	{
+		"带数值带结果", "带数值无结果", "无数值带结果", "无数值无结果", "不显示公式", "只分析不显示"
+	};
+	private readonly Picker _showMode = new Picker { Title = "公式显示格式" };
 	private readonly Picker _display = new Picker { Title = "显示方式" };
 	/// <summary>「公式显示和保存」当前项的去向提示（6 项各写到哪儿）。</summary>
 	private Label _displayNote;
-	private readonly CheckBox _saveFormula = new CheckBox { IsChecked = true };
+	// 源码默认值（BaseData.cpp 18172-18175 / 18162-18165）：保存公式 [16]=0、专用格式 [14]=0。
+	private readonly CheckBox _saveFormula = new CheckBox { IsChecked = false };
 	private readonly CheckBox _zyk = new CheckBox();
 	private readonly CheckBox _excludeSame = new CheckBox();
 	private readonly CheckBox _forceParam = new CheckBox();
@@ -116,45 +129,67 @@ public class WorkbenchPage : ContentPage
 		_sort.SelectedIndex = 0;
 		_sort.SelectedIndexChanged += delegate { s_sortSize = _sort.SelectedIndex == 1; };
 
-		// 公式级别
-		// 公式级别：原版「公式查询参数」里那一整套（0..22，最后一项=未筛选）
-		_level.Items.Add("一级公式");
-		_level.Items.Add("X期内命中Y期");
-		_level.Items.Add("X期内不命中Y期");
-		_level.Items.Add("X期内只命中Y期");
-		_level.Items.Add("X期内只命中Y-Z期");
-		_level.Items.Add("二级公式");
-		_level.Items.Add("三级公式");
-		_level.Items.Add("四级公式");
-		_level.Items.Add("五级公式");
-		_level.Items.Add("六级公式");
-		_level.Items.Add("七级公式");
-		_level.Items.Add("八级公式");
-		_level.Items.Add("九级公式");
-		_level.Items.Add("十级公式");
-		_level.Items.Add("十一级公式");
-		_level.Items.Add("十二级公式");
-		_level.Items.Add("X期内只命中Y,再连对Z期");
-		_level.Items.Add("X期内只命中Y,再连错Z期");
-		_level.Items.Add("X期内只命中Y-Z期再连对M期");
-		_level.Items.Add("X期内只命中Y-Z期再连错M期");
-		_level.Items.Add("X期最大连中Y期,再连对Z期");
-		_level.Items.Add("X期最大连错Y期,再连错Z期");
-		_level.Items.Add("未筛选的顺序全公式集");
-		_level.SelectedIndex = _level.Items.Count - 1;
-		_level.SelectedIndexChanged += delegate { s_level = _level.SelectedIndex; };
+		// 公式级别：源码窗口1 IDC_XIAOYAO1_COMBO2（rc 239），项来自 m_astrXyClassName[0..22]
+		// （BaseData.cpp 185-210），XiaoYaoDlg.cpp 3147-3158 用 AddString 装载、默认 SetCurSel([2]=0)。
+		// 文案逐字照源码，0..22；不是写死的显示值，点开就是这 23 项。
+		_level.Items.Add("一级公式");                       // 0
+		_level.Items.Add("X期内命中Y期");                    // 1
+		_level.Items.Add("X期内不命中Y期");                  // 2
+		_level.Items.Add("X期内只命中Y期");                  // 3
+		_level.Items.Add("X期内只命中Y-Z期");                // 4
+		_level.Items.Add("二级公式");                       // 5
+		_level.Items.Add("三级公式");                       // 6
+		_level.Items.Add("四级公式");                       // 7
+		_level.Items.Add("五级公式");                       // 8
+		_level.Items.Add("六级公式");                       // 9
+		_level.Items.Add("七级公式");                       // 10
+		_level.Items.Add("八级公式");                       // 11
+		_level.Items.Add("九级公式");                       // 12
+		_level.Items.Add("十级公式");                       // 13
+		_level.Items.Add("十一级公式");                     // 14
+		_level.Items.Add("十二级公式");                     // 15
+		_level.Items.Add("X期内只命中Y期再连对Z期");           // 16
+		_level.Items.Add("X期内只命中Y期再连错Z期");           // 17
+		_level.Items.Add("X期内只命中Y-Z期再连对M期");         // 18
+		_level.Items.Add("X期内只命中Y-Z期再连错M期");         // 19
+		_level.Items.Add("X期最大连中Y期再连对Z期");           // 20
+		_level.Items.Add("X期最大连错Y期再连错Z期");           // 21
+		_level.Items.Add("未筛选的顺序全公式集");             // 22
+		_level.SelectedIndex = 0;   // 源码默认 m_anXy1SetValue[2]=0 = 一级公式
+		_level.SelectedIndexChanged += delegate { s_level = _level.SelectedIndex; ApplyLevelRange(); };
 		_stage.Items.Add("连准");
 		_stage.Items.Add("连错");
 		_stage.SelectedIndex = 0;
 		_stage.SelectedIndexChanged += delegate { s_stageKind = _stage.SelectedIndex; };
-		_stageN.TextChanged += delegate { int v; if (int.TryParse((_stageN.Text ?? "").Trim(), out v) && v > 0) s_stageN = v; };
+		_stageN.TextChanged += delegate
+		{
+			int v;
+			if (int.TryParse((_stageN.Text ?? "").Trim(), out v))
+			{
+				if (v < 1) { _stageN.Text = "1"; v = 1; }
+				if (v > 1500) { _stageN.Text = "1500"; v = 1500; }
+				s_stageN = v;
+			}
+		};
+		ApplyLevelRange();
 
-		// 公式显示和保存：照源码窗口1 IDD_XY_DIALOG1 COMBO5（Dth742.rc 253）的 6 个选项，
-		// 文案一字不差（原版就是「批里窗口」）。index 与源码 SetCurSel 的 0..5 对齐；
-		// 文案集中在 Services/FormulaOutput.cs（同一个数组既用来建下拉，也用来分派去向，避免两处抄偏）。
+		// 公式显示格式（COMBO5，[8]）：默认 0 = 带数值带结果（BaseData.cpp 18135-18138 的 Ini 默认值 0）
+		foreach (string name in ShowModeNames) _showMode.Items.Add(name);
+		_showMode.SelectedIndex = 0;
+
+		// 公式输出方式（COMBO11，[13]）：源码 DLGINIT 的 6 项，默认 0 = 公式在结果框显示。
+		// 第 5 项源码是「公式添入批量窗口」（Dth742.rc DLGINIT / BaseData.cpp 32394），不是「批里」。
 		foreach (string name in FormulaOutput.Names) _display.Items.Add(name);
 		_display.SelectedIndex = 0;
 		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; UpdateDisplayNote(); };
+
+		// 专用格式（CHECK101）只有勾了「保存公式」（CHECK102）才可用：
+		// XiaoYaoDlg.cpp 3214 / 10522：CHECK101->EnableWindow(m_anXy1SetValue[16] > 0)。
+		_saveFormula.CheckedChanged += delegate
+		{
+			_zyk.IsEnabled = _saveFormula.IsChecked;
+		};
+		_zyk.IsEnabled = _saveFormula.IsChecked;
 
 		// 参数按钮
 		_pickParams.Clicked += delegate { _ = Navigation.PushAsync(new ParamSelectPage()); };
@@ -221,6 +256,9 @@ public class WorkbenchPage : ContentPage
 		lv.Add(Field("阶段", _stage), 1, 0);
 		lv.Add(Field("期数", _stageN), 2, 0);
 		form.Children.Add(lv);
+		_levelNote = new Label { FontSize = 10, TextColor = Color.FromArgb("#7A8794"), LineBreakMode = LineBreakMode.WordWrap };
+		form.Children.Add(_levelNote);
+		ApplyLevelRange();
 
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
@@ -229,7 +267,8 @@ public class WorkbenchPage : ContentPage
 		r3.Add(Field("项数", PickList.Attach(this, _terms, "项数")), 2, 0);
 		form.Children.Add(r3);
 
-		// ④ 公式显示和保存 / 专用格式
+		// ④ 公式显示和保存：布局照 Dth742.rc 252-256 ——
+		//    第 1 行 COMBO5「公式显示格式」 + 保存公式（CHECK102）；第 2 行 COMBO11「公式输出方式」 + 专用格式（CHECK101）。
 		Border showBox = new Border
 		{
 			BackgroundColor = Color.FromArgb("#F7F9FC"),
@@ -239,21 +278,25 @@ public class WorkbenchPage : ContentPage
 			Padding = new Thickness(10)
 		};
 		VerticalStackLayout showIn = new VerticalStackLayout { Spacing = 8 };
-		showIn.Children.Add(Field("公式显示和保存", _display));
-		// 去向提示：6 个选项各写到哪儿，选完立刻显示，避免「以为选了但悄悄按第一项处理」
+		showIn.Children.Add(new Label { Text = "公式显示和保存", FontSize = 11, TextColor = SubColor });
+
+		Grid showRow1 = new Grid { ColumnSpacing = 8 };
+		showRow1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		showRow1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		showRow1.Add(Field("公式显示格式", _showMode), 0, 0);
+		showRow1.Add(Check("保存公式", _saveFormula), 1, 0);
+		showIn.Children.Add(showRow1);
+
+		Grid showRow2 = new Grid { ColumnSpacing = 8 };
+		showRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		showRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		showRow2.Add(Field("公式输出方式", _display), 0, 0);
+		showRow2.Add(Check("专用格式", _zyk), 1, 0);
+		showIn.Children.Add(showRow2);
+
+		// 去向提示：6 个输出选项各写到哪儿，选完立刻显示，避免「以为选了但悄悄按第一项处理」
 		_displayNote = new Label { FontSize = 10, TextColor = Color.FromArgb("#7A8794"), LineBreakMode = LineBreakMode.WordWrap };
 		showIn.Children.Add(_displayNote);
-		Grid opt = new Grid
-		{
-			ColumnDefinitions =
-			{
-				new ColumnDefinition { Width = GridLength.Star },
-				new ColumnDefinition { Width = GridLength.Star }
-			}
-		};
-		opt.Add(Check("保存公式", _saveFormula), 0, 0);
-		opt.Add(Check("专用格式", _zyk), 1, 0);
-		showIn.Children.Add(opt);
 		showBox.Content = showIn;
 		form.Children.Add(showBox);
 		UpdateDisplayNote();
@@ -399,10 +442,26 @@ public class WorkbenchPage : ContentPage
 			{
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
 		outHead.Add(new Label { Text = "🔍 统计结果", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
+
+		// 复制：复制结果区**原文**（ResultPanel 用 FormattedText 上色，Label.Text 是空的，必须走 RawText）
+		Button copy = new Button
+		{
+			Text = "📋",
+			FontSize = 15,
+			WidthRequest = 38,
+			HeightRequest = 32,
+			CornerRadius = 8,
+			Padding = new Thickness(0),
+			BackgroundColor = Colors.Transparent,
+			TextColor = TitleColor
+		};
+		copy.Clicked += async delegate { await CopyAllAsync(copy); };
+		outHead.Add(copy, 1, 0);
 
 		Button expand = new Button
 		{
@@ -416,7 +475,7 @@ public class WorkbenchPage : ContentPage
 			TextColor = TitleColor
 		};
 		expand.Clicked += delegate { ToggleExpand(); };
-		outHead.Add(expand, 1, 0);
+		outHead.Add(expand, 2, 0);
 
 		Button more = new Button
 		{
@@ -429,8 +488,8 @@ public class WorkbenchPage : ContentPage
 			BackgroundColor = Colors.Transparent,
 			TextColor = TitleColor
 		};
-		more.Clicked += delegate { _ = ShowResultMenu(); };
-		outHead.Add(more, 2, 0);
+		more.Clicked += delegate { _ = ShowResultMenu(more); };
+		outHead.Add(more, 3, 0);
 
 		outIn.Children.Add(outHead);
 		_baseNote = new Label { FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
@@ -457,7 +516,7 @@ public class WorkbenchPage : ContentPage
 	{
 		try
 		{
-			Picker[] picks = { _sort, _dir, _class, _level, _stage, _period, _terms, _display, _func };
+			Picker[] picks = { _sort, _dir, _class, _level, _stage, _period, _terms, _display, _showMode, _func };
 			foreach (Picker p in picks) p.SelectedIndexChanged += delegate { SaveSettings(); };
 			Entry[] edits = { _stageN, _excludeN, _findN, _historyN, _left, _right };
 			foreach (Entry e in edits) e.TextChanged += delegate { SaveSettings(); };
@@ -487,6 +546,20 @@ public class WorkbenchPage : ContentPage
 					Microsoft.Maui.Storage.Preferences.Set(Sk("histN"), "100");
 					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 2);
 				}
+				// v3：源码默认「保存公式」= 不勾（BaseData.cpp 18172-18175 的 Ini 默认 0），
+				// 以前本版默认勾上，老用户全被存成 true → 一次性回到源码默认。
+				if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) < 3)
+				{
+					Microsoft.Maui.Storage.Preferences.Set(Sk("saveF"), false);
+					Microsoft.Maui.Storage.Preferences.Set(Sk("zyk"), false);
+					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 3);
+				}
+				// v4：公式级别默认回到源码的 0 = 一级公式（BaseData.cpp 18105-18108 / XiaoYaoDlg 3158）
+				if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) < 4)
+				{
+					Microsoft.Maui.Storage.Preferences.Set(Sk("level"), 0);
+					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 4);
+				}
 			}
 			catch
 			{
@@ -511,6 +584,7 @@ public class WorkbenchPage : ContentPage
 			// 查询期故意不做跨会话记忆：基准期永远默认「最新开出」，旧期次会把基准带回老日期
 			Microsoft.Maui.Storage.Preferences.Set(Sk("terms"), _terms.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("display2"), _display.SelectedIndex);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("showMode"), _showMode.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("func"), _func.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("stageN"), _stageN.Text ?? "");
 			Microsoft.Maui.Storage.Preferences.Set(Sk("exN"), _excludeN.Text ?? "");
@@ -545,6 +619,7 @@ public class WorkbenchPage : ContentPage
 			// 查询期不恢复（见 SaveSettings 注释），默认由 FillPickers 选中最新开出那一期
 			_terms.SelectedIndex = Math.Min(_terms.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("terms"), _terms.SelectedIndex)));
 			_display.SelectedIndex = Math.Min(_display.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("display2"), _display.SelectedIndex)));
+			_showMode.SelectedIndex = Math.Min(_showMode.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("showMode"), _showMode.SelectedIndex)));
 			_func.SelectedIndex = Math.Min(_func.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("func"), _func.SelectedIndex)));
 			_stageN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("stageN"), _stageN.Text ?? "");
 			_excludeN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("exN"), _excludeN.Text ?? "");
@@ -554,6 +629,7 @@ public class WorkbenchPage : ContentPage
 			_right.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("right"), _right.Text ?? "");
 			_saveFormula.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("saveF"), _saveFormula.IsChecked);
 			_zyk.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("zyk"), _zyk.IsChecked);
+			_zyk.IsEnabled = _saveFormula.IsChecked;   // 源码：专用格式只在勾了保存公式时可用
 			_excludeSame.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("exSame"), _excludeSame.IsChecked);
 			_forceParam.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("force"), _forceParam.IsChecked);
 			_limitFind.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("limit"), _limitFind.IsChecked);
@@ -569,6 +645,7 @@ public class WorkbenchPage : ContentPage
 				}
 				UpdateParamButton();
 			}
+			ApplyLevelRange();
 		}
 		catch
 		{
@@ -646,20 +723,25 @@ public class WorkbenchPage : ContentPage
 
 	private void FillPickers(List<Draw> rows)
 	{
-		// 查询期：只列「已开出」的最近 60 期，默认最新开出那一期（逍遥口径：基准期 = 最新开出）
+		// 查询期 = 目标期（逍遥口径，见 XiaoYaoDlg.cpp 3288-3300 / BaseData.cpp 8900-8911）：
+		// 框里显示的是「要算的那一期」，内部用它的**上一期**做基准；
+		// 所以最后一项目标期是「最新开出的下一期」，默认选它（343 已开 → 默认 344，基准 343）。
 		_fillingPeriod = true;
 		try
 		{
 			_period.Items.Clear();
 			if (rows == null || rows.Count == 0) return;
-			int from = Math.Max(0, rows.Count - 60);
-			for (int i = from; i < rows.Count; i++)
+			int last = LastDrawnRow(rows);
+			if (last < 0) return;
+			int from = Math.Max(1, last - 59);
+			for (int i = from; i <= last; i++)
 			{
 				if (!IsDrawn(rows[i])) continue;
-				_period.Items.Add(PeriodKey(rows[i]));
+				_period.Items.Add(PeriodKey(rows[i]));      // 目标期 = 这一期（基准 = 上一期）
 			}
 			if (_period.Items.Count == 0) return;
-			_period.SelectedIndex = _period.Items.Count - 1;   // 最新开出那一期
+			_period.Items.Add(NextPeriodKey(rows));          // 目标期 = 最新开出的下一期（预测期）
+			_period.SelectedIndex = _period.Items.Count - 1; // 默认：下一期
 			// 旧版把期次存成下标（wset_*_period）；现在期次不记忆，清掉旧值并提示一次
 			try
 			{
@@ -685,6 +767,15 @@ public class WorkbenchPage : ContentPage
 	private static string PeriodKey(Draw d)
 	{
 		return d.Date.Substring(0, 4) + DrawText.Period(d);
+	}
+
+	/// <summary>「最新开出的下一期」标签（查询期的最后一项 = 目标期）。</summary>
+	private static string NextPeriodKey(List<Draw> rows)
+	{
+		int last = LastDrawnRow(rows);
+		if (last < 0) return "";
+		Draw d = rows[last];
+		return d.Date.Substring(0, 4) + DrawText.NextPeriod(d);
 	}
 
 	/// <summary>这一行是不是「已开出」：至少有一个号码有值才算（防止把还没开的那期当基准）。</summary>
@@ -718,20 +809,27 @@ public class WorkbenchPage : ContentPage
 		return -1;
 	}
 
-	/// <summary>查询期选中项 → 行下标；对不上（数据刷新过）就回最新开出。</summary>
+	/// <summary>
+	/// 查询期（= 目标期）选中项 → 基准行下标。
+	/// 逍遥口径（XiaoYaoDlg.cpp 3288-3300、BaseData.cpp 35935/37461）：[10] 是基准行，界面显示 GetFmNianQiText([10]) = 基准的下一期；
+	/// 所以这里反过来：选中的目标期如果已开出，基准 = 它的上一期；选「最新开出的下一期」时基准 = 最新开出那一期。
+	/// </summary>
 	private int SelectedBaseRow(List<Draw> rows)
 	{
 		if (rows == null || rows.Count == 0) return -1;
 		int idx = _period.SelectedIndex;
 		if (idx >= 0 && idx < _period.Items.Count)
 		{
-			int row = FindPeriodRow(rows, (_period.Items[idx] ?? "").Trim());
-			if (row >= 0) return row;
+			string key = (_period.Items[idx] ?? "").Trim();
+			if (key.Length > 0 && key == NextPeriodKey(rows)) return LastDrawnRow(rows);   // 目标=下一期 → 基准=最新开出
+			int target = FindPeriodRow(rows, key);
+			if (target > 0) return target - 1;                                             // 目标=已开出 → 基准=上一期
+			if (target == 0) return 0;
 		}
 		return LastDrawnRow(rows);
 	}
 
-	/// <summary>显示基准期：基准 2026-342（最新开出）→ 算 343 期。</summary>
+	/// <summary>显示基准期与目标期：基准 2026-343（最新开出）→ 算 2026-344 期（块头也用 344）。</summary>
 	private void RefreshBaseNote(List<Draw> rows)
 	{
 		if (_baseNote == null) return;
@@ -793,7 +891,43 @@ public class WorkbenchPage : ContentPage
 		if (_out != null) _out.FontSize = _expanded ? 13 : 12;
 	}
 
-	private async System.Threading.Tasks.Task ShowResultMenu()
+	/// <summary>
+	/// 复制结果区全文（不是可见部分）：走 ResultPanel.RawText —— 结果区用 FormattedText 上色，
+	/// Label.Text 是空的，以前直接取 _out.Text 就复制了个空串，看起来「点了没反应」。
+	/// 成功：按钮短暂变「✓ 已复制」（2 秒复原）；为空/异常都弹提示。
+	/// </summary>
+	private async System.Threading.Tasks.Task CopyAllAsync(Button source)
+	{
+		string text = ResultPanel.RawText(_out);
+		if (string.IsNullOrEmpty(text))
+		{
+			await DisplayAlertAsync("结果为空", "结果为空，没有可复制的内容", "好");
+			return;
+		}
+		try
+		{
+			await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(text);
+			if (source != null)
+			{
+				string old = source.Text;
+				source.Text = "✓";
+				source.FontSize = 13;
+				await System.Threading.Tasks.Task.Delay(2000);
+				source.Text = old;
+				source.FontSize = 15;
+			}
+			else
+			{
+				await DisplayAlertAsync("已复制", "已复制 " + text.Length + " 字符", "好");
+			}
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlertAsync("复制失败", ex.Message, "好");
+		}
+	}
+
+	private async System.Threading.Tasks.Task ShowResultMenu(Button source = null)
 	{
 		string[] items =
 		{
@@ -821,15 +955,7 @@ public class WorkbenchPage : ContentPage
 				s_markStar = !s_markStar;
 				break;
 			case "复制全部":
-				try
-				{
-					await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(_out.Text ?? "");
-					await DisplayAlert("已复制", "结果已复制到剪贴板。", "好");
-				}
-				catch (Exception ex)
-				{
-					await DisplayAlert("复制失败", ex.Message, "好");
-				}
+				await CopyAllAsync(null);   // 菜单里复制：弹「已复制 N 字符」
 				break;
 			case "另存为":
 				await SaveResultAsync();
@@ -850,7 +976,7 @@ public class WorkbenchPage : ContentPage
 			XyDirs.Ensure();
 			string name = "结果_" + DateTime.Now.ToString("MMdd_HHmmss") + ".txt";
 			string path = System.IO.Path.Combine(XyDirs.Root, name);
-			await System.IO.File.WriteAllTextAsync(path, _out.Text ?? "");
+			await System.IO.File.WriteAllTextAsync(path, ResultPanel.RawText(_out));
 			await DisplayAlert("已另存为", path, "好");
 		}
 		catch (Exception ex)
@@ -865,7 +991,7 @@ public class WorkbenchPage : ContentPage
 		{
 			XyDirs.Ensure();
 			string path = System.IO.Path.Combine(XyDirs.LibDir, "公式库.txt");
-			string text = _out.Text ?? "";
+			string text = ResultPanel.RawText(_out);
 			await System.IO.File.AppendAllTextAsync(path, text + "\n");
 			await DisplayAlert("已存入公式库", path, "好");
 		}
@@ -873,6 +999,94 @@ public class WorkbenchPage : ContentPage
 		{
 			await DisplayAlert("存入失败", ex.Message, "好");
 		}
+	}
+
+	/// <summary>
+	/// 勾了「保存公式」时，查询完弹 App 内置目录选择器（XY 目录树，不弹系统 Files），
+	/// 用户自己选目录 + 文件名；目标文件已有内容时问「追加/覆盖/取消」。
+	/// 成功后只显示相对 XY 的路径（不显示 /var/mobile/... 的绝对路径）。
+	/// </summary>
+	private async System.Threading.Tasks.Task SaveCollectedFormulasAsync(XyFuncContext ctx)
+	{
+		if (!_saveFormula.IsChecked) return;
+		List<string> lines = ctx != null && ctx.SavedFormulas != null ? ctx.SavedFormulas : new List<string>();
+		if (lines.Count == 0)
+		{
+			await DisplayAlertAsync("没有保存", "本次没有找到可保存的公式。", "好");
+			return;
+		}
+		string startDir = Microsoft.Maui.Storage.Preferences.Get(Sk("saveDir"), "公式库");
+		string startName = Microsoft.Maui.Storage.Preferences.Get(Sk("saveName"), "公式库.txt");
+		string path = "";
+		try
+		{
+			path = await FormulaSavePicker.PickAsync(this, startDir, startName);
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlertAsync("打开选择器失败", ex.Message, "好");
+			return;
+		}
+		if (string.IsNullOrEmpty(path)) return;   // 取消：什么都不写
+
+		// 记住上次目录/文件名（下次默认用它）
+		try
+		{
+			string dir = System.IO.Path.GetDirectoryName(path) ?? XyDirs.Root;
+			string relDir = System.IO.Path.GetRelativePath(XyDirs.Root, dir).Replace('\\', '/');
+			if (relDir == ".") relDir = "";
+			Microsoft.Maui.Storage.Preferences.Set(Sk("saveDir"), relDir);
+			Microsoft.Maui.Storage.Preferences.Set(Sk("saveName"), System.IO.Path.GetFileName(path));
+		}
+		catch
+		{
+		}
+
+		string mode = "覆盖";
+		try
+		{
+			if (System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 0)
+			{
+				string pick = await DisplayActionSheetAsync("文件已有内容", "取消", null, "追加", "覆盖");
+				if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+				mode = pick;
+			}
+			string dir = System.IO.Path.GetDirectoryName(path);
+			if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+			string text = string.Join("\r\n", lines) + "\r\n";
+			if (mode == "追加") await System.IO.File.AppendAllTextAsync(path, text);
+			else await System.IO.File.WriteAllTextAsync(path, text);
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlertAsync("保存失败", ex.Message, "好");
+			return;
+		}
+
+		string relPath = path;
+		try
+		{
+			relPath = System.IO.Path.GetRelativePath(XyDirs.Root, path).Replace('\\', '/');
+		}
+		catch
+		{
+		}
+		await DisplayAlertAsync("已保存", "已保存 " + lines.Count + " 条公式到 XY/" + relPath, "好");
+	}
+
+	/// <summary>
+	/// 级别 → 需要几段「对错期数」。源码 W1P.Finish/JudgeXy1DuiCuoModeItemsValid：
+	/// 0..4 级用 1 段；5 级 2 段、6 级 3 段…15 级 12 段；16..21 级用 2 段（Thr1 + Thr3/4）；
+	/// 22 级=未筛选（不限）。界面目前只填第 1 段（阶段期数），其余段内核按源码默认 1 处理。
+	/// </summary>
+	private void ApplyLevelRange()
+	{
+		if (_levelNote == null) return;
+		int lv = _level.SelectedIndex;
+		int seg = lv < 0 ? 1 : (lv < 5 ? 1 : (lv < 16 ? lv - 3 : (lv < 22 ? 2 : 0)));
+		_levelNote.Text = seg <= 0
+			? "该级别=未筛选（不限段数）；「期数」只作第一段阈值，范围 1..1500"
+			: "该级别按源码需要 " + seg + " 段期数；当前只填第 1 段，范围 1..1500";
 	}
 
 	private static Grid ThreeCol()
@@ -1191,7 +1405,9 @@ public class WorkbenchPage : ContentPage
 		if (_history.IsChecked)
 		{
 			nTerms = ParseInt(_historyN.Text, 100);
-			if (nTerms < 2) nTerms = 2;
+			// 逍遥口径（用户 2026-12-10 说明）：历史分析 N 期 = 从最新开出往后预测凑 N 块，
+			// N=1 就是只出「下一期」这一块；所以这里允许 1，不再夹到 2。
+			if (nTerms < 1) nTerms = 1;
 			if (nTerms > 100) nTerms = 100;
 		}
 		int a = nTerms <= 1 ? b : Math.Max(0, b - nTerms + 1);
@@ -1216,9 +1432,12 @@ public class WorkbenchPage : ContentPage
 			ShowBusy(true);
 			BeginProgress();
 			_calcCard.Start("查询");
+			// 保存公式改由页面弹内置目录选择器：内核只收集公式行，不再自动写死到 公式库.txt
+			XyFuncContext runCtx = BuildContext(a, b, funcPickerName);
+			runCtx.AutoSaveFormula = false;
 			try
 			{
-				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, BuildContext(a, b, funcPickerName), 180000);
+				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, runCtx, 180000);
 				outp = ApplyDisplayChoice(outp);
 				ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + outp));
 			}
@@ -1235,6 +1454,7 @@ public class WorkbenchPage : ContentPage
 				EndProgress();
 				ShowBusy(false);
 			}
+			_ = SaveCollectedFormulasAsync(runCtx);
 			return;
 		}
 
@@ -1429,7 +1649,7 @@ public class WorkbenchPage : ContentPage
 	///   1 公式强制文本输出 → 不走结果清单，只写公式文本
 	///   2 公式直接文本输出 → 直接输出公式文本（不带说明）
 	///   3 公式添入分组窗口 → FormulaInbox 给窗口6（GroupPage 追加到公式输入框）
-	///   4 公式添入批里窗口 → 窗口3（BatchPage）
+	///   4 公式添入批量窗口 → 窗口3（BatchPage）
 	///   5 公式添入验证窗口 → 窗口2（VerifyPage）
 	/// </summary>
 	private string ApplyDisplayChoice(string outp)
@@ -1452,21 +1672,33 @@ public class WorkbenchPage : ContentPage
 		List<XyVerify.Row> rows = new List<XyVerify.Row>(DrawStore.Rows.Count);
 		foreach (Draw d in DrawStore.Rows)
 		{
-			rows.Add(new XyVerify.Row { Year = ParseYear(d.Date), Period = d.Period, Balls = d.Balls });
+			rows.Add(new XyVerify.Row
+			{
+				Year = ParseYear(d.Date),
+				Month = ParseDatePart(d.Date, 5),
+				Day = ParseDatePart(d.Date, 8),
+				Period = d.Period,
+				Balls = d.Balls
+			});
 		}
-		// 窗口1：把「公式显示和保存 / 保存公式」传给查询内核（ParseTokens 认 显示=N、保存公式）
+		// 窗口1：把「公式显示格式 / 公式输出方式 / 保存公式 / 专用格式」传给查询内核
+		// （ParseTokens 认 显示=N、保存公式、专用格式；显示 = COMBO5 的 m_anXy1SetValue[8]，0..5）
 		string pa = _paramA.Text ?? "";
 		if (_mode == "query")
 		{
-			pa = "显示=0;项数=" + (_terms.SelectedIndex + 1)
+			int showMode = _showMode.SelectedIndex;
+			if (showMode < 0) showMode = 0;
+			pa = "显示=" + showMode + ";项数=" + (_terms.SelectedIndex + 1)
 				+ ";阶段=" + (s_stageKind == 1 ? "连错" : "连准")
 				+ ";阶段期数=" + s_stageN
-				+ (_saveFormula.IsChecked ? ";保存公式" : "");
+				+ (_saveFormula.IsChecked ? ";保存公式" : "")
+				// 源码：专用格式（[14]）只在保存公式（[16]）勾上时生效，见 XiaoYaoDlg.cpp 3214
+				+ (_saveFormula.IsChecked && _zyk.IsChecked ? ";专用格式" : "");
 			// 「历史分析」只有勾上才铺历史块（Terms 由 from/to 决定）；这里把模式也传给内核
 			if (_history.IsChecked)
 			{
 				int hn = ParseInt(_historyN.Text, 100);
-				if (hn < 2) hn = 2;
+				if (hn < 1) hn = 1;
 				if (hn > 100) hn = 100;
 				pa += ";历史=" + hn;
 			}
@@ -1624,6 +1856,8 @@ public class WorkbenchPage : ContentPage
 			rows.Add(new XyVerify.Row
 			{
 				Year = ParseYear(d.Date),
+				Month = ParseDatePart(d.Date, 5),
+				Day = ParseDatePart(d.Date, 8),
 				Period = d.Period,
 				Balls = d.Balls
 			});
@@ -1651,6 +1885,14 @@ public class WorkbenchPage : ContentPage
 		if (string.IsNullOrEmpty(date) || date.Length < 4) return DateTime.Now.Year;
 		int y;
 		return int.TryParse(date.Substring(0, 4), out y) ? y : DateTime.Now.Year;
+	}
+
+	/// <summary>从 "2026-12-08" 里取月/日（两期开奖行要写 YYYY年MM月DD日）。</summary>
+	private static int ParseDatePart(string date, int start)
+	{
+		if (string.IsNullOrEmpty(date) || date.Length < start + 2) return 1;
+		int v;
+		return int.TryParse(date.Substring(start, 2), out v) ? v : 1;
 	}
 
 	private static string DoVerifyOld(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note)

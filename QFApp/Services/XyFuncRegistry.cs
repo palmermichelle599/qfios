@@ -50,6 +50,16 @@ public sealed class XyFuncContext
 	/// <summary>结果提取方式等附加参数。</summary>
 	public string Note = "";
 
+	/// <summary>
+	/// 勾了「保存公式」时是否还按老逻辑自动落盘到 XY\临时公式 和 XY\公式库。
+	/// 窗口1 页面把它设成 false：改由页面弹内置目录选择器，让用户自己选目录/文件名。
+	/// 方案步骤里保持 true（后续步骤要从临时公式库读）。
+	/// </summary>
+	public bool AutoSaveFormula = true;
+
+	/// <summary>本次查询里勾「保存公式」收集到的公式行（SaveLine 文本），页面用来写用户选的文件。</summary>
+	public List<string> SavedFormulas = new List<string>();
+
 	/// <summary>基准期的年份（算年变化用）。</summary>
 	public int Year
 	{

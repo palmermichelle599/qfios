@@ -282,7 +282,7 @@ public class BatchPage : ContentPage
 	{
 		base.OnAppearing();
 		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
-		// 窗口1「公式添入批里窗口」（源码 IDD_XY_DIALOG1 COMBO5 分支）→ 追加到公式输入框
+		// 窗口1「公式添入批量窗口」（源码 IDD_XY_DIALOG1 COMBO11 第 5 项 / BaseData.cpp 32394）→ 追加到公式输入框
 		List<string> inbox = FormulaInbox.Consume(3);
 		if (inbox.Count > 0)
 		{

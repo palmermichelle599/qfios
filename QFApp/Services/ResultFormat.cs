@@ -13,9 +13,8 @@ public static class ResultFormat
 	public static string Tidy(string text)
 	{
 		if (string.IsNullOrEmpty(text)) return text;
-
-		// 〖0次〗 中间加「词连接符」，iOS 就不会在 〖 和 0 之间换行
-		text = text.Replace("〖", "〖\u2060").Replace("次〗", "\u2060次〗");
+		// 不插 U+2060（word joiner）：之前为了不让 iOS 在 〖 和 0 之间换行加过，
+		// 但用户复制/比对时会出现看不见的字符（〖⁠0⁠次〗），这里彻底去掉，保持 〖0次〗 原文。
 		// 只有特码才加五角星：平码的 ☆ 去掉
 		text = text.Replace("☆", "");
 

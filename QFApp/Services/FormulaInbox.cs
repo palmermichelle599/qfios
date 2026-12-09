@@ -5,7 +5,7 @@ namespace QFApp.Services;
 
 /// <summary>
 /// 跨窗口公式传递（窗口1「公式显示和保存」的后三项用）：
-///   公式添入分组窗口 → 窗口6   公式添入批里窗口 → 窗口3   公式添入验证窗口 → 窗口2
+///   公式添入分组窗口 → 窗口6   公式添入批量窗口 → 窗口3   公式添入验证窗口 → 窗口2
 /// 窗口1 查到公式后把公式行 put 进来，目标窗口 OnAppearing 时取走并追加到自己的公式输入框，
 /// 于是用户切过去能看到行数/条数变化。用锁保护：查询在后台线程跑。
 /// 源码依据：窗口1 IDD_XY_DIALOG1 COMBO5（rc 253）的「公式添入…窗口」分支。
@@ -62,7 +62,7 @@ public static class FormulaInbox
 	///   · 已有行原样保留，新公式逐行接在后面（\r\n 分隔）；
 	///   · 已经存在的同一条公式不再重复追加，跳过数记在 skipped；
 	///   · added = 实际追加条数，页面用它显示「输入框 N 行 → M 行」，条数变化看得见。
-	/// 源码依据：窗口1 IDD_XY_DIALOG1 COMBO5 的后三项「公式添入分组/批里/验证窗口」，
+	/// 源码依据：窗口1 IDD_XY_DIALOG1 COMBO11 的后三项「公式添入分组/批量/验证窗口」，
 	/// 原版是把公式池直接塞给目标窗口的输入框（Dth742.rc 253 的 3/4/5 分支）。
 	/// </summary>
 	public static string Append(string current, IList<string> lines, out int added, out int skipped)
