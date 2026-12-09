@@ -15,16 +15,18 @@ namespace QFApp.Pages
 		{
 			if (host == null || items == null || items.Count == 0) return "";
 			TaskCompletionSource<string> tcs = new TaskCompletionSource<string>();
-			bool done = false;
-			PickListSheet page = new PickListSheet(title, items, selected, delegate (int idx)
+			PickListSheet page = null;
+			page = new PickListSheet(title, items, selected, delegate (int idx)
 			{
-				done = true;
+				// 选中：PickListSheet 先把自己 Pop 掉、等 Pop 完成才回调到这里，
+				// 调用方随后 Push 的目标页不会再被列表页那次 Pop 带走（切窗口跳不过去的老 bug）。
 				tcs.TrySetResult(idx >= 0 && idx < items.Count ? items[idx] : "");
 			});
 			page.Disappearing += delegate
 			{
-				// 直接按返回键离开：当成取消
-				if (!done) tcs.TrySetResult("");
+				// 返回键 / 取消按钮离开：当成取消。
+				// 选中路径 Picked=true，结果由上面的回调在 Pop 完成后设置，这里不要抢。
+				if (!page.Picked) tcs.TrySetResult("");
 			};
 			try
 			{

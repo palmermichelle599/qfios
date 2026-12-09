@@ -55,6 +55,9 @@ internal static class WindowNav
 		if (idx < 0 || idx == cur) return;
 		Page target = PageFor(idx);
 		if (target == null) return;
+		// Pickers.Choose 返回时列表页已经自己 Pop 完成（PickListSheet 先关再回调），
+		// 这里再让出一帧，避免 iOS 上「push 紧跟 pop 动画」偶尔把新页也带走。
+		await Task.Yield();
 		await page.Navigation.PushAsync(target);
 	}
 

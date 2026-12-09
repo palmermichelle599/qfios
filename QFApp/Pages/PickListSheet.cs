@@ -36,6 +36,10 @@ namespace QFApp.Pages
 		private readonly CollectionView _list;
 		private readonly Action<int> _onPick;
 
+		/// <summary>这一页是「选中某项」关掉的（不是取消/返回）。PickListSheet 自己 Pop 完才回调，
+		/// 调用方据此知道：回调里再 Push 新页面时，列表页已经不在导航栈上了。</summary>
+		public bool Picked { get; private set; }
+
 		public PickListSheet(string title, IList<string> items, int selected, Action<int> onPick, bool scrollToEnd = false)
 		{
 			_items = new List<string>();
@@ -100,8 +104,12 @@ namespace QFApp.Pages
 				{
 					int idx = _items.IndexOf(text.Text ?? "");
 					if (idx < 0) return;
-					try { _onPick?.Invoke(idx); } catch { }
+					// 关键顺序：先关列表、等 Pop 真的完成，再回调调用方。
+					// 原来是「先回调、再 Pop」：调用方在回调里 Push 的新页面还压在列表上面，
+					// 紧接着这次 Pop 把新页面弹掉，表现就是「跳到目标窗口一瞬又弹回列表」。
+					Picked = true;
 					try { await DismissAsync(); } catch { }
+					try { _onPick?.Invoke(idx); } catch { }
 				};
 				card.GestureRecognizers.Add(tap);
 				return new Grid { Children = { card } };
