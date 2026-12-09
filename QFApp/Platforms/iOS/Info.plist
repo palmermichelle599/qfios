@@ -72,6 +72,9 @@
 	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择图片发给 AI 时需要访问相册</string>
+	<!-- 统计器的客服/在线服务走 TouchSocket 直连服务器，iOS 首次连内网 IP 会弹本地网络授权 -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>统计器联网取数据、连接客服时需要访问本地网络</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>保存图片到相册时需要权限</string>
 	<key>NSCameraUsageDescription</key>

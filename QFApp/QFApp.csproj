@@ -44,6 +44,24 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
   </ItemGroup>
 
+  <!-- 「统计器」(HeCai) 移植进来用到的包。版本照抄 _fan\port_heca 的
+       HeCai.csproj / maui_public_lib.csproj，别随手升级。
+       CommunityToolkit.Mvvm 必须 ExcludeAssets=analyzers：反编译出来的类里已经手写了
+       [RelayCommand]/[ObservableProperty] 生成的成员，再让源生成器生成一遍会重复定义。 -->
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2">
+      <ExcludeAssets>analyzers</ExcludeAssets>
+    </PackageReference>
+    <PackageReference Include="CommunityToolkit.Maui" Version="16.0.0" />
+    <PackageReference Include="Syncfusion.Maui.Toolkit" Version="1.0.12" />
+    <PackageReference Include="FFImageLoading.Maui" Version="1.3.2" />
+    <PackageReference Include="SQLite-net-pcl" Version="1.9.172" />
+    <PackageReference Include="SQLitePCLRaw.bundle_green" Version="2.1.11" />
+    <PackageReference Include="TouchSocket" Version="4.3.11" />
+    <PackageReference Include="AathifMahir.Maui.MauiIcons.Core" Version="6.0.0" />
+    <PackageReference Include="AathifMahir.Maui.MauiIcons.Material" Version="6.0.0" />
+  </ItemGroup>
+
   <!-- 启动画面：按用户要求彻底去掉「球/logo 启动图」。
        把 Resources\Splash 下的图从 MauiSplashScreen 项里摘掉 —— iOS 就不会生成
        SplashScreen.storyboard / 不会出现那张球图；配合 Info.plist 的空 UILaunchScreen， 

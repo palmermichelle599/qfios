@@ -269,6 +269,14 @@ public class HomePage : ContentPage
 		root.Children.Add(Row("🧩", "结果综合", "窗口5 · 多窗口结果综合提取", delegate { _ = Navigation.PushAsync(new SynthPage()); }));
 		root.Children.Add(Row("📅", "分组功能", "窗口6 · 公式分组 / 同位提取", delegate { _ = Navigation.PushAsync(new GroupPage()); }));
 
+		// 「统计器」：从 APK 统计器移植过来的那一套（号码/生肖统计、挑码、选号）。
+		// 它自成一套页面，进来后自己管自己的导航栈，不碰本 App 的 MainTabs。
+		root.Children.Add(Section("统计器"));
+		root.Children.Add(Row("📈", "统计器", "号码 / 生肖统计 · 挑码 · 选号（原 APK 统计器）", delegate
+		{
+			QFApp.Pages.HeCai.HeCaiEntry.Open(this);
+		}));
+
 		root.Children.Add(Section("方案与公式"));
 		root.Children.Add(Row("📐", "方案设计", "窗口7 · 管理 / 设计 / 信息 · 方案运算（同一个窗口）", delegate
 		{
