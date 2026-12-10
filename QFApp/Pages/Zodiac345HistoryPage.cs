@@ -272,6 +272,7 @@ namespace QFApp.Pages
 			root.Children.Add(_basisLabel);
 
 			root.Children.Add(BuildFetchRow());
+			root.Children.Add(BuildCopyRow());
 
 			// 抓取结果（成功绿字 / 失败红字）
 			_fetchLabel = new Label { FontSize = FontAux, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
@@ -873,6 +874,7 @@ namespace QFApp.Pages
 			Grid line1 = new Grid { ColumnSpacing = 6 };
 			line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 			line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // 📋 复制这一条
 			line1.Add(new Label
 			{
 				Text = title,
@@ -888,6 +890,15 @@ namespace QFApp.Pages
 				TextColor = SubColor,
 				VerticalOptions = LayoutOptions.Center
 			}, 1, 0);
+			Button copyOne = SmallBtn("📋");
+			copyOne.FontSize = 12;
+			copyOne.WidthRequest = 34;
+			copyOne.HeightRequest = 24;
+			copyOne.Padding = new Thickness(0);
+			copyOne.CornerRadius = 6;
+			copyOne.VerticalOptions = LayoutOptions.Center;
+			copyOne.Clicked += async delegate { await CopyOneAsync(e); };
+			line1.Add(copyOne, 2, 0);
 			v.Children.Add(line1);
 
 			// 逐行显示：统计行排成逍遥版式，本期开出的肖前面加 ★
@@ -999,6 +1010,388 @@ namespace QFApp.Pages
 				return line;
 			}
 		}
+
+		// ---------- 复制 / 粘贴 ----------
+
+		/// <summary>顶部两个低调小按钮：复制全部（当前类型）、从剪贴板粘贴导入。</summary>
+		private View BuildCopyRow()
+		{
+			HorizontalStackLayout row = new HorizontalStackLayout { Spacing = 6 };
+			Button all = SmallBtn("📋 全部");
+			all.Clicked += async delegate { await CopyAllAsync(); };
+			row.Children.Add(all);
+			Button paste = SmallBtn("📥 粘贴");
+			paste.Clicked += async delegate { await PasteAsync(); };
+			row.Children.Add(paste);
+			return row;
+		}
+
+		/// <summary>灰底 12 号小按钮（低调，不抢 ⟳ / 🗑 的风头）。</summary>
+		private static Button SmallBtn(string text)
+		{
+			return new Button
+			{
+				Text = text,
+				FontSize = 12,
+				HeightRequest = 30,
+				Padding = new Thickness(10, 0),
+				CornerRadius = 8,
+				BackgroundColor = Color.FromArgb("#F1F3F5"),
+				TextColor = SubColor
+			};
+		}
+
+		/// <summary>一条记录渲染后的统计行（和卡片上看到的完全一致：★ 只标特肖 / 特码尾）。</summary>
+		private List<string> RenderedLines(Zodiac345Store.Entry e)
+		{
+			List<string> lines = new List<string>();
+			try
+			{
+				int period = PeriodOf(e.Qi);
+				int year = SavedYear(e.SavedAt);
+				bool tailKind = _kind == "七尾";
+				string sx = "";
+				int specialTail = -1;
+				if (period > 0)
+				{
+					if (tailKind) specialTail = Zodiac345Store.SpecialTail(period, year);
+					else sx = Zodiac345Store.SpecialZodiac(period, year);
+				}
+				HashSet<string> drawn = new HashSet<string>();
+				if (sx.Length > 0) drawn.Add(sx);
+				foreach (string raw in (e.Text ?? "").Replace("\r", "").Split('\n'))
+				{
+					string line = raw.TrimEnd();
+					if (line.Length == 0) continue;
+					lines.Add(tailKind ? MarkTail(line, specialTail) : Mark(line, drawn));
+				}
+			}
+			catch
+			{
+			}
+			return lines;
+		}
+
+		/// <summary>当前类型对应的存档前缀：一肖→「一肖」，七尾→「七尾」，3-5肖→空。</summary>
+		private string KindPrefix
+		{
+			get { return _kind == "一肖" ? "一肖" : (_kind == "七尾" ? "七尾" : ""); }
+		}
+
+		/// <summary>
+		/// 复制格式：类型= / 期号= / 渲染后的统计行（〖N次〗:…(M码)）。
+		/// 粘贴时按同一套格式解析回来，所以复制→粘贴是逐字符一致的。
+		/// </summary>
+		private string RecordText(Zodiac345Store.Entry e)
+		{
+			StringBuilder sb = new StringBuilder();
+			string type = !string.IsNullOrEmpty(e.Type) ? e.Type : KindPrefix;
+			if (type.Length > 0) sb.Append("类型=").Append(type).Append('\n');
+			int p = PeriodOf(e.Qi);
+			string qi = p > 0 ? p + "期" : (e.Qi ?? "");
+			sb.Append("期号=").Append(qi).Append('\n');
+			foreach (string line in RenderedLines(e)) sb.Append(line).Append('\n');
+			return sb.ToString().TrimEnd('\n');
+		}
+
+		/// <summary>复制这一条（卡片右上角 📋）。</summary>
+		private async System.Threading.Tasks.Task CopyOneAsync(Zodiac345Store.Entry e)
+		{
+			try
+			{
+				if (e == null) return;
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(RecordText(e));
+				ShowFetch("已复制 1 条（" + (e.Qi ?? "") + "）", false);
+			}
+			catch (Exception ex)
+			{
+				ShowFetch("复制失败：" + ex.GetType().Name + " " + ex.Message, true);
+			}
+		}
+
+		/// <summary>复制当前类型的全部记录：按时间顺序，每期之间空一行。</summary>
+		private async System.Threading.Tasks.Task CopyAllAsync()
+		{
+			try
+			{
+				List<Zodiac345Store.Entry> list = CurrentEntries();
+				if (list.Count == 0)
+				{
+					ShowFetch("没有可复制的记录。", false);
+					return;
+				}
+				StringBuilder sb = new StringBuilder();
+				for (int i = 0; i < list.Count; i++)
+				{
+					if (i > 0) sb.Append("\n\n");
+					sb.Append(RecordText(list[i]));
+				}
+				await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.SetTextAsync(sb.ToString());
+				ShowFetch("已复制 " + list.Count + " 条", false);
+			}
+			catch (Exception ex)
+			{
+				ShowFetch("复制失败：" + ex.GetType().Name + " " + ex.Message, true);
+			}
+		}
+
+		/// <summary>从剪贴板粘贴：解析 → 弹确认 → 写进当前类型目录（和正常存档同一套格式）。</summary>
+		private async System.Threading.Tasks.Task PasteAsync()
+		{
+			try
+			{
+				string text = "";
+				try { text = await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.GetTextAsync(); } catch { }
+				if (string.IsNullOrWhiteSpace(text))
+				{
+					ShowFetch("剪贴板是空的。", true);
+					return;
+				}
+				List<ParsedRec> recs = ParseRecords(text);
+				if (recs.Count == 0)
+				{
+					ShowFetch("剪贴板里没有可识别的统计记录", true);
+					return;
+				}
+				int min = recs[0].Period;
+				int max = recs[0].Period;
+				foreach (ParsedRec r in recs)
+				{
+					if (r.Period < min) min = r.Period;
+					if (r.Period > max) max = r.Period;
+				}
+				string type = "";
+				foreach (ParsedRec r in recs)
+				{
+					if (!string.IsNullOrEmpty(r.Type)) { type = r.Type; break; }
+				}
+				if (type.Length == 0) type = KindLabel;
+				// 目标目录跟着记录自带的类型走（一肖 → 一肖统计，七尾 → 尾数统计，其余 → 三肖统计）
+				string targetPrefix = PrefixOf(type);
+				if (targetPrefix.Length == 0) targetPrefix = KindPrefix;
+				string targetDir = Zodiac345Store.DirOf(targetPrefix);
+				string targetName = System.IO.Path.GetFileName(targetDir);
+
+				bool ok = false;
+				try
+				{
+					ok = await DisplayAlertAsync("粘贴记录",
+						"识别到 " + recs.Count + " 期记录（期号 " + min + "~" + max + "，类型 " + type + "），导入到当前类型（" + targetName + "）？",
+						"导入", "取消");
+				}
+				catch
+				{
+					ok = false;
+				}
+				if (!ok) return;
+
+				int done = 0;
+				foreach (ParsedRec r in recs)
+				{
+					string prefix = PrefixOf(r.Type);
+					if (prefix.Length == 0) prefix = KindPrefix;
+					string path = Zodiac345Store.Save(r.Qi, string.Join("\n", r.Lines.ToArray()), prefix);
+					if (!string.IsNullOrEmpty(path)) done++;
+				}
+				if (done > 0)
+				{
+					ShowFetch("已导入 " + done + " 期到 " + targetDir, false);
+					UpdateChrome();
+					RebuildCards();
+					ScrollLatestIntoView();
+				}
+				else
+				{
+					ShowFetch("导入失败：一个文件都没写成（目录不可写？）", true);
+				}
+			}
+			catch (Exception ex)
+			{
+				ShowFetch("粘贴失败：" + ex.GetType().Name + " " + ex.Message, true);
+			}
+		}
+
+		/// <summary>解析出来的一条记录。</summary>
+		private sealed class ParsedRec
+		{
+			public string Qi = "";
+			public string Type = "";
+			public int Period;
+			public List<string> Lines = new List<string>();
+		}
+
+		/// <summary>类型 → 存档前缀（三/四/五肖、3-5肖 都进「三肖统计」，不带前缀）。</summary>
+		private static string PrefixOf(string type)
+		{
+			if (string.IsNullOrEmpty(type)) return "";
+			if (type.Contains("一肖")) return "一肖";
+			if (type.Contains("尾")) return "七尾";
+			return "";
+		}
+
+		/// <summary>全角/半角、〖〗【】[]、★☆ 统一，方便宽容解析。</summary>
+		private static string NormalizeLine(string line)
+		{
+			if (line == null) return "";
+			string s = line.Replace('　', ' ').TrimEnd();
+			s = s.Replace('【', '〖').Replace('】', '〗').Replace('[', '〖').Replace(']', '〗');
+			s = s.Replace('☆', '★');
+			s = s.Replace('，', ',').Replace('：', ':');
+			return s;
+		}
+
+		/// <summary>去掉已有的 ★/☆，导入后用卡片自己的规则重新标（避免出现 ★★）。</summary>
+		private static string Strip(string line)
+		{
+			if (string.IsNullOrEmpty(line)) return "";
+			return line.Replace("★", "").Replace("☆", "").TrimEnd();
+		}
+
+		/// <summary>这一块里有没有统计行（〖N次〗:… / N次：…）。</summary>
+		private static bool HasStat(ParsedRec r)
+		{
+			if (r == null || r.Lines == null) return false;
+			foreach (string l in r.Lines)
+			{
+				if (Regex.IsMatch(l, "^\\s*〖?\\d+次〗?\\s*[：:]")) return true;
+			}
+			return false;
+		}
+
+		private static int PeriodFromLine(string line)
+		{
+			if (string.IsNullOrEmpty(line)) return 0;
+			Match m = Regex.Match(line, "(?:📊\\s*)?(\\d{1,3})\\s*期");
+			if (m.Success)
+			{
+				int p;
+				if (int.TryParse(m.Groups[1].Value, out p) && p > 0 && p < 1000) return p;
+			}
+			return 0;
+		}
+
+		private static int PeriodFromLines(List<string> lines)
+		{
+			foreach (string l in lines)
+			{
+				int p = PeriodFromLine(l);
+				if (p > 0) return p;
+			}
+			return 0;
+		}
+
+		/// <summary>从正文里认类型：一肖 / 七尾 / 三肖 / 四肖 / 五肖。</summary>
+		private static string TypeFromLines(List<string> lines)
+		{
+			string t = "";
+			foreach (string l in lines)
+			{
+				if (l.Contains("一肖")) return "一肖";
+				if (l.Contains("七尾") || l.Contains("尾数")) t = "七尾";
+				else if (t.Length == 0 && l.Contains("三肖")) t = "三肖";
+				else if (t.Length == 0 && l.Contains("四肖")) t = "四肖";
+				else if (t.Length == 0 && l.Contains("五肖")) t = "五肖";
+			}
+			return t;
+		}
+
+		/// <summary>
+		/// 宽容解析：认「期号= / 类型=」头，也认「📊 342期」「第342期」这种行；
+		/// 〖N次〗/【N次】/[N次]、全角半角逗号、★/☆ 都吃。没有统计行的块直接丢。
+		/// </summary>
+		private static List<ParsedRec> ParseRecords(string text)
+		{
+			List<ParsedRec> list = new List<ParsedRec>();
+			if (string.IsNullOrEmpty(text)) return list;
+
+			List<string> lines = new List<string>();
+			foreach (string raw in text.Replace("\r", "").Split('\n')) lines.Add(NormalizeLine(raw));
+
+			bool hasHeader = false;
+			foreach (string l in lines)
+			{
+				if (l.StartsWith("期号=", StringComparison.Ordinal)) { hasHeader = true; break; }
+			}
+
+			List<ParsedRec> blocks = new List<ParsedRec>();
+			if (hasHeader)
+			{
+				ParsedRec cur = null;
+				string pendingType = "";
+				foreach (string l in lines)
+				{
+					if (l.StartsWith("类型=", StringComparison.Ordinal))
+					{
+						pendingType = l.Substring(3).Trim();
+						continue;
+					}
+					if (l.StartsWith("期号=", StringComparison.Ordinal))
+					{
+						if (cur != null) blocks.Add(cur);
+						cur = new ParsedRec();
+						cur.Type = pendingType;
+						pendingType = "";
+						cur.Qi = l.Substring(3).Trim();
+						continue;
+					}
+					if (l.StartsWith("保存时间=", StringComparison.Ordinal) || l == "----") continue;
+					if (l.Trim().Length == 0) continue;
+					if (cur == null) { cur = new ParsedRec(); cur.Type = pendingType; pendingType = ""; }
+					cur.Lines.Add(Strip(l));
+				}
+				if (cur != null) blocks.Add(cur);
+			}
+			else
+			{
+				// 没有 期号= 头：先按空行分块，只有一块时再按「📊 x期」「第x期」切
+				List<ParsedRec> byBlank = new List<ParsedRec>();
+				ParsedRec c = null;
+				foreach (string l in lines)
+				{
+					if (l.Trim().Length == 0)
+					{
+						if (c != null) { byBlank.Add(c); c = null; }
+						continue;
+					}
+					if (c == null) c = new ParsedRec();
+					c.Lines.Add(Strip(l));
+				}
+				if (c != null) byBlank.Add(c);
+
+				if (byBlank.Count > 1)
+				{
+					blocks = byBlank;
+				}
+				else
+				{
+					ParsedRec cur = null;
+					foreach (string l in lines)
+					{
+						if (l.Trim().Length == 0) continue;
+						int p = PeriodFromLine(l);
+						if (p > 0 && cur != null && HasStat(cur)) { blocks.Add(cur); cur = null; }
+						if (cur == null) { cur = new ParsedRec(); if (p > 0) cur.Period = p; }
+						if (p > 0 && cur.Period <= 0) cur.Period = p;
+						cur.Lines.Add(Strip(l));
+					}
+					if (cur != null) blocks.Add(cur);
+				}
+			}
+
+			foreach (ParsedRec r in blocks)
+			{
+				if (r.Lines == null || r.Lines.Count == 0) continue;
+				if (!HasStat(r)) continue;                        // 没有「N次:…」就不算统计记录
+				if (r.Period <= 0) r.Period = PeriodOf(r.Qi);
+				if (r.Period <= 0) r.Period = PeriodFromLines(r.Lines);
+				if (r.Period <= 0) continue;                      // 期号认不出也不要
+				if (string.IsNullOrEmpty(r.Qi) || PeriodOf(r.Qi) <= 0) r.Qi = r.Period + "期";
+				if (string.IsNullOrEmpty(r.Type)) r.Type = TypeFromLines(r.Lines);
+				list.Add(r);
+			}
+			return list;
+		}
+
 private static string MarkInline(string line, HashSet<string> drawn)
 		{
 			try

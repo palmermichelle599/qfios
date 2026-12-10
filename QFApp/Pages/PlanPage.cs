@@ -67,7 +67,6 @@ public class PlanPage : ContentPage
 	// 缩进 / │ / ├- / └- 全是字符，等宽字体 + NoWrap 下必然对齐，不会再被逐行 UI 的行距/换行搞乱。
 	// 点按/长按按「y ÷ 实测行高」算行号，再用 _treeLineNodes 映射回步骤（行 0 是根行「[-]-■方案名称」）。
 	private Label _treeBlock;                       // 整块文本（一行一个 Span）
-	private ScrollView _treeHScroll;                // 横向滚动（NoWrap 的长行）
 	private Grid _treeHost;                         // 选中高亮条 + 文本
 	private BoxView _treeSelBar;                    // 选中行的高亮条（叠在文字下面，不改文字颜色）
 	private readonly List<XyStepTree.Node> _treeLineNodes = new List<XyStepTree.Node>();  // 行号 → 节点（0 = 根行，null）
@@ -80,6 +79,11 @@ public class PlanPage : ContentPage
 	private Label _opTreeInfo;
 	private readonly List<XyStepTree.Node> _opTreeLines = new List<XyStepTree.Node>();
 	private int _opTreeSelLine = -1;
+	// 树块固定高度（按屏高算）：内容在框内滚动，控制区不会被挤出首屏
+	private double _treePanelHeight = 260;
+	private double _opTreePanelHeight = 200;
+	private View _planHelp;   // 顶部帮助卡（运算页签收起来，给控制区让位）
+	private Border _opTreeBox; // 运算页树块的外框（固定高度）
 	// ---------------- 性能：解析缓存 / 树分页 / 列表选中刷新 / 打点 ----------------
 	// 同一个 .fan（路径+大小+mtime 都没变）重复打开时不再重新解析；
 	private string _cachePath;
@@ -115,6 +119,42 @@ public class PlanPage : ContentPage
 	{
 		if (!PerfOn) return;
 		try { System.Diagnostics.Debug.WriteLine("[PERF] " + tag + ": " + ms + " ms"); } catch { }
+	}
+
+	/// <summary>屏高（pt）：用来给树块定固定高度（SE ~667、13 Pro Max ~932）。</summary>
+	private static double ScreenHeightPoints()
+	{
+		try
+		{
+			Microsoft.Maui.Devices.DisplayInfo d = Microsoft.Maui.Devices.DeviceDisplay.MainDisplayInfo;
+			if (d.Density > 0 && d.Height > 0) return d.Height / d.Density;
+		}
+		catch
+		{
+		}
+		return 780;
+	}
+
+	/// <summary>按当前页面高度（旋屏/分屏会变）重算树块固定高度，保证控制区始终在首屏。</summary>
+	protected override void OnSizeAllocated(double width, double height)
+	{
+		base.OnSizeAllocated(width, height);
+		try
+		{
+			if (height <= 0 || width <= 0) return;
+			double tree = Math.Max(190, Math.Min(320, height * 0.33));
+			double opTree = Math.Max(170, Math.Min(260, height * 0.28));
+			bool changed = Math.Abs(tree - _treePanelHeight) > 4 || Math.Abs(opTree - _opTreePanelHeight) > 4;
+			_treePanelHeight = tree;
+			_opTreePanelHeight = opTree;
+			if (!changed) return;
+			if (_flowPanelBox != null) _flowPanelBox.HeightRequest = tree;
+			if (_flowPanelScroll != null) _flowPanelScroll.HeightRequest = Math.Max(120, tree - 46);
+			if (_opTreeBox != null) _opTreeBox.HeightRequest = opTree;
+		}
+		catch
+		{
+		}
 	}
 	// 每次 LoadPlan 时算一遍的逐步校验结果（流程表、信息页、详细设置共用）
 	private List<StepCheckResult> _stepChecks = new List<StepCheckResult>();
@@ -280,9 +320,16 @@ public class PlanPage : ContentPage
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
 
+		// 版式：树块固定高度（竖屏 30% 屏高，夹在 180~300pt），内容在框内横竖滚动；
+		// 这样下面的期次/连算/执行永远在首屏，不用先滚过整棵树。
+		double screenH = ScreenHeightPoints();
+		_treePanelHeight = Math.Max(190, Math.Min(320, screenH * 0.33));
+		_opTreePanelHeight = Math.Max(170, Math.Min(260, screenH * 0.28));
+
 		// 功能注解 · 官方说明（窗口7 = assets/help/window7.txt）：默认 3 行，可展开
 		View planHelp = HelpCard.Build(7);
 		if (planHelp != null) root.Children.Add(planHelp);
+		_planHelp = planHelp;
 
 		// 方案流程面板
 		Border flowBox = new Border
@@ -292,13 +339,19 @@ public class PlanPage : ContentPage
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
 			Padding = new Thickness(10),
-			HeightRequest = 320
+			HeightRequest = _treePanelHeight
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
 		Label flowHeader = new Label { Text = "🌳 方案流程（点按选中，长按弹出步骤菜单）", FontSize = 14, TextColor = TitleColor };
 		_flowPanelHeader = flowHeader;
 		flowIn.Children.Add(flowHeader);
-		ScrollView flowScroll = new ScrollView { Content = _flowList, HeightRequest = 270 };
+		// 树块在固定高度的框里滚动（横竖都能滚）：不再把页面撑高
+		ScrollView flowScroll = new ScrollView
+		{
+			Content = _flowList,
+			HeightRequest = Math.Max(120, _treePanelHeight - 46),
+			Orientation = ScrollOrientation.Both
+		};
 		_flowPanelScroll = flowScroll;
 		flowIn.Children.Add(flowScroll);
 		flowBox.Content = flowIn;
@@ -412,13 +465,24 @@ public class PlanPage : ContentPage
 		Grid opTreeHost = new Grid { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Start };
 		opTreeHost.Add(_opTreeSelBar);
 		opTreeHost.Add(_opTree);
-		_ops.Children.Add(new ScrollView
+		// 运算页的树也放进固定高度的框里滚动：下面的期次/连算/执行/清除永远在首屏
+		_opTreeBox = new Border
 		{
-			Orientation = ScrollOrientation.Horizontal,
-			HorizontalOptions = LayoutOptions.Fill,
-			VerticalOptions = LayoutOptions.Start,
-			Content = opTreeHost
-		});
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E8ECF1"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Padding = new Thickness(6),
+			HeightRequest = _opTreePanelHeight,
+			Content = new ScrollView
+			{
+				Orientation = ScrollOrientation.Both,
+				HorizontalOptions = LayoutOptions.Fill,
+				VerticalOptions = LayoutOptions.Fill,
+				Content = opTreeHost
+			}
+		};
+		_ops.Children.Add(_opTreeBox);
 		_opTreeInfo = new Label
 		{
 			Text = "点一行看这一步的只读信息",
@@ -566,7 +630,7 @@ public class PlanPage : ContentPage
 			Margin = new Thickness(0, 30, 0, 0)
 		};
 		_ops.Children.Add(_emptyHint);
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 460 });
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 220 });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);
@@ -859,6 +923,9 @@ public class PlanPage : ContentPage
 		}
 		_ops.IsVisible = index == 3;
 		_design.IsVisible = index == 1;
+		// 运算页自己有「方案流程」块：把顶部的流程面板和帮助卡收起来，控制区（期次/连算/执行）才在首屏
+		if (_flowPanelBox != null) _flowPanelBox.IsVisible = index != 3;
+		if (_planHelp != null) _planHelp.IsVisible = index != 3;
 		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
 		if (index == 2) BuildInfo();
@@ -1615,14 +1682,6 @@ public class PlanPage : ContentPage
 		_treeHost = new Grid { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Start };
 		_treeHost.Add(_treeSelBar);
 		_treeHost.Add(_treeBlock);
-		_treeHScroll = new ScrollView
-		{
-			Orientation = ScrollOrientation.Horizontal,
-			HorizontalOptions = LayoutOptions.Fill,
-			VerticalOptions = LayoutOptions.Start,
-			Margin = new Thickness(2, 2, 2, 0),
-			Content = _treeHost
-		};
 		TapGestureRecognizer tap = new TapGestureRecognizer();
 		tap.Tapped += delegate (object sender, TappedEventArgs e)
 		{
@@ -1644,7 +1703,7 @@ public class PlanPage : ContentPage
 		HookTreeLongPress();
 #endif
 		_flowList.Children.Clear();
-		_flowList.Children.Add(_treeHScroll);
+		_flowList.Children.Add(_treeHost);
 		if (_treeNote != null) _flowList.Children.Add(_treeNote);
 		if (total > show)
 		{
@@ -3663,7 +3722,7 @@ public class PlanPage : ContentPage
 		double viewH = _menuLayer.Height > 0 ? _menuLayer.Height : (Height > 0 ? Height : 640);
 		double pitch = TreePitch();
 		if (pitch <= 0) pitch = TreePitchFallback;
-		double blockTop = _treeHScroll != null ? _treeHScroll.Y : 0;   // 整块在 _flowList 里的 Y（有 2px 外边距）
+		double blockTop = _treeHost != null ? _treeHost.Y : 0;   // 整块在 _flowList 里的 Y
 		double rowY = RowYInPage(blockTop + line * pitch, pitch);
 		// 默认从这一行往下展开；下面放不下就翻到这一行上方，再夹在可视区内
 		double y = rowY;
