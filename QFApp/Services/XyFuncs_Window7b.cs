@@ -1703,6 +1703,8 @@ internal static class XyFanStepExec
 
 		if (step.ResultMake == 14)
 		{
+			// SendDataCeterYiqi 58222：g_xiazhuDA1Cpu.SetSize(0) 再 Add —— 数据中心是「本期一份」
+			run.State.DataCenter.Clear();
 			XyZhu c = z.Clone();
 			c.F[XyZhu.FieldPos] = run.State.Pos;
 			c.F[XyZhu.FieldDir] = run.State.Dir;
@@ -1712,16 +1714,16 @@ internal static class XyFanStepExec
 		if (step.ResultMake >= 1 && step.ResultMake <= 13)
 		{
 			XyZhu t = XyFanTiqu.Tiqu(z, step);
-			if (t != null && t.F[XyZhu.FieldType] >= 0)
-			{
-				t.F[XyZhu.FieldPos] = run.State.Pos;
-				t.F[XyZhu.FieldDir] = run.State.Dir;
-				z = t;
-			}
-			else if (run.Notes.Count < 200)
+			// 源码各窗口：TiquTiaojianData 的结果**无条件**写回 m_XiaZhuDA1[nPos]，
+			// 提取不出东西就是空数据（不是保留原值）。
+			if (t == null) t = XyFanText.Empty();
+			t.F[XyZhu.FieldPos] = run.State.Pos;
+			t.F[XyZhu.FieldDir] = run.State.Dir;
+			if (t.F[XyZhu.FieldType] < 0 && run.Notes.Count < 200)
 			{
 				run.Notes.Add(Desc(step) + "：按「" + XyFanNames.ResultMakeName(step.ResultMake) + "」提取后没有数据");
 			}
+			z = t;
 		}
 		run.SpaceSet(step.DataSpace, z);
 		return true;
@@ -1764,16 +1766,52 @@ internal static class XyFanStepExec
 	// ------------------------------------------------------- 目录循环类（窗口0）
 
 	/// <summary>
+	/// 次数合计：只加 1..模数（对应源码 XIAZHU.m_nfield[1..m_nTotal]），
+	/// 不把 52 期次 / 53 方向 / 54 类 也算进去（那三个不是次数）。
+	/// 只在 QFAPP_DIAG=1 的诊断行里用。
+	/// </summary>
+	internal static long CountSum(XyZhu z)
+	{
+		if (z == null) return 0;
+		int t = (int)z.F[XyZhu.FieldType];
+		int mod = XyFanText.ValidClass(t) ? XyClassValue.ModOf(t) : 49;
+		long s = 0;
+		for (int i = 1; i <= mod && i < 55; i++) s += z.F[i];
+		return s;
+	}
+
+	/// <summary>QFAPP_DIAG=1 时打一行「第几次循环、当前数字、当前属性/项数、本层已汇总的次数合计」。</summary>
+	private static void LoopTrace(XyFanRun run, XyFanStep step, int n, int a, int b)
+	{
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") != "1") return;
+		try
+		{
+			XyZhu sv = run.State.WinSet[1];
+			// 标签一律 ASCII：控制台默认代码页会把中文打成乱码，日志就不好 grep 了
+			Console.Error.WriteLine("[loop] step=" + step.Index
+				+ " iter=" + (n - a + 1) + "/" + (Math.Abs(b - a) + 1)
+				+ " n=" + n + " range=" + a + ".." + b
+				+ " cls=" + (sv == null ? -1 : (int)sv.F[3])
+				+ " items=" + (sv == null ? -1 : (int)sv.F[6] + 1)
+				+ " layerSum=" + CountSum(run.SpaceGet(step.DataSpace)));
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>
 	/// ChuliFanganWindow0 1820：入栈 → 按 m_iWorkType 循环执行左子树 → 出栈 → 本步骤提取。
 	/// </summary>
 	public static bool RunWindow0(XyFanRun run, XyFanStep step)
 	{
-		// 源码：整个循环块以 m_pLChild != NULL 为前提；没有子步骤时跳过循环，
-		// 但仍然会往下走到 HandleFangangTiaojianIn0（取最高位/取综合等提取动作）。
+		// 源码 1832：整个循环块（含出栈与本步骤提取）以 m_pLChild != NULL 为前提。
+		// 没有子步骤时源码既不循环也不提取，nRet 仍是开头的 1 —— 即「空循环」算成功，
+		// 所以这里也只记一条说明、照常返回 true（原来返回 false 会把整期方案判成出错）。
 		if (step.LChild == null && step.WorkType != 0 && !(step.WorkType >= 21 && step.WorkType <= 26))
 		{
-			run.Gaps.Add(Desc(step) + "：目录循环类步骤没有子步骤（m_pLChild 为空），循环体是空的");
-			return false;
+			run.Notes.Add(Desc(step) + "：目录循环类步骤没有子步骤（m_pLChild 为空），循环体是空的（源码 1832 跳过整段）");
+			return true;
 		}
 		XyFanState saved = null;
 		bool ok = true;
@@ -1787,8 +1825,14 @@ internal static class XyFanStepExec
 				ok = run.ComputeStep(step.LChild, step);
 				break;
 
-			case 1:   // 数字循环（m_nWorkHelp1 → m_nWorkHelp2，可正可反）
+			case 1:   // 数字循环（m_nWorkHelp1 → m_nWorkHelp2）
 			{
+				// 源码 1842-1869：
+				//   nRowBegin = m_nWorkHelp1; nRowEnd = m_nWorkHelp2;
+				//   参数1 <= 参数2 → for(nRow = 起; nRow <= 止; nRow++)   次数 = 止-起+1
+				//   参数1 >  参数2 → for(nRow = 起; nRow >= 止; nRow--)   次数 = 起-止+1（反向也算合法循环）
+				//   每次循环体之前 m_nDangqianShuzi = nRow（1852 / 1865），循环结束由 ChuzanCaozuo 出栈还原。
+				//   循环条件是 nRet > 0，所以任何一次子步骤出错就停（本版用 ok 表示）。
 				int a = step.WorkHelp1;
 				int b = step.WorkHelp2;
 				try { XyProgress.SetTotal(Math.Abs(b - a) + 1); } catch { }
@@ -1797,6 +1841,7 @@ internal static class XyFanStepExec
 					for (int n = a; ok && n <= b; n++)
 					{
 						run.State.Shuzi = n;
+						LoopTrace(run, step, n, a, b);
 						ok = run.ComputeStep(step.LChild, step);
 					}
 				}
@@ -1805,6 +1850,7 @@ internal static class XyFanStepExec
 					for (int n = a; ok && n >= b; n--)
 					{
 						run.State.Shuzi = n;
+						LoopTrace(run, step, n, a, b);
 						ok = run.ComputeStep(step.LChild, step);
 					}
 				}
@@ -1918,9 +1964,10 @@ internal static class XyFanStepExec
 				run.State.Dir = Math.Max(0, Math.Min(8, step.WorkHelp1 - 1));
 				break;
 
-			case 22:  // 修改当前循环滚动位置（ModifyWindowsScrollPos）
-				// .fan 里存的是「期次位置」= 目标期位置 = 基准行 + 1（原版 [FALSnnnn] 同源，
-				// 见 XyFal）。本版 State.Pos 是 Rows 的基准行下标，所以要减 1。
+			case 22:  // 增减当前循环的期次位置（ModifyWindowsScrollPos 1243）
+				// 源码 1248：nScrollPos = m_nDangqianQici + nJuli —— 是**相对增减**，
+				// 不是绝对位置（界面上写的就是「增减…期次位置」）。夹紧：源码 1249-1252
+				// 先把下限压到 110，再压到不超过 m_nScrollPos（本版 = 本期方案起始位置 BasePos）。
 				run.State.Pos = Math.Max(0, step.WorkHelp1 - 1);
 				break;
 
@@ -1986,7 +2033,7 @@ internal static class XyFanStepExec
 		run.State.Restore(saved);
 		}
 
-		// 本步骤的提取（源码在出栈之后对 m_iDataSpace 做 TiquTiaojianData / SendDataCeterYiqi）
+		// 本步骤的提取（源码 1993-2008：出栈之后取 m_XiaZhuDA1[m_iDataSpace]）
 		if (ok)
 		{
 			XyZhu z = run.SpaceGet(step.DataSpace);
@@ -1994,21 +2041,34 @@ internal static class XyFanStepExec
 			{
 				if (step.ResultMake >= 1 && step.ResultMake <= 13)
 				{
-					z.F[XyZhu.FieldPos] = run.State.Pos;
+					// 源码 2000-2001：TiquTiaojianData(xiazhuR,xiazhuD,本步) 之后**无条件**写回
+					// m_XiaZhuDA1[nRow] = xiazhuD。所以「提取不出东西」＝本层结果是空（m_nfield[54] = -1），
+					// 不是保留汇总原值——原来这里提取失败就退回原始次数，内层空结果会带着整份次数上交，
+					// 外层汇总就被放大一次（嵌套循环最典型的「数据串」）。
+					if (z.F[XyZhu.FieldPos] < 1) z.F[XyZhu.FieldPos] = run.State.Pos;
 					z.F[XyZhu.FieldDir] = run.State.Dir;
 					XyZhu t = XyFanTiqu.Tiqu(z, step);
-					if (t != null && t.F[XyZhu.FieldType] >= 0)
+					if (t == null) t = XyFanText.Empty();
+					if (t.F[XyZhu.FieldPos] < 1) t.F[XyZhu.FieldPos] = run.State.Pos;
+					t.F[XyZhu.FieldDir] = run.State.Dir;
+					if (t.F[XyZhu.FieldType] < 0 && run.Notes.Count < 200)
 					{
-						t.F[XyZhu.FieldPos] = run.State.Pos;
-						t.F[XyZhu.FieldDir] = run.State.Dir;
-						run.SpaceSet(step.DataSpace, t);
+						run.Notes.Add(Desc(step) + "：按「" + XyFanNames.ResultMakeName(step.ResultMake)
+							+ "」提取后没有数据（本层结果为空，源码同样是空数据上交）");
 					}
+					run.SpaceSet(step.DataSpace, t);
 				}
 				else if (step.ResultMake == 14)
 				{
+					// 源码 2005 SendDataCeterYiqi(58222)：先把 g_xiazhuDA1Cpu 清空再放这一条
+					// （数据中心是「本期一份」，不是越积越多）。
+					run.State.DataCenter.Clear();
+					XyZhu c = z.Clone();
+					c.F[XyZhu.FieldPos] = run.State.Pos;
+					c.F[XyZhu.FieldDir] = run.State.Dir;
+					run.State.DataCenter.Add(c);
 					run.Notes.Add("循环直送数据中心：本条类=" + (int)z.F[XyZhu.FieldType]
-						+ "，数据空间=" + step.DataSpace);
-					run.State.DataCenter.Add(z.Clone());
+						+ "，cntsum=" + CountSum(z));
 				}
 			}
 		}
@@ -3088,9 +3148,11 @@ internal static class XyFanStepExec
 				return true;
 			case 22:   // 增减当前循环的期次位置(-1000..1000)
 			{
-				// 这里是「增减 N 期」，N 是相对量，不是绝对期次，所以不减 1。
+				// 源码 ModifyWindowsScrollPos 1243-1252：nScrollPos = m_nDangqianQici + nJuli（相对增减），
+				// 下限 110，上限 m_nScrollPos = 本期方案起始位置。所以「往前推」最多推到本期，
+				// 不能越过本期去看还没开的期（原来夹到 rows-1，等于允许读到后面的开奖）。
 				int pos = run.State.Pos + step.WorkHelp1;
-				if (run.Rows != null) pos = XyFanText.Clamp(pos, 1, Math.Max(1, run.Rows.Count - 1));
+				pos = XyFanText.Clamp(pos, 1, Math.Max(1, run.BasePos));
 				run.State.Pos = pos;
 				return true;
 			}

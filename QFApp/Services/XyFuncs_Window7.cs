@@ -448,6 +448,12 @@ internal sealed class XyFanRun
 	public bool SaveResults = true;
 
 	/// <summary>
+	/// 本期方案起始期次位置（源码 CFanganXy::m_nScrollPos）：
+	/// 「增减期次位置」的上限就是它（ModifyWindowsScrollPos 1251）。
+	/// </summary>
+	public int BasePos = 1;
+
+	/// <summary>
 	/// 一期的计算 —— CFanganXy::FanganComputer 1162：
 	/// 初始化循环状态（ChushihuaDuizanCaozuo 1469）→ 基准数据进 Space[0] → 从根步骤递归。
 	/// 返回本期结果（Space[0]）；执行失败返回 null。
@@ -476,6 +482,7 @@ internal sealed class XyFanRun
 		}
 		State.Pos = pos < 1 ? 1 : pos;
 		State.Dir = XyW2Engine.NormDir(dir);
+		BasePos = State.Pos;   // m_nScrollPos
 
 		string fanPath = Scheme.Path ?? "";
 		try
@@ -573,23 +580,27 @@ internal sealed class XyFanRun
 			Gaps.Add(XyFanStepExec.Desc(step) + "：m_bWindow=" + step.Window + " 不在 0..9");
 			return false;
 		}
-		// QinglingDataspace 1763：m_iDataSpace > 0 才清零
+		// QinglingDataspace 1763：m_iDataSpace > 0 才清零；源码同一处还写了
+		//   xiazhu.m_nfield[54] = -1（类无效）、[53] = m_nDangqianFangxiang、[52] = m_nDangqianQici。
+		// 这两个字段是后面 TiquTiaojianData / 暂存器文本 / 结果文件的期次-方向来源，漏了它们
+		// 汇总类步骤就得靠「事后补 State.Pos」将就，嵌套循环里还会补成上一层的位置。
 		if (step.DataSpace > 0)
 		{
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
 			{
 				try
 				{
-					XyZhu old = SpaceGet(step.DataSpace);
-					long sum = 0;
-					if (old != null) for (int i = 1; i < 55; i++) sum += old.F[i];
-					Console.Error.WriteLine("[clear] 步骤" + step.Index + " 清槽" + step.DataSpace + " 清前合计=" + sum);
+					Console.Error.WriteLine("[clear] 步骤" + step.Index + " 清槽" + step.DataSpace
+						+ " 清前cntsum=" + XyFanStepExec.CountSum(SpaceGet(step.DataSpace)));
 				}
 				catch
 				{
 				}
 			}
-			SpaceSet(step.DataSpace, XyFanText.Empty());
+			XyZhu blank = XyFanText.Empty();
+			blank.F[XyZhu.FieldPos] = State.Pos;
+			blank.F[XyZhu.FieldDir] = State.Dir;
+			SpaceSet(step.DataSpace, blank);
 		}
 
 		// 分窗口处理（ChuliFanganWindow0..9 都在 XyFanStepExec 里）
@@ -626,11 +637,9 @@ internal sealed class XyFanRun
 		{
 			try
 			{
-				long sum = 0;
-				for (int i = 1; i < 55; i++) sum += child.F[i];
 				Console.Error.WriteLine("[store] " + step.Index + " " + step.ActionName
 					+ " make=" + step.ResultMake + " saveTo=" + saveTo
-					+ " cls=" + child.F[XyZhu.FieldType] + " 计数合计=" + sum
+					+ " cls=" + child.F[XyZhu.FieldType] + " cntsum=" + XyFanStepExec.CountSum(child)
 					+ " | 本步槽=" + step.DataSpace
 					+ " 父步=" + (parentTrue == null ? "null" : parentTrue.Index.ToString())
 					+ " 父槽=" + (parentTrue == null ? "-" : parentTrue.DataSpace.ToString()));
@@ -667,6 +676,18 @@ internal sealed class XyFanRun
 				sb.Append(XyFanText.ValueList(child, cls, YearOf(State.Pos), 0)).Append('\n');
 			}
 			State.TempAppend(saveTo, sb.ToString());
+			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			{
+				try
+				{
+					Console.Error.WriteLine("[temp] step=" + step.Index + " saveTo=" + saveTo
+						+ " make=" + step.ResultMake + " cls=" + (int)child.F[XyZhu.FieldType]
+						+ " added=" + sb.Length + " total=" + State.TempText(saveTo).Length);
+				}
+				catch
+				{
+				}
+			}
 		}
 	}
 
@@ -688,10 +709,9 @@ internal sealed class XyFanRun
 		{
 			try
 			{
-				long s1 = 0, s2 = 0;
-				for (int i = 1; i < 55; i++) { s1 += dst.F[i]; s2 += src.F[i]; }
+				long s1 = XyFanStepExec.CountSum(dst), s2 = XyFanStepExec.CountSum(src);
 				Console.Error.WriteLine("[merge] dstType=" + dst.F[XyZhu.FieldType] + " srcType=" + st
-					+ " dst合计=" + s1 + " src合计=" + s2);
+					+ " dstsum=" + s1 + " srcsum=" + s2);
 			}
 			catch
 			{
@@ -712,7 +732,11 @@ internal sealed class XyFanRun
 			for (int i = 1; i <= mod && i < 55; i++) { dst.F[i] += src.F[i]; added += src.F[i]; }
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
 			{
-				try { Console.Error.WriteLine("[add] cls=" + st + " mod=" + mod + " 本次累加=" + added); }
+				try
+				{
+					Console.Error.WriteLine("[add] cls=" + st + " mod=" + mod + " 本次累加=" + added
+						+ " after=" + XyFanStepExec.CountSum(dst));
+				}
 				catch
 				{
 				}

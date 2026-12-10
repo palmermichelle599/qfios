@@ -82,6 +82,9 @@ public class PlanPage : ContentPage
 	//   （⊟ U+229F 在 iOS 中文字体里缺字形，真机会显示成「日」）。
 	private Border _listBox;
 	private int _sel = -1;
+	// 正在按选中的步骤回填「设计」页：这期间 Entry/Picker 的 TextChanged、SelectedIndexChanged
+	// 一律不写回步骤（否则选中 B 会把 A 的数字参数写进 B —— 真机上「选中查询窗口设置却显示 260/269」就是这么来的）
+	private bool _designBinding;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
 	private readonly Entry _opTerms = new Entry { Text = "100", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
@@ -1010,45 +1013,47 @@ public class PlanPage : ContentPage
 	private void SelectStep(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
-		_sel = index;
 		FanFile.Step st = _current.Steps[index];
 
-		BuildDesign();
-		SwitchTab(1);
-
-		for (int i = 0; i < _dType.Items.Count; i++)
-		{
-			string s = _dType.Items[i] ?? "";
-			if (s.StartsWith(st.Sub + " ")) { _dType.SelectedIndex = i; break; }
-		}
-		FillActs();
-		for (int i = 0; i < _dAct.Items.Count; i++)
-		{
-			string s = _dAct.Items[i] ?? "";
-			if (s.StartsWith(st.Act + " ")) { _dAct.SelectedIndex = i; break; }
-		}
+		// ① 先把这一步骤自己的值读出来（帮助文档：数字参数1/2、提取约定都属于「这个步骤」）
 		int p1 = st.Params.Length > 0 ? st.Params[0] : 0;
 		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
-		// 历史分析期数（窗口1 动作37）：空/0 时按默认 100 期回显（不点保存不会落盘）
-		if (st.Sub == 1 && st.Act == 37 && p1 <= 0) p1 = 100;
-		_dNum1.Text = p1.ToString();
-		_dNum2.Text = p2.ToString();
-		// Params[2]=结果提取(m_bResultMake 0..14)，Params[3]=上交方式(0 父步骤 / 1..11 暂存器)
 		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
 		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
-		_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
-		_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
-		// 回显这个步骤自己的文本参数（目录/路径），下次点进来还能看到上次设的目录
+		// 历史分析期数（窗口1 动作37）：空/0 时按默认 100 期回显（不点保存不会落盘）
+		if (st.Sub == 1 && st.Act == 37 && p1 <= 0) p1 = 100;
+		string text = "";
+		try { text = QFApp.Services.FanParamEdit.GetText(_current, st); } catch { }
+
+		_sel = index;
+		// ② 回填设计页：这期间所有控件事件都不许写回步骤（否则会把上一步的 260/269 写进这一步）
+		_designBinding = true;
 		try
 		{
-			string cur = QFApp.Services.FanParamEdit.GetText(_current, st);
-			_dText.Text = cur;
-			_dTextLoaded = cur;
+			BuildDesign();
+			SwitchTab(1);
+
+			for (int i = 0; i < _dType.Items.Count; i++)
+			{
+				string s = _dType.Items[i] ?? "";
+				if (s.StartsWith(st.Sub + " ")) { _dType.SelectedIndex = i; break; }
+			}
+			FillActs();
+			for (int i = 0; i < _dAct.Items.Count; i++)
+			{
+				string s = _dAct.Items[i] ?? "";
+				if (s.StartsWith(st.Act + " ")) { _dAct.SelectedIndex = i; break; }
+			}
+			_dNum1.Text = p1.ToString();
+			_dNum2.Text = p2.ToString();
+			_dTiqu.SelectedIndex = Math.Max(0, Math.Min(14, rm));
+			_dSubmit.SelectedIndex = Math.Max(0, Math.Min(11, rs));
+			_dText.Text = text;
+			_dTextLoaded = text;
 		}
-		catch
+		finally
 		{
-			_dText.Text = "";
-			_dTextLoaded = "";
+			_designBinding = false;
 		}
 		HighlightFlow(index);
 	}
@@ -1180,6 +1185,8 @@ public class PlanPage : ContentPage
 
 	private void ApplyDesign()
 	{
+		// 回填设计页期间（SelectStep 里改 Entry/Picker）绝不动方案：字段只属于当前 _sel，且值来自那一步自己
+		if (_designBinding) return;
 		if (_current == null || _sel < 0 || _sel >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[_sel];
 
@@ -1511,10 +1518,19 @@ public class PlanPage : ContentPage
 		RunStepMenu(index, pick);
 	}
 
-	/// <summary>返回设置：跳到这一步所属窗口（公式查询类→窗口1，验证→窗口2…）。</summary>
+	/// <summary>
+	/// 返回设置（帮助文档 eeoea.htm）：
+	///   「把指定步骤的各个关键参数返回到设置新步骤的窗口和相关的功能窗口. …
+	///     在新步骤选择部分,类型,步骤名称,参数,提取约定都和要返回设置的步骤一致了.
+	///     在分组功能窗口,可以注意到均分的组数也变成了80,和刚才那个步骤的详细设置是一致的.」
+	/// 所以这里分两步：① 先把这一步的 类型/步骤/数字参数1、2/提取约定 回填到「设计」页；
+	/// ② 再打开这一步自己的窗口（窗口1/2/…）或按动作定制的参数设置窗。
+	/// 回填一律走 SelectStep（带 _designBinding 保护，绝不写回任何步骤）。
+	/// </summary>
 	private async System.Threading.Tasks.Task GoWindowForStep(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		SelectStep(index);   // 文档：返回设置也要改「新步骤设置部分」
 		int w = _current.Steps[index].Sub;
 		Page page = null;
 		switch (w)
@@ -2053,20 +2069,28 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>
-	/// 把当前设计页的取值套到所有同类步骤（同窗口 + 同动作）上，并一次性落盘 + 重载。
-	/// 判据必须是「窗口 + 动作」两个都相同：只比窗口会把同窗口其它动作的 h1/h2 一起改掉。
-	/// 成功不弹框（底部闪一行灰字），写盘失败才提示。
+	/// 「修改同类步骤」——按帮助文档 daeiaa2oee.htm：
+	///   「修改一个步骤的参数,或者把一个步骤换成同类型的其它步骤,就可以用到修改同类步骤操作.
+	///     修改同类步骤只适用于一个大类型中的步骤的修改和替换.比如,可以在公式查询类步骤之间修改,
+	///     也可以在分组功能类步骤之间修改.但不能把公式查询类步骤修改成分组功能类步骤.」
+	/// 所以「同类」= 同一个大类型（窗口号 Sub），同窗口里换动作也算同类；
+	/// 源值取「新步骤设置部分」（_dNum1/_dNum2/结果提取/上交方式），这正是文档里的操作流程
+	/// （先返回设置把该步骤的参数带回设置部分，改好，再右键「修改同类步骤」）。
+	/// 只改这些同类节点的对应字段，一次落盘 + 重载；成功只 toast。
 	/// </summary>
 	private void ApplyToSameKind(int index)
 	{
 		if (_current == null || string.IsNullOrEmpty(_currentPath) || index < 0 || index >= _current.Steps.Count) return;
+		// 没先点「返回设置」就直接长按别的步骤：先把这一步的几个参数带回设计页，
+		// 保证「修改同类步骤」用的就是这一步的设置（文档：参数/提取约定和要返回设置的步骤一致）
+		if (_sel != index) SelectStep(index);
 		FanFile.Step cur = _current.Steps[index];
-		int sub = cur.Sub, act = cur.Act;
+		int sub = cur.Sub;
 		int h1 = 0, h2 = 0;
 		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
 		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
 		// 历史分析期数（窗口1 动作37）：上限 100 期，超过夹到 100 并回显
-		if (sub == 1 && act == 37 && h1 > 100)
+		if (sub == 1 && cur.Act == 37 && h1 > 100)
 		{
 			h1 = 100;
 			if ((_dNum1.Text ?? "").Trim() != "100") _dNum1.Text = "100";
@@ -2077,7 +2101,7 @@ public class PlanPage : ContentPage
 		for (int i = 0; i < _current.Steps.Count; i++)
 		{
 			FanFile.Step s = _current.Steps[i];
-			if (s.Sub != sub || s.Act != act) continue;   // 同类 = 同窗口 + 同动作
+			if (s.Sub != sub) continue;   // 同类 = 同一个大类型（窗口）
 			_current.SetParam(i, 0, h1);
 			_current.SetParam(i, 1, h2);
 			_current.SetParam(i, 2, rm);
