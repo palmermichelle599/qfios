@@ -688,17 +688,22 @@ internal sealed class W1Zx
 /// <summary>路径、名称、期次、统计文本、临时公式库等公共件。</summary>
 internal static class W1Kit
 {
+	/// <summary>
+	/// 数据根目录 = <see cref="XyDirs.Root"/>（Documents\XY）。
+	///
+	/// 这里原来是 %LOCALAPPDATA%\QFApp\XY，和 XyDirs.Root（Documents\XY）是**两套 XY 根**：
+	/// 级别挑选 / 清临时库 / ZaXiangV.dat 读一个「临时公式库」，其它窗口的「临时公式库」写另一个，
+	/// 「查询(保存公式) → 级别挑选」就会静默取空（报「临时公式库[...]里没有公式文件」）。
+	/// 现在统一走 XyDirs.Root；桌面版/测试台照旧用 XyDirs.RootOverride 指到工作目录，
+	/// 老的 QFAPP_XY_DIR 环境变量仍保留为覆盖手段。
+	/// </summary>
 	public static string DataRoot
 	{
 		get
 		{
-			// 原版 m_strTxDir 下的 Xy 目录；这里落 App 数据目录（iOS 沙盒）。
-			// 环境变量 QFAPP_XY_DIR 可改到别处（自检/测试用），不设置时行为不变。
 			string over = Environment.GetEnvironmentVariable("QFAPP_XY_DIR");
 			if (!string.IsNullOrEmpty(over)) return over;
-			string dir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-			if (string.IsNullOrEmpty(dir)) dir = Path.GetTempPath();
-			return Path.Combine(Path.Combine(dir, "QFApp"), "XY");
+			return XyDirs.Root;
 		}
 	}
 

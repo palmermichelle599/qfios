@@ -211,10 +211,16 @@ internal static class XyFanText
 	}
 
 	/// <summary>
-	/// 方案文件里的字符串解码。桌面版（C++/ANSI）写的是 GBK，但有些方案是被 UTF-8 工具导出/另存的
-	/// （实测 <c>Downloads\001.fan</c> 整份字符串都是 UTF-8，按 GBK 解出来是「缁濆瀹氫綅&gt;=1」这种乱码，
-	/// 组合条件就永远解析不出来）。这里先按 UTF-8 **严格**解码：成功且含多字节序列就用 UTF-8，
-	/// 否则回到原来的 GBK。纯 ASCII 两种结果相同，所以老方案不受影响。
+	/// 方案文件里的字符串解码。桌面版（C++/ANSI）写的是 GBK，也有少数方案被 UTF-8 工具导出/另存。
+	///
+	/// 旧判据是「能严格按 UTF-8 解开就当 UTF-8」，但 **GBK 的双字节序列有一部分本身就是合法 UTF-8**：
+	/// 「同位」的 GBK 是 <c>CD AC CE BB</c>，按 UTF-8 正好解成 <c>ͬλ</c>（组合符号 + 希腊字母），
+	/// 提取条件就变成「无法识别的提取条件，已忽略：ͬλ=1」被整条丢掉，这一步等于没做。
+	///
+	/// 现在的判据：GBK(936) 先解（老数据都是 GBK）；GBK 出现非法序列/替换字符时才用 UTF-8。
+	/// 两边都能解时按「常用汉字（GB2312 一级字）占比」打分，高的为准 ——
+	/// 把 UTF-8 的中文当 GBK 解出来的是「缁濆瀹氫綅」这类生僻字，分低；
+	/// 而真正的 GBK 中文（「同位」）分是 1.0，绝不会再被判成拉丁扩展/组合字符。
 	/// </summary>
 	public static string DecodeText(byte[] raw)
 	{
@@ -224,19 +230,100 @@ internal static class XyFanText
 		{
 			if (raw[i] >= 0x80) { hasHigh = true; break; }
 		}
-		if (hasHigh)
+		if (!hasHigh) return Gbk(raw);   // 纯 ASCII：两种解出来一样
+
+		// ① GBK 优先（非法序列/替换字符才算不成立）
+		string gbk = TryDecode(raw, 936);
+		// ② UTF-8 导出（老方案里确实有）；严格解不开就是坏字节，不参与打分
+		string utf8 = TryDecodeUtf8(raw);
+		if (gbk == null) return utf8 != null ? utf8 : Gbk(raw);
+		if (utf8 == null) return gbk;
+		if (string.Equals(gbk, utf8, StringComparison.Ordinal)) return gbk;
+		// ③ 两边都能解：选「汉字占比高」的那个；占比相同（都不含汉字）才用 UTF-8
+		double g = ChineseScore(gbk);
+		double u = ChineseScore(utf8);
+		return g > u + 1e-9 ? gbk : utf8;
+	}
+
+	/// <summary>按代码页严格解码：有坏字节 / 替换字符就返回 null（不静默出错）。</summary>
+	private static string TryDecode(byte[] raw, int codePage)
+	{
+		if (raw == null || raw.Length == 0) return "";
+		try
 		{
-			try
-			{
-				string s = new UTF8Encoding(false, true).GetString(raw);
-				if (!string.IsNullOrEmpty(s)) return s;
-			}
-			catch (Exception)
-			{
-				// 不是合法 UTF-8（正常的老方案都走这里）
-			}
+			EnsureGbk();
+			Encoding enc = Encoding.GetEncoding(codePage, EncoderFallback.ReplacementFallback,
+				DecoderFallback.ExceptionFallback);
+			string s = enc.GetString(raw);
+			// 有的 provider 不抛异常、只给替换字符
+			return s.IndexOf('\uFFFD') >= 0 ? null : s;
 		}
-		return Gbk(raw);
+		catch (Exception)
+		{
+			return null;
+		}
+	}
+
+	/// <summary>UTF-8 严格解码：不是合法 UTF-8 就返回 null。</summary>
+	private static string TryDecodeUtf8(byte[] raw)
+	{
+		if (raw == null || raw.Length == 0) return "";
+		try
+		{
+			string s = new UTF8Encoding(false, true).GetString(raw);
+			return s.IndexOf('\uFFFD') >= 0 ? null : s;
+		}
+		catch (Exception)
+		{
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// 中文打分：非 ASCII 字符里「GB2312 一级常用字（B0A1–D7F9，3755 个）」的占比。
+	/// 只看前 4096 个字符：解码判定不需要整段长文本。
+	/// </summary>
+	private static double ChineseScore(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return 0.0;
+		int total = 0, common = 0;
+		int n = Math.Min(s.Length, 4096);
+		for (int i = 0; i < n; i++)
+		{
+			char ch = s[i];
+			if (ch < 0x80) continue;
+			total++;
+			if (IsLevel1Hanzi(ch)) common++;
+		}
+		return total == 0 ? 0.0 : (double)common / total;
+	}
+
+	/// <summary>是否 GB2312 一级常用字（GBK 编码落在 B0A1–D7F9）。</summary>
+	private static bool IsLevel1Hanzi(char ch)
+	{
+		byte[] b = GbkBytes(ch);
+		return b != null && b.Length == 2 && b[0] >= 0xB0 && b[0] <= 0xD7 && b[1] >= 0xA1 && b[1] <= 0xFE;
+	}
+
+	private static Encoding _gbkEnc;
+
+	/// <summary>936 编码器（打分时逐字用；注册不上返回 null）。</summary>
+	private static byte[] GbkBytes(char ch)
+	{
+		try
+		{
+			if (_gbkEnc == null)
+			{
+				EnsureGbk();
+				_gbkEnc = Encoding.GetEncoding(936);
+			}
+			if (_gbkEnc == null) return null;
+			return _gbkEnc.GetBytes(new char[] { ch });
+		}
+		catch (Exception)
+		{
+			return null;
+		}
 	}
 
 	/// <summary>
@@ -1400,8 +1487,9 @@ internal static class XyFanStepExec
 		if (!Call(run, step, name, input, paramText, out text)) return false;
 		if (IsInputError(text))
 		{
-			// 功能本身给的「文件不存在 / 没有输入」这类话，就是原版这一步 return 0 的情形
-			run.Gaps.Add(Desc(step) + "：" + FirstLine(text));
+			// 功能本身给的「分不出组 / 没有输入 / 算不出结果」这类话，就是原版这一步 return 0 的情形。
+			// 原话写进 Gaps → 方案层显示「步骤 N …失败：<原因>」，不再静默出空。
+			run.Gaps.Add(Desc(step) + " 失败：" + FirstLine(text));
 			return false;
 		}
 		// 带上本步骤配置的公式属性：有些功能（区域/球模查询、各类统计）的输出表头不写类名，
@@ -1446,25 +1534,100 @@ internal static class XyFanStepExec
 		return s;
 	}
 
-	/// <summary>功能返回的「输入不成立」提示（原版这些分支都是 return 0，步骤算失败）。</summary>
+	/// <summary>
+	/// 「这一步没做成」的判定：功能返回的文本 → 本步骤算成功还是失败。
+	///
+	/// 以前是**正向白名单**（只认「文件不存在 / 输入框里没有 / 没有可用的输入」这十来句）。
+	/// 功能后来加的失败话术——「共300条公式，按当前分组设置分不出组（每组0条，1000组）。」
+	/// 「没有可挑选的公式。」「输入框是空的：先把要统计的号码或属性值文本放进输入框。」
+	/// 「（无法识别的提取条件，已忽略：…）」——全落在名单外 → 这一步被判成功（只写进自己的
+	/// 输出文本框）→ 根步骤取不到数据 → 整份方案显示「计算完毕(结果为空)」，界面上一句错都看不到。
+	///
+	/// 现在改成**反向白名单**：默认判失败，只有明确的「有数据 / 做成了 / 本来就没东西可做」才算成功，
+	/// 并且把功能原话写进 Gaps，方案层就能显示「第 N 步失败：&lt;原因&gt;」。
+	/// </summary>
 	private static bool IsInputError(string text)
 	{
-		if (string.IsNullOrEmpty(text)) return false;
-		string head = text.Length > 300 ? text.Substring(0, 300) : text;
-		return head.IndexOf("文件不存在", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("参数A 里填公式库文件路径", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("目录不存在", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("目录建不了", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("写文件失败", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("写入失败", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("列目录失败", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("列文件失败", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("参数错误", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("执行出错：", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("输入框里没有", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("没有可用的输入", StringComparison.Ordinal) >= 0
-			|| head.IndexOf("没有可分析的期块", StringComparison.Ordinal) >= 0;
+		if (string.IsNullOrEmpty(text)) return false;   // 空输出由 Call 那条单独处理
+		string head = text.Length > 400 ? text.Substring(0, 400) : text;
+		// ① 不是失败：本来就没东西可清，或者条件有效、确实筛出 0 条（结果为空是事实）
+		if (HasAny(head, BenignMarks)) return false;
+		// ② 功能自报「没做成」（原版这些分支都是 return 0）
+		if (HasAny(head, FailMarks)) return true;
+		// ③ 有真数据 / 明确做成了 → 成功
+		if (HasAny(text, OkMarks)) return false;
+		// ④ 认不出来 → 默认判失败（反向白名单：宁可报一句原因，也不要静默出空）。
+		//    但「长段多行」的输出不可能是功能的一句失败提示：> 600 字且 ≥ 5 行就当数据放行，
+		//    免得把只列公式行/统计行、又没带 〖N次〗 的正常结果误报成失败。
+		if (text.Length > 600 && NonEmptyLines(text) >= 5) return false;
+		return true;
 	}
+
+	/// <summary>非空行数（判定输出像不像一段数据，而不是一句提示）。</summary>
+	private static int NonEmptyLines(string text)
+	{
+		int n = 0;
+		bool has = false;
+		for (int i = 0; i < text.Length; i++)
+		{
+			char c = text[i];
+			if (c == '\n')
+			{
+				if (has) n++;
+				has = false;
+			}
+			else if (!char.IsWhiteSpace(c)) has = true;
+		}
+		if (has) n++;
+		return n;
+	}
+
+	private static bool HasAny(string text, string[] marks)
+	{
+		if (string.IsNullOrEmpty(text) || marks == null) return false;
+		for (int i = 0; i < marks.Length; i++)
+		{
+			if (marks[i].Length > 0 && text.IndexOf(marks[i], StringComparison.Ordinal) >= 0) return true;
+		}
+		return false;
+	}
+
+	/// <summary>「本来就没东西可做 / 结果确实为空」——不算这一步失败。</summary>
+	private static readonly string[] BenignMarks =
+	{
+		"没有需要清理",              // 清临时库：目录不存在就是没东西可清（原版算成功）
+		"没有符合条件的公式",        // 条件有效、只是筛出 0 条（含「本次没有符合条件的公式」）
+	};
+
+	/// <summary>功能自报「没做成」的话术（原版都 return 0）。</summary>
+	private static readonly string[] FailMarks =
+	{
+		// —— 输入 / 参数 / 磁盘 ——
+		"文件不存在", "目录不存在", "目录建不了", "建目录失败", "写文件失败", "写盘失败",
+		"写入失败", "写回公式库失败", "列目录失败", "列子目录失败", "列文件失败", "读文件失败",
+		"读取目录失败", "列方案文件失败", "目录处理失败", "方案结果写盘失败",
+		"参数错误", "参数A 里填公式库文件路径", "执行出错：", "上下文为空", "没有可用的上下文",
+		// —— 输入拿不到 / 算不出结果（本轮回归暴露的静默失败都在这里）——
+		"输入框里没有", "输入框是空的", "没有可用的输入", "没有可用的公式", "没有可挑选的公式",
+		"没有可分析的期块", "没有可统计的", "没有可循环的", "没有可连算的", "没有可打乱的公式",
+		"分不出组", "无法识别的提取条件", "没有有效的条件", "条件为空", "组合条件文本为空",
+		"解析失败", "缺少判断数据",
+		"没有开奖数据", "开奖数据不足", "开奖记录不足", "期数不够", "期次不足", "历史期数不足",
+		"基准期太靠前", "没有可供分析的", "没有固定号码分组数据", "没有找到", "没有给出",
+		"还没有方案结果文件", "方案结果文件里没有第", "数据中心是空的", "数据中心里没有",
+		"数据中心里的记录都没有有效数据", "没有筛出取值", "提取为空", "提取后没有数据",
+		"一条也验证不出来", "不能变异", "项数不足", "括号没有闭合",
+	};
+
+	/// <summary>明确的「有数据 / 做成了」标记：有它才算这一步成功。</summary>
+	private static readonly string[] OkMarks =
+	{
+		"〖", "【",                          // 次数统计行：功能真算出了东西
+		"已生成", "已写入", "已保存", "已清空", "已删除", "已载入", "已设置", "已复制",
+		"分公式目录", "写回公式库", "写入 ", "写文件[",
+		"共找到符合条件的公式",             // 查询/区域查询的收尾统计（0 条也是真结果）
+		"查询结果如下", "分组提取结果数据", "分公式结果",
+	};
 
 	private static string FirstLine(string text)
 	{
@@ -1492,6 +1655,13 @@ internal static class XyFanStepExec
 	{
 		string text;
 		if (!Call(run, step, name, "", paramText, out text)) return false;
+		// 查询类也要走同一套「功能自报失败」判定：以前只有 Func() 认这几句话，
+		// 「没有开奖数据 / 期数不够」这类查询失败同样只留在输出框里，步骤被当成功。
+		if (IsInputError(text))
+		{
+			run.Gaps.Add(Desc(step) + " 失败：" + FirstLine(text));
+			return false;
+		}
 		int year = Year(run);
 		// 历史分析：一次查询会带出 N 期明细，原版整表 SendDataCeterDuoqi（BaseData.cpp 19533）
 		if (step.ResultMake == 14)

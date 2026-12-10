@@ -49,7 +49,10 @@ public class LuaPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		
+
+		// 功能注解 · 官方说明（窗口9 = assets/help/window9.txt）：默认 3 行，可展开
+		View luaHelp = HelpCard.Build(9);
+		if (luaHelp != null) root.Children.Add(luaHelp);
 
 		// 脚本输入框
 		Border inBox = new Border

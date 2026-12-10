@@ -12,6 +12,7 @@ namespace QFApp.Services;
 public sealed class WindowSpec
 {
 	public string Mode;        // 内部路由键
+	public int WindowNo;       // 原版窗口号 1..9（对应 assets/help/windowN.txt）
 	public string Title;       // 窗口名
 	public string Desc;        // 一句话说明
 	public string[] Funcs;     // 功能列表（原版命名）
@@ -41,6 +42,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "query",
+			WindowNo = 1,
 			Title = "窗口1 · 公式查询",
 			Desc = "从海量参数组合中找出满足“近期对错”要求的公式",
 			Funcs = new[]
@@ -57,6 +59,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "verify",
+			WindowNo = 2,
 			Title = "窗口2 · 公式验证",
 			Desc = "验证一条或一批公式在最近 N 期的对错，给出连中/连错/命中率",
 			Funcs = new[]
@@ -72,6 +75,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "batch",
+			WindowNo = 3,
 			Title = "窗口3 · 批量计算",
 			Desc = "对公式库批量计算指定期数，并按号码出现次数汇总",
 			Funcs = new[]
@@ -90,6 +94,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "stats",
+			WindowNo = 4,
 			Title = "窗口4 · 号码统计",
 			Desc = "围绕「属性值 ↔ 号码」的查看、筛选、转换与统计",
 			Funcs = new[]
@@ -106,6 +111,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "synth",
+			WindowNo = 5,
 			Title = "窗口5 · 结果综合",
 			Desc = "把其他窗口输出的文本合并、分组、提取，或转换特殊格式",
 			Funcs = new[]
@@ -120,6 +126,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "group",
+			WindowNo = 6,
 			Title = "窗口6 · 分组功能",
 			Desc = "把公式或结果文本分成若干小组，逐组分析后按条件提取并汇总",
 			Funcs = new[]
@@ -136,6 +143,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "random",
+			WindowNo = 8,
 			Title = "窗口8 · 随机公式",
 			Desc = "按设定范围随机生成公式库，或在通用/专用格式间转换",
 			Funcs = new[]
@@ -151,6 +159,7 @@ public static class WindowSpecs
 		new WindowSpec
 		{
 			Mode = "fangan",
+			WindowNo = 7,
 			Title = "窗口7 · 方案运算",
 			Desc = "按 .fan 方案逐步执行、目录连算、结果提取与送数据中心",
 			Funcs = new[]

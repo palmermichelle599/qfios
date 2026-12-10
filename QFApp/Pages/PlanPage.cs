@@ -234,7 +234,10 @@ public class PlanPage : ContentPage
 		BackgroundColor = PageColor;
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
-		
+
+		// 功能注解 · 官方说明（窗口7 = assets/help/window7.txt）：默认 3 行，可展开
+		View planHelp = HelpCard.Build(7);
+		if (planHelp != null) root.Children.Add(planHelp);
 
 		// 方案流程面板
 		Border flowBox = new Border

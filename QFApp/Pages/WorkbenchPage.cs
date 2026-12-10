@@ -84,6 +84,11 @@ public class WorkbenchPage : ContentPage
 	private Label _funcDoc;
 	private Button _funcDocMore;
 	private bool _funcDocExpanded;
+	// 官方帮助原文（APK assets/help/window1..9.txt，见 Services/WindowHelp.cs）：
+	// 同一张「功能注解」卡里放最上面，默认 3 行、可展开；正文下面才是逐功能手写注解。
+	private Label _helpDoc;
+	private Button _helpMore;
+	private bool _helpExpanded;
 	private View _paramARow;
 	private View _paramBRow;
 	private WindowSpec _spec;
@@ -376,7 +381,9 @@ public class WorkbenchPage : ContentPage
 		r7.Add(_stopBtn, 2, 0);
 		form.Children.Add(r7);
 
-		// ⑦½ 功能注解：浅灰卡片 + 小字，随「功能选择」实时刷新；默认 3 行，可展开
+		// ⑦½ 功能注解：浅灰卡片 + 小字，随「功能选择」实时刷新；默认 3 行，可展开。
+		// 上面优先显示 APK 自带的官方帮助原文（assets/help/windowN.txt，按窗口归属），
+		// 下面接本版逐功能的手写注解（保留原有 67 条，见 FuncDocOf）。
 		Border docBox = new Border
 		{
 			BackgroundColor = Color.FromArgb("#F6F8FA"),
@@ -387,6 +394,47 @@ public class WorkbenchPage : ContentPage
 		};
 		VerticalStackLayout docIn = new VerticalStackLayout { Spacing = 2 };
 		docIn.Children.Add(new Label { Text = "功能注解", FontSize = 10, TextColor = Color.FromArgb("#7A8794"), FontAttributes = FontAttributes.Bold });
+
+		// 官方说明（窗口号来自 WindowSpecs，帮助文本已清洗成手机可读）
+		string helpText = WindowHelp.Of(_spec == null ? 0 : _spec.WindowNo);
+		_helpDoc = new Label
+		{
+			FontSize = 10,
+			TextColor = Color.FromArgb("#5A6672"),
+			LineHeight = 1.15,
+			LineBreakMode = LineBreakMode.WordWrap,
+			MaxLines = 3,
+			Text = helpText,
+			IsVisible = helpText.Length > 0
+		};
+		docIn.Children.Add(_helpDoc);
+		_helpMore = new Button
+		{
+			Text = "展开官方说明 ▾",
+			FontSize = 10,
+			HeightRequest = 26,
+			Padding = new Thickness(6, 0),
+			CornerRadius = 6,
+			BackgroundColor = Colors.Transparent,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			HorizontalOptions = LayoutOptions.Start,
+			IsVisible = WindowHelp.LineCount(helpText) > 3
+		};
+		_helpMore.Clicked += delegate
+		{
+			_helpExpanded = !_helpExpanded;
+			if (_helpDoc != null) _helpDoc.MaxLines = _helpExpanded ? -1 : 3;
+			_helpMore.Text = _helpExpanded ? "收起官方说明 ▴" : "展开官方说明 ▾";
+		};
+		docIn.Children.Add(_helpMore);
+		docIn.Children.Add(new BoxView
+		{
+			HeightRequest = 1,
+			Color = Color.FromArgb("#E3E9F0"),
+			Margin = new Thickness(0, 4),
+			IsVisible = helpText.Length > 0
+		});
+		docIn.Children.Add(new Label { Text = "本功能", FontSize = 10, TextColor = Color.FromArgb("#7A8794"), FontAttributes = FontAttributes.Bold });
 		_funcDoc = new Label
 		{
 			FontSize = 10,

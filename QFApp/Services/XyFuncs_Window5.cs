@@ -443,26 +443,14 @@ public sealed class Xy5AutoFenzu : IXyFunc
 			sb.AppendLine(Xy56.NumbersText(found[i]) + ",");
 		}
 
-		// 存盘（原版写 Xy\固定号码\固定NN组.dat 的 XIAZHU 记录；这里写同样的文本行，供后续功能读）
+		// 存盘（原版写 Xy\固定号码\固定NN组.dat 的 XIAZHU 记录；这里按扩展名写 220 字节二进制，
+		// 与 APK 自带的 固定24组.dat/固定25组.dat 同格式，见 Services/FixedNumberGroup.cs）
 		string dir = Xy56.EnsureDir(Path.Combine(Xy56.DataRoot, "固定号码"));
 		string file = null;
 		if (dir != null)
 		{
-			file = Path.Combine(dir, "固定" + perGroup.ToString("00") + "组.dat");
-			try
-			{
-				StringBuilder save = new StringBuilder();
-				for (int i = 0; i < found.Count; i++)
-				{
-					save.Append("第").Append((i + 1).ToString("00000")).Append("组:");
-					save.AppendLine(Xy56.NumbersText(found[i]));
-				}
-				File.WriteAllText(file, save.ToString());
-			}
-			catch (Exception)
-			{
-				file = null;
-			}
+			string target = Path.Combine(dir, "固定" + perGroup.ToString("00") + "组.dat");
+			file = FixedNumberGroup.Save(target, found);
 		}
 
 		// 内存里也留一份（原版下一个功能读文件，本版不必落盘也能连做）
@@ -524,7 +512,8 @@ public abstract class Xy5LianweiBase : IXyFunc
 						file = all[0];
 					}
 				}
-				if (File.Exists(file)) groups.AddRange(Xy56.ParseGroups(File.ReadAllText(file)));
+				// 优先按 220 字节二进制 .dat 读（APK 原格式），不像二进制就退回文本行
+				if (File.Exists(file)) groups.AddRange(FixedNumberGroup.Load(file));
 			}
 			catch (Exception)
 			{
