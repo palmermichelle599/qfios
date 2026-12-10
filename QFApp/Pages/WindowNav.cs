@@ -2,13 +2,15 @@ using System;
 using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 
 namespace QFApp.Pages;
 
 /// <summary>
-/// 九窗口切换：点一下弹出窗口列表（当前窗口打 ✓），选完直接跳过去。
-/// 比原来的滚轮 Picker 快，和桌面版顶部的「窗口1..9」下拉一致。
+/// 九窗口切换：标题右边的 ▾ 点开后**原地弹一个小下拉**（贴着标题下沿、约 240pt 宽、最多 9 行、
+/// 圆角+阴影+半透明遮罩，点遮罩即关），选完关掉浮层再切窗口。
+/// 原来的做法是 Push 一整页「切换窗口」列表（带取消按钮），用户嫌它占满屏，已去掉。
 /// </summary>
 internal static class WindowNav
 {
@@ -22,6 +24,14 @@ internal static class WindowNav
 		"公式查询 窗口1", "公式验证 窗口2", "批量计算 窗口3", "号码统计 窗口4",
 		"结果综合 窗口5", "分组功能 窗口6", "方案设计 窗口7", "随机公式 窗口8", "方案脚本 窗口9"
 	};
+
+	// 下拉菜单尺寸（pt）。行高固定，9 行必然放得下；总高 = 9 行 + 卡片上下 padding
+	private const double MenuRowHeight = 34;
+	private const double MenuWidth = 240;
+	private const double MenuMinWidth = 220;
+	private const double MenuMaxWidth = 260;
+	private const double MenuPadding = 4;     // 卡片内边距（上下各 4）
+	private const double BarHeight = 40;
 
 	public static string NameOf(int i)
 	{
@@ -45,38 +55,193 @@ internal static class WindowNav
 		}
 	}
 
-	/// <summary>弹出九窗口列表并跳转（TopBar 里的窗口按钮也用它）。
-	/// 标题名照源码 XiaoYaoDlg.cpp 7886–7893 的 Tab 文案（公式查询/公式验证/批量计算/号码统计/结果综合/分组功能/方案设计/随机公式/方案脚本）。
-	/// 顺序（不能反）：PickListSheet 自己先 DismissAsync（await Pop 完成）再回调到这里（PickListSheet.cs 107-112），
-	/// 所以这里拿到结果时列表页已经不在导航栈上，再 PushAsync 目标页才不会被那次 Pop 弹回去。
-	/// 以前这里是 async void 里静默吞异常，失败时表现就是「点标题没反应」；现在失败会弹提示。</summary>
-	public static async Task ShowListAsync(Page page, int cur)
+	/// <summary>固定顶部：窗口切换条一直显示，下面才是可滚动内容。</summary>
+	public static View Pin(Page page, int cur, View body)
 	{
-		if (page == null) return;
-		string[] items = new string[Names.Length];
-		for (int i = 0; i < Names.Length; i++) items[i] = (i == cur ? "✓ " : "   ") + Names[i];
-		string pick;
+		// 导航栏标题和顶部切换条会重复显示同一个窗口名，只保留切换条
 		try
 		{
-			pick = await Pickers.Choose(page, "切换窗口", items, cur);
+			if (page != null) page.Title = "";
 		}
-		catch (Exception ex)
+		catch
 		{
-			await AlertAsync(page, "窗口切换失败", ex.Message);
-			return;
 		}
-		if (string.IsNullOrEmpty(pick) || pick == "取消") return;
-		string clean = pick.TrimStart(' ', '✓').Trim();
-		int idx = Array.IndexOf(Names, clean);
-		if (idx < 0 || idx == cur) return;
+
+		Grid host = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition { Height = GridLength.Auto },   // 0：顶部「窗口N ▾」条
+				new RowDefinition { Height = GridLength.Star }    // 1：窗口内容
+			}
+		};
+
+		// 下拉浮层（平时隐藏）：整页铺满的半透明遮罩 + 一张贴边的小卡片
+		AbsoluteLayout layer = new AbsoluteLayout { IsVisible = false };
+		BoxView scrim = new BoxView { Color = Color.FromArgb("#66000000") };
+		AbsoluteLayout.SetLayoutBounds(scrim, new Rect(0, 0, 1, 1));
+		AbsoluteLayout.SetLayoutFlags(scrim, Microsoft.Maui.Layouts.AbsoluteLayoutFlags.All);
+		layer.Children.Add(scrim);
+
+		VerticalStackLayout list = new VerticalStackLayout { Spacing = 0 };
+		Border card = new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#D5DBE3"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = new Thickness(MenuPadding),
+			Content = list,
+			Shadow = new Shadow { Brush = new SolidColorBrush(Colors.Black), Offset = new Point(0, 4), Radius = 12, Opacity = 0.30f }
+		};
+		layer.Children.Add(card);
+
+		Action open = delegate { OpenMenu(page, cur, host, layer, card, list); };
+		View bar = BuildBar(cur, open);
+		bar.Margin = new Thickness(12, 6, 12, 0);
+		host.Add(bar, 0, 0);
+		host.Add(body, 0, 1);
+
+		// 遮罩：点一下即关（不切窗口）
+		TapGestureRecognizer closeTap = new TapGestureRecognizer();
+		closeTap.Tapped += delegate { CloseMenu(layer); };
+		scrim.GestureRecognizers.Add(closeTap);
+
+		// 浮层压在最上层（最后加），横跨两行
+		Grid.SetRowSpan(layer, 2);
+		host.Add(layer, 0, 0);
+		return host;
+	}
+
+	/// <summary>顶部那条「公式查询 窗口1 ▾」：左边窗口名，右边 ▾，整条可点。</summary>
+	private static View BuildBar(int cur, Action onTap)
+	{
+		Grid inner = new Grid
+		{
+			HeightRequest = BarHeight,
+			Padding = new Thickness(12, 0, 12, 0),
+			ColumnSpacing = 6,
+			BackgroundColor = Colors.Transparent
+		};
+		inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		inner.Add(new Label
+		{
+			Text = NameOf(cur),
+			FontSize = 15,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			VerticalOptions = LayoutOptions.Center,
+			VerticalTextAlignment = TextAlignment.Center,
+			LineBreakMode = LineBreakMode.TailTruncation
+		}, 0, 0);
+		inner.Add(new Label
+		{
+			Text = "▾",
+			FontSize = 16,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			VerticalOptions = LayoutOptions.Center,
+			VerticalTextAlignment = TextAlignment.Center
+		}, 1, 0);
+
+		Border bar = new Border
+		{
+			HeightRequest = BarHeight,
+			BackgroundColor = Colors.White,
+			Stroke = Color.FromArgb("#E3EAF3"),
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 10 },
+			Content = inner
+		};
+		TapGestureRecognizer tap = new TapGestureRecognizer();
+		tap.Tapped += delegate { onTap(); };
+		bar.GestureRecognizers.Add(tap);
+		return bar;
+	}
+
+	/// <summary>
+	/// 弹出下拉：9 项、当前项打 ✓；位置贴在 ▾ 下方（Y 取标题条底边，X 右对齐到 ▾），
+	/// 下面放不下就上翻到标题上方，再夹进可视区，别被状态栏/刘海挡住。
+	/// </summary>
+	private static void OpenMenu(Page page, int cur, Grid host, AbsoluteLayout layer, Border card, VerticalStackLayout list)
+	{
+		list.Children.Clear();
+		for (int i = 0; i < Names.Length; i++)
+		{
+			int idx = i;
+			bool sel = i == cur;
+			Grid row = new Grid { HeightRequest = MenuRowHeight, Padding = new Thickness(12, 0, 12, 0), BackgroundColor = Colors.Transparent };
+			row.Add(new Label
+			{
+				Text = (sel ? "✓ " : "  ") + Names[i],
+				FontSize = 13,
+				TextColor = sel ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#1F2A36"),
+				VerticalOptions = LayoutOptions.Center,
+				VerticalTextAlignment = TextAlignment.Center,
+				LineBreakMode = LineBreakMode.TailTruncation
+			});
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate
+			{
+				// 先把浮层关掉，再切窗口：Push 不跟在 Pop 后面，新页不会被带走
+				CloseMenu(layer);
+				_ = SwitchToAsync(page, idx, cur);
+			};
+			row.GestureRecognizers.Add(tap);
+			list.Children.Add(row);
+			if (i + 1 < Names.Length)
+				list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		}
+
+		double menuHeight = Names.Length * MenuRowHeight + (Names.Length - 1) + MenuPadding * 2;
+
+		double hostW = host.Width > 0 ? host.Width : (page != null && page.Width > 0 ? page.Width : 390);
+		double hostH = host.Height > 0 ? host.Height : (page != null && page.Height > 0 ? page.Height : 780);
+
+		double w = MenuWidth;
+		if (w > MenuMaxWidth) w = MenuMaxWidth;
+		if (w < MenuMinWidth) w = MenuMinWidth;
+		if (w > hostW - 16) w = Math.Max(160, hostW - 16);
+
+		// Y：标题条底边 + 6（和标题之间留一条缝）；X：贴 ▾（右对齐标题条）
+		double barTop = 6;                       // 标题条 Margin.Top
+		double barBottom = barTop + BarHeight;
+		double top = barBottom + 6;
+		if (top + menuHeight > hostH - 8)
+		{
+			// 下面放不下：翻到标题上方；上面也不够就夹在可视区里（至少留 8pt）
+			top = barTop - menuHeight - 6;
+			if (top < 8) top = Math.Max(8, Math.Min(hostH - 8 - menuHeight, barBottom + 6));
+			if (top < 8) top = 8;
+		}
+		double left = hostW - 12 - w;
+		if (left < 8) left = 8;
+		if (left + w > hostW - 8) left = Math.Max(8, hostW - 8 - w);
+
+		AbsoluteLayout.SetLayoutBounds(card, new Rect(left, top, w, menuHeight));
+		layer.IsVisible = true;
+	}
+
+	/// <summary>关浮层：只隐藏（不在某个菜单项自己的点击回调里清空父容器，避免把正在派发的视图拆掉）。</summary>
+	private static void CloseMenu(AbsoluteLayout layer)
+	{
+		try
+		{
+			if (layer != null) layer.IsVisible = false;
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>切到第 idx 个窗口：浮层已经关掉了，这里只 Push 目标窗口页。</summary>
+	private static async Task SwitchToAsync(Page page, int idx, int cur)
+	{
+		if (page == null || idx == cur) return;
 		Page target = PageFor(idx);
 		if (target == null) return;
-		// Pickers.Choose 返回时列表页已经自己 Pop 完成，这里再让出一帧 + 一小段延迟，
-		// 避免 iOS 上「push 紧跟 pop 动画」偶尔把新页也带走（之前「跳过去又被弹回」就是顺序反了）。
-		await Task.Yield();
-		await Task.Delay(60);
 		try
 		{
+			await Task.Yield();
 			if (page.Navigation != null && page.Navigation.NavigationStack.Count > 0)
 			{
 				await page.Navigation.PushAsync(target);
@@ -104,54 +269,5 @@ internal static class WindowNav
 		catch
 		{
 		}
-	}
-
-	/// <summary>固定顶部：窗口切换条一直显示，下面才是可滚动内容。</summary>
-	public static View Pin(Page page, int cur, View body)
-	{
-		// 导航栏标题和顶部切换条会重复显示同一个窗口名，只保留切换条
-		try
-		{
-			if (page != null) page.Title = "";
-		}
-		catch
-		{
-		}
-		Grid g = new Grid
-		{
-			RowDefinitions =
-			{
-				new RowDefinition { Height = GridLength.Auto },
-				new RowDefinition { Height = GridLength.Star }
-			}
-		};
-		View bar = Switcher(page, cur);
-		bar.Margin = new Thickness(12, 6, 12, 0);
-		g.Add(bar, 0, 0);
-		g.Add(body, 0, 1);
-		return g;
-	}
-
-	/// <summary>建一个「当前窗口 ▾」按钮，点开就是窗口列表。</summary>
-	public static View Switcher(Page page, int cur)
-	{
-		Button b = new Button
-		{
-			Text = NameOf(cur) + "   ▾",
-			FontSize = 14,
-			HeightRequest = 40,
-			CornerRadius = 10,
-			Padding = new Thickness(12, 0),
-			HorizontalOptions = LayoutOptions.Fill,
-			BackgroundColor = Colors.White,
-			TextColor = Color.FromArgb("#2F6BFF"),
-			BorderWidth = 1,
-			BorderColor = Color.FromArgb("#E3EAF3")
-		};
-		b.Clicked += async delegate
-		{
-			await ShowListAsync(page, cur);
-		};
-		return b;
 	}
 }
