@@ -69,6 +69,12 @@ public class PlanPage : ContentPage
 	private int _treeSelectedLine = -1;
 	private const double TreeFontSize = 13;
 	private const double TreeLineHeightScale = 1.35;   // 行距倍数（真实行高布局后实测 = 整块高度 ÷ 行数）
+	// 「运算」页签里的方案流程（只读视图）：文本来自同一个 BuildTreeLines，点行只高亮 + 看只读信息
+	private Label _opTree;
+	private BoxView _opTreeSelBar;
+	private Label _opTreeInfo;
+	private readonly List<XyStepTree.Node> _opTreeLines = new List<XyStepTree.Node>();
+	private int _opTreeSelLine = -1;
 	// 每次 LoadPlan 时算一遍的逐步校验结果（流程表、信息页、详细设置共用）
 	private List<StepCheckResult> _stepChecks = new List<StepCheckResult>();
 	// 当前方案的步骤树（填动作名模板里的 %d/%s 时取 m_nWorkHelp1/2 和文本参数）
@@ -315,6 +321,65 @@ public class PlanPage : ContentPage
 
 		// 运算页（照图：期次/连算N期/方向/同位/计算方案/详细内容/执行/清除）
 		_ops.IsVisible = false;
+		// 运算页顶部的「方案流程」：和设计页同一份文本（BuildTreeLines），等宽 + 横向滚动，只读
+		_ops.Children.Add(new Label { Text = "🌳 方案流程（点选查看，只读）", FontSize = 13, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) });
+		_opTreeSelBar = new BoxView
+		{
+			Color = Color.FromArgb("#332F6BFF"),
+			HorizontalOptions = LayoutOptions.Fill,
+			VerticalOptions = LayoutOptions.Start,
+			InputTransparent = true,
+			IsVisible = false
+		};
+		_opTree = new Label
+		{
+			FontFamily = MonoFont,
+			FontSize = TreeFontSize,
+			LineHeight = TreeLineHeightScale,
+			LineBreakMode = LineBreakMode.WordWrap,
+			TextColor = TitleColor,
+			HorizontalOptions = LayoutOptions.Start,
+			VerticalOptions = LayoutOptions.Start
+		};
+		TapGestureRecognizer opTreeTap = new TapGestureRecognizer();
+		opTreeTap.Tapped += delegate (object sender, TappedEventArgs e)
+		{
+			try
+			{
+				Point? pt = e.GetPosition(_opTree);
+				if (!pt.HasValue) return;
+				int line = OpTreeLineAtY(pt.Value.Y);
+				if (line >= 0) OnOpTreeLineTapped(line);
+			}
+			catch
+			{
+			}
+		};
+		_opTree.GestureRecognizers.Add(opTreeTap);
+		_opTree.SizeChanged += delegate { SetOpTreeSelection(_opTreeSelLine); };
+#if IOS
+		_opTree.HandlerChanged += delegate { HookOpTreeLongPress(); };
+		HookOpTreeLongPress();
+#endif
+		Grid opTreeHost = new Grid { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Start };
+		opTreeHost.Add(_opTreeSelBar);
+		opTreeHost.Add(_opTree);
+		_ops.Children.Add(new ScrollView
+		{
+			Orientation = ScrollOrientation.Horizontal,
+			HorizontalOptions = LayoutOptions.Fill,
+			VerticalOptions = LayoutOptions.Start,
+			Content = opTreeHost
+		});
+		_opTreeInfo = new Label
+		{
+			Text = "点一行看这一步的只读信息",
+			FontSize = 11,
+			TextColor = SubColor,
+			LineBreakMode = LineBreakMode.WordWrap
+		};
+		_ops.Children.Add(_opTreeInfo);
+
 		Grid op1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 3; i++) op1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		op1.Add(F("期次(目标期)", _opPeriod), 0, 0);
@@ -1144,7 +1209,7 @@ public class PlanPage : ContentPage
 		if (_treeLineNodes.Count == 0 || y < 0) return -1;
 		double pitch = TreePitch();
 		if (pitch <= 0) pitch = TreePitchFallback;
-		int line = (int)Math.Floor(y / pitch);
+		int line = TreeLineAtY(y, pitch);   // 和运算页同一套换算
 		if (line < 0) line = 0;
 		if (line >= _treeLineNodes.Count) line = _treeLineNodes.Count - 1;
 		return line;
@@ -1197,6 +1262,298 @@ public class PlanPage : ContentPage
 		SetTreeSelection(line);
 		ShowStepMenuPopup(idx, line);
 	}
+
+	/// <summary>y ÷ 行高 = 行号（设计页、运算页共用同一套命中换算，别各写一份）。</summary>
+	private static int TreeLineAtY(double y, double pitch)
+	{
+		if (y < 0 || pitch <= 0) return -1;
+		return (int)Math.Floor(y / pitch);
+	}
+
+	/// <summary>
+	/// 方案流程整块文本（设计页、运算页**共用这一个方法**，保证逐字符一致）：
+	/// 行 0 =「[-]-■方案名称: 文件名」，之后每行一个步骤（XyStepTree.Line(node)）。
+	/// 顺带给出每行颜色（无效红 / 未校验棕 / 普通）和 行号→节点 表（行 0 是根行 = null）。
+	/// </summary>
+	private List<string> BuildTreeLines(List<XyStepTree.Node> nodeRows, string path, int badSteps,
+		out List<Color> colors, out List<XyStepTree.Node> lineNodes)
+	{
+		List<string> lines = new List<string>();
+		colors = new List<Color>();
+		lineNodes = new List<XyStepTree.Node>();
+		lines.Add(XyStepTree.RootPrefix + XyStepTree.RootText(path, badSteps > 0));
+		colors.Add(badSteps > 0 ? Colors.Red : TitleColor);
+		lineNodes.Add(null);
+		foreach (XyStepTree.Node n in nodeRows)
+		{
+			StepCheckResult cr = (n.Index >= 0 && n.Index < _stepChecks.Count) ? _stepChecks[n.Index] : null;
+			bool invalid = cr != null && cr.State == StepCheckState.Invalid;
+			bool warn = cr != null && cr.State == StepCheckState.Unchecked;
+			lines.Add(XyStepTree.Line(n));
+			colors.Add(invalid ? Colors.Red : (warn ? WarnColor : TitleColor));
+			lineNodes.Add(n);
+		}
+		// 树结构读不出来（不是 .fan / 文件坏了）：退回平铺，至少还能看到每一步
+		if (nodeRows.Count == 0 && _current != null)
+		{
+			for (int i = 0; i < _current.Steps.Count; i++)
+			{
+				lines.Add("   " + _current.Steps[i].ClassName + "." + ActionText(i));
+				colors.Add(TitleColor);
+				lineNodes.Add(null);
+			}
+		}
+		return lines;
+	}
+
+	// ---------------------------------------------------------------- 运算页的方案流程（只读）
+
+	private double OpTreePitch()
+	{
+		try
+		{
+			int n = _opTreeLines.Count;
+			if (_opTree == null || _opTree.Height <= 0 || n <= 0) return 0;
+			return _opTree.Height / n;
+		}
+		catch
+		{
+			return 0;
+		}
+	}
+
+	private int OpTreeLineAtY(double y)
+	{
+		if (_opTreeLines.Count == 0 || y < 0) return -1;
+		double pitch = OpTreePitch();
+		if (pitch <= 0) pitch = TreePitchFallback;
+		int line = TreeLineAtY(y, pitch);
+		if (line < 0) line = 0;
+		if (line >= _opTreeLines.Count) line = _opTreeLines.Count - 1;
+		return line;
+	}
+
+	private int OpTreeStepIndex(int line)
+	{
+		if (line <= 0 || line >= _opTreeLines.Count) return -1;
+		XyStepTree.Node n = _opTreeLines[line];
+		return n != null ? n.Index : -1;
+	}
+
+	private void SetOpTreeSelection(int line)
+	{
+		_opTreeSelLine = line;
+		try
+		{
+			if (_opTreeSelBar == null) return;
+			double pitch = OpTreePitch();
+			if (pitch <= 0) pitch = TreePitchFallback;
+			if (line < 0 || line >= _opTreeLines.Count)
+			{
+				_opTreeSelBar.IsVisible = false;
+				return;
+			}
+			_opTreeSelBar.HeightRequest = pitch;
+			_opTreeSelBar.TranslationY = line * pitch;
+			_opTreeSelBar.IsVisible = true;
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>运算页点一行：只高亮 + 在树下方显示这一步的只读信息；不改参数、不写盘、不改树。</summary>
+	private void OnOpTreeLineTapped(int line)
+	{
+		SetOpTreeSelection(line);
+		int idx = OpTreeStepIndex(line);
+		if (idx < 0 || _current == null || idx >= _current.Steps.Count)
+		{
+			if (_opTreeInfo != null) _opTreeInfo.Text = "点一行看这一步的只读信息";
+			return;
+		}
+		FanFile.Step st = _current.Steps[idx];
+		int[] p = st.Params;
+		int rm = p.Length > 2 ? p[2] : 0;
+		int rs = p.Length > 3 ? p[3] : 0;
+		_opTreeInfo.Text = "第 " + (idx + 1) + " 步 · " + st.ClassName + "." + ActionText(idx)
+			+ "\n窗口 " + st.Sub + " · 动作 " + st.Act
+			+ " · 数字参数1=" + (p.Length > 0 ? p[0] : 0) + " · 数字参数2=" + (p.Length > 1 ? p[1] : 0)
+			+ "\n结果提取：" + MakeName(rm) + " · 上交：" + (rs > 0 ? "暂存器" + rs : "父步骤");
+	}
+
+	/// <summary>载入方案后刷新运算页的流程块：文本和设计页同源（BuildTreeLines），行号→节点同表。</summary>
+	private void UpdateOpTree(List<string> lines, List<XyStepTree.Node> lineNodes)
+	{
+		try
+		{
+			if (_opTree == null) return;
+			_opTree.Text = string.Join("\n", lines.ToArray());
+			_opTree.WidthRequest = EstimateTreeWidth(lines);
+			_opTreeLines.Clear();
+			if (lineNodes != null) _opTreeLines.AddRange(lineNodes);
+			_opTreeSelLine = -1;
+			if (_opTreeSelBar != null) _opTreeSelBar.IsVisible = false;
+			if (_opTreeInfo != null) _opTreeInfo.Text = "点一行看这一步的只读信息";
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>元素在页面内容坐标系里的 Y（累加父级 Y，再减页面滚动）。</summary>
+	private double ViewYInPage(VisualElement v)
+	{
+		try
+		{
+			double y = 0;
+			Element e = v;
+			Element stop = _pageScroll != null ? _pageScroll.Content : null;
+			while (e != null && !ReferenceEquals(e, stop) && e is VisualElement ve)
+			{
+				y += ve.Y;
+				e = ve.Parent;
+			}
+			if (_pageScroll != null) y -= _pageScroll.ScrollY;
+			return y;
+		}
+		catch
+		{
+			return 0;
+		}
+	}
+
+	/// <summary>运算页的长按菜单：返回设置 / 详细设置 / 添加子步骤 / 粘贴 / 删除 / 修改同类步骤（提示去设计页）。</summary>
+	private void ShowOpStepMenu(int index, int line)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count || _menuLayer == null || _menuCard == null) return;
+		_sel = index;
+		_menuList.Children.Clear();
+		string[] items = { "返回设置（去设计页回填）", "详细设置", "添加子步骤", "粘贴后步骤", "删除步骤", "修改同类步骤（请到设计页）", "关闭" };
+		foreach (string raw in items)
+		{
+			string item = raw;
+			Grid row = new Grid { HeightRequest = 34, BackgroundColor = Colors.Transparent, Padding = new Thickness(12, 0, 12, 0) };
+			row.Add(new Label
+			{
+				Text = item,
+				FontSize = 13,
+				TextColor = TitleColor,
+				VerticalOptions = LayoutOptions.Center,
+				VerticalTextAlignment = TextAlignment.Center
+			});
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate
+			{
+				HideStepMenuPopup();
+				switch (item)
+				{
+					case "返回设置（去设计页回填）":
+						// 运算页没有设计区：切到「设计」页签 + 回填这一步 + 高亮 + 滚到可见（不写盘、不改树）
+						SwitchTab(1);
+						BindDesignFromStep(index);
+						SelectStep(index);
+						ScrollDesignTreeToLine(index);
+						Toast("已把第 " + (index + 1) + " 步的参数带回设计页");
+						break;
+					case "详细设置":
+						ShowStepDetail(index);
+						break;
+					case "添加子步骤":
+						AddChildStep();
+						break;
+					case "粘贴后步骤":
+						PasteAfter(index);
+						break;
+					case "删除步骤":
+						DeleteStep(index);
+						break;
+					case "修改同类步骤（请到设计页）":
+						Toast("修改同类步骤请到「设计」页：先返回设置，再长按这一步选「修改同类步骤」");
+						break;
+				}
+			};
+			row.GestureRecognizers.Add(tap);
+			_menuList.Children.Add(row);
+		}
+		double menuH = items.Length * 34 + 8;
+		double viewH = _menuLayer.Height > 0 ? _menuLayer.Height : (Height > 0 ? Height : 640);
+		double pitch = OpTreePitch();
+		if (pitch <= 0) pitch = TreePitchFallback;
+		double rowY = ViewYInPage(_opTree) + line * pitch;
+		double y = rowY;
+		if (y + menuH > viewH - 8) y = rowY - menuH + pitch;
+		if (y < 8) y = 8;
+		double x = 16;
+		if (Width > 0 && x + 232 > Width) x = Math.Max(8, Width - 240);
+		AbsoluteLayout.SetLayoutBounds(_menuCard, new Rect(x, y, 228, menuH));
+		_menuLayer.IsVisible = true;
+	}
+
+	/// <summary>把设计页流程块滚到某一步那一行（行号=步骤下标+1）。</summary>
+	private void ScrollDesignTreeToLine(int stepIndex)
+	{
+		try
+		{
+			if (_flowPanelScroll == null) return;
+			int line = stepIndex + 1;
+			double pitch = TreePitch();
+			if (pitch <= 0) pitch = TreePitchFallback;
+			double y = Math.Max(0, line * pitch - 40);
+			_ = _flowPanelScroll.ScrollToAsync(0, y, true);
+		}
+		catch
+		{
+		}
+	}
+
+	private void OnOpTreeLineLongPress(int line)
+	{
+		int idx = OpTreeStepIndex(line);
+		if (idx < 0) return;
+		SetOpTreeSelection(line);
+		ShowOpStepMenu(idx, line);
+	}
+
+#if IOS
+	/// <summary>给运算页流程块挂长按（和设计页同一套：原生 UILongPress → y → 行号）。</summary>
+	private void HookOpTreeLongPress()
+	{
+		try
+		{
+			if (_opTree == null) return;
+			UIKit.UIView view = _opTree.Handler != null ? _opTree.Handler.PlatformView as UIKit.UIView : null;
+			if (view == null) return;
+			if (view.GestureRecognizers != null)
+			{
+				for (int i = 0; i < view.GestureRecognizers.Length; i++)
+					if (view.GestureRecognizers[i] is UIKit.UILongPressGestureRecognizer) return;
+			}
+			UIKit.UILongPressGestureRecognizer lp = new UIKit.UILongPressGestureRecognizer(OnOpTreeLongPress);
+			lp.MinimumPressDuration = 0.45;
+			lp.CancelsTouchesInView = false;
+			view.UserInteractionEnabled = true;
+			view.AddGestureRecognizer(lp);
+		}
+		catch
+		{
+		}
+	}
+
+	private void OnOpTreeLongPress(UIKit.UILongPressGestureRecognizer gr)
+	{
+		try
+		{
+			if (gr == null || gr.State != UIKit.UIGestureRecognizerState.Began) return;
+			CoreGraphics.CGPoint p = gr.LocationInView(gr.View);
+			int line = OpTreeLineAtY(p.Y);
+			if (line >= 0) OnOpTreeLineLongPress(line);
+		}
+		catch
+		{
+		}
+	}
+#endif
 
 	/// <summary>
 	/// 设计区控件变化时**不再实时写方案**（逍遥 GUI 实测：左下「新步骤选择」区的值只有在
@@ -2434,33 +2791,13 @@ public class PlanPage : ContentPage
 			}
 			List<XyStepTree.Node> nodeRows = XyStepTree.Flatten(rootNode);
 
-			// 3) 整块文本：行 0 = 根行「[-]-■方案名称: …」，之后每行一个步骤（XyStepTree.Line）。
-			//    缩进 / │ / ├- / └- 全是字符，等宽字体下必然对齐（不再一行拼一个 Label/Grid）。
-			List<string> treeLines = new List<string>();
-			List<Color> treeColors = new List<Color>();
+			// 3) 整块文本：设计页和运算页都调 BuildTreeLines（同一份文本，逐字符一致）。
+			//    行 0 = 根行「[-]-■方案名称: …」，之后每行一个步骤（XyStepTree.Line）。
+			List<Color> treeColors;
+			List<XyStepTree.Node> tbNodes;
+			List<string> treeLines = BuildTreeLines(nodeRows, path, badSteps, out treeColors, out tbNodes);
 			_treeLineNodes.Clear();
-			treeLines.Add(XyStepTree.RootPrefix + XyStepTree.RootText(path, badSteps > 0));
-			treeColors.Add(badSteps > 0 ? Colors.Red : TitleColor);
-			_treeLineNodes.Add(null);                     // 行 0 = 根行，没有可编辑的步骤
-			foreach (XyStepTree.Node n in nodeRows)
-			{
-				StepCheckResult cr = (n.Index >= 0 && n.Index < _stepChecks.Count) ? _stepChecks[n.Index] : null;
-				bool invalid = cr != null && cr.State == StepCheckState.Invalid;
-				bool warn = cr != null && cr.State == StepCheckState.Unchecked;
-				treeLines.Add(XyStepTree.Line(n));
-				treeColors.Add(invalid ? Colors.Red : (warn ? WarnColor : TitleColor));
-				_treeLineNodes.Add(n);
-			}
-			// 树结构读不出来（不是 .fan / 文件坏了）：退回平铺，至少还能看到每一步
-			if (nodeRows.Count == 0)
-			{
-				for (int i = 0; i < steps.Count; i++)
-				{
-					treeLines.Add("   " + steps[i].ClassName + "." + ActionText(i));
-					treeColors.Add(TitleColor);
-					_treeLineNodes.Add(null);
-				}
-			}
+			_treeLineNodes.AddRange(tbNodes);
 			StringBuilder block = new StringBuilder();
 			for (int i = 0; i < treeLines.Count; i++)
 			{
@@ -2468,6 +2805,8 @@ public class PlanPage : ContentPage
 				block.Append(treeLines[i]);
 			}
 			_flow.Text = block.ToString();   // 纯文本版（复制提示/排错用）
+			// 运算页的「方案流程」用同一份 treeLines / 同一张行号表：两处逐字符一致
+			UpdateOpTree(treeLines, tbNodes);
 			FormattedString fstr = new FormattedString();
 			for (int i = 0; i < treeLines.Count; i++)
 			{
