@@ -87,7 +87,7 @@ public class SynthPage : ContentPage
 		r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r1.Add(F("方向", _dir), 0, 0);
-		r1.Add(F("期次", _period), 1, 0);
+		r1.Add(F("期次(目标期)", _period), 1, 0);
 		r1.Add(Cb("显码次", _maCi), 2, 0);
 		root.Children.Add(r1);
 

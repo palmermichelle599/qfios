@@ -92,7 +92,7 @@ public class GroupPage : ContentPage
 		Grid r1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 4; i++) r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r1.Add(F("方向", _dir), 0, 0);
-		r1.Add(F("期次", _period), 1, 0);
+		r1.Add(F("期次(目标期)", _period), 1, 0);
 		r1.Add(F("分析期数", _analyze), 2, 0);
 		r1.Add(F("连算期数", _chain), 3, 0);
 		root.Children.Add(r1);

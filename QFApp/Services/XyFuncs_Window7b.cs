@@ -645,13 +645,17 @@ internal static class XyFanResult
 	public static void Save(string fanPath, int pos, string blockText)
 	{
 		string path = FileOf(fanPath);
-		if (path.Length == 0 || pos < 1) return;
+		if (pos < 1) return;
+		// FALS 编号口径（见 XyFal）：写「目标期位置」= 基准行 + 1，
+		// 和块里那句「方案：x 2026年第344期」是同一期（源码 BaocunFanganResult 40971-41022
+		// 写 `---------------[FALS%04d]` 时传的是同一个 nPosScroll）。
+		int key = XyFal.OfBase(pos);
 		List<KeyValuePair<int, string>> blocks = ReadBlocks(path);
 		for (int i = blocks.Count - 1; i >= 0; i--)
 		{
-			if (blocks[i].Key == pos) blocks.RemoveAt(i);
+			if (blocks[i].Key == key) blocks.RemoveAt(i);
 		}
-		blocks.Add(new KeyValuePair<int, string>(pos, blockText ?? ""));
+		blocks.Add(new KeyValuePair<int, string>(key, blockText ?? ""));
 		blocks.Sort(delegate(KeyValuePair<int, string> x, KeyValuePair<int, string> y)
 		{
 			return x.Key.CompareTo(y.Key);
@@ -729,7 +733,8 @@ internal static class XyFanResult
 		}
 		for (int i = 0; i < blocks.Count; i++)
 		{
-			int pos = blocks[i].Key;
+			// 文件里的 FALS = 目标期位置；换算回「基准行」才是 Rows 的下标（XyFal）
+			int pos = XyFal.BaseOf(blocks[i].Key);
 			if (pos < basePos || pos > posEnd) continue;
 			// 这里就是要「自己认出类」再校验各期一致，不能给提示
 			XyZhu z = XyFanText.Parse(blocks[i].Value, -1, year);
@@ -1913,7 +1918,9 @@ internal static class XyFanStepExec
 				break;
 
 			case 22:  // 修改当前循环滚动位置（ModifyWindowsScrollPos）
-				run.State.Pos = Math.Max(0, step.WorkHelp1);
+				// .fan 里存的是「期次位置」= 目标期位置 = 基准行 + 1（原版 [FALSnnnn] 同源，
+				// 见 XyFal）。本版 State.Pos 是 Rows 的基准行下标，所以要减 1。
+				run.State.Pos = Math.Max(0, step.WorkHelp1 - 1);
 				break;
 
 			case 23:  // 当前循环数字 → 当前循环名称
@@ -2404,9 +2411,9 @@ internal static class XyFanStepExec
 	/// 再拿 .fan 里的组合条件过一遍（GetXyDataCenterZuheResult 57892）：
 	/// 筛不出东西时整步不输出那三段（原版 nRet 仍然是 1，只把说明行留在临时文件里）。
 	///
-	/// 注意：原版 48114-48128 自己的期次标注是「数据取 pos 期，却标成 pos-1 期、
-	/// [FALS] 也写 pos-1」，与「查询」的 Pos+1 口径不一致。这里按「照抄别自己发挥」原样保留，
-	/// 等拿到原版输出再决定要不要修。
+	/// 注：原版 48114-48128 这一段自己的期次标注是「数据取 pos 期，标 pos-1 期、[FALS] 也写 pos-1」。
+	/// 2026-12-10 统一期数口径时按 FALS = 该行期号的位置（见 XyFal）保持同行一致：
+	/// 期号与 [FALS] 永远指向同一行，不再出现「写 343 标 1437」这种错位。
 	/// </summary>
 	private static bool LuckySamePos(XyFanRun run, XyFanStep step, string cond, bool meimei)
 	{
@@ -3080,6 +3087,7 @@ internal static class XyFanStepExec
 				return true;
 			case 22:   // 增减当前循环的期次位置(-1000..1000)
 			{
+				// 这里是「增减 N 期」，N 是相对量，不是绝对期次，所以不减 1。
 				int pos = run.State.Pos + step.WorkHelp1;
 				if (run.Rows != null) pos = XyFanText.Clamp(pos, 1, Math.Max(1, run.Rows.Count - 1));
 				run.State.Pos = pos;
@@ -3959,7 +3967,10 @@ internal static class XyFanStepExec
 			run.Notes.Add("数据中心 " + run.State.DataCenter.Count + " 条；本期记录类="
 				+ (int)last.F[XyZhu.FieldType] + "，pos=" + posL);
 			sbL.Append("方案: ").Append(XyFanResult.ShortName(XyFanResult.CurrentFanPath(run)))
-			   .Append(' ').Append(Year(run)).Append("年").Append(posL.ToString("0000")).Append("期 ")
+			   // 期数口径（2026-12-10 统一）：这里原来把「位置」当 4 位期号写（2026年1439期），
+			   // 改成写目标期的真实期号（2026年第344期），FALS/位置另由数据中心那行承载。
+			   .Append(' ').Append(run.Rows != null && posL >= 0 && posL < run.Rows.Count
+					? XyFal.TargetQiB(run.Rows, posL) : Year(run) + "年").Append(' ')
 			   .Append(XyClassValue.NameOf((int)last.F[XyZhu.FieldType])).Append(' ')
 			   .Append(XyW2Engine.DirName(run.State.Dir)).Append("方向 计算结果\n");
 			sbL.Append(XyFanTiqu.ShowTongji(last, run.Rows, posL, true, true));

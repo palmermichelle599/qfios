@@ -100,7 +100,7 @@ public class BatchPage : ContentPage
 		// 期数 / 方向 / 查询N期
 		Grid r1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 3; i++) r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		r1.Add(F("期数", _period), 0, 0);
+		r1.Add(F("期次(目标期)", _period), 0, 0);
 		r1.Add(F("方向", _dir), 1, 0);
 		r1.Add(F("查询N期", _nTerms), 2, 0);
 		root.Children.Add(r1);

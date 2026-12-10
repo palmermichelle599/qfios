@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -335,8 +335,10 @@ public sealed class Xy5XuanjuanFenzu : IXyFunc
 
 		int[] kaichu = Xy56.Kaichu(ctx, cls);
 		string fangxiang = Xy56.FangxiangName(ctx.Dir);
-		string qi = Xy56.Qi(ctx, ctx.EndIndex);
-		int pos = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows != null && ctx.Rows.Count > 0 ? ctx.Rows.Count - 1 : 0));
+		// 期数口径（2026-12-10 统一）：块头写目标期、FALS 写目标期位置（BaseData.cpp 46093
+		// `%s[FALS%04d]` 的 %s 与 %04d 同源，都是期次框那一期 = 目标期）。
+		string qi = XyFal.TargetQiB(ctx.Rows, ctx.EndIndex);
+		int pos = XyFal.OfBase(Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows != null && ctx.Rows.Count > 0 ? ctx.Rows.Count - 1 : 0)));
 
 		for (int g = 0; g < groupCur; g++)
 		{
@@ -654,8 +656,10 @@ public sealed class Xy5NiuniuToXy : IXyFunc
 	public string Run(XyFuncContext ctx)
 	{
 		StringBuilder sb = new StringBuilder();
-		int pos = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows != null && ctx.Rows.Count > 0 ? ctx.Rows.Count - 1 : 0));
-		string qiText = Xy56.Qi(ctx, pos) + "[FALS" + pos.ToString("0000") + "]";
+		// 期数口径（2026-12-10 统一）：牛牛数据的块头 = 目标期，FALS = 目标期位置
+		// （BaseData.cpp 45471 `%s[FALS%04d]` 两个参数同源）。
+		int baseRow = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows != null && ctx.Rows.Count > 0 ? ctx.Rows.Count - 1 : 0));
+		string qiText = XyFal.TargetQiB(ctx.Rows, baseRow) + "[FALS" + XyFal.OfBase(baseRow).ToString("0000") + "]";
 		int lineCount = 0;
 		int validLine = 0;
 		string text = (ctx.Input ?? "").Replace("\r", "");

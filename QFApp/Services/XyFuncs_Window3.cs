@@ -1010,9 +1010,11 @@ internal static class XyW3Core
 		}
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
-		int end = Math.Min(ctx.EndIndex, rows.Count - 2);
+		// 期数口径（2026-12-10 统一）：批量算 N 期 = 从目标期往前凑 N 块，
+		// 最后一块是「目标期」（= 基准 + 1，可能还没开出）。所以基准行可以是最后一行。
+		int end = Math.Min(ctx.EndIndex, rows.Count - 1);
 		if (end < 1) return title + "\n基准期太靠前（至少要有 1 期历史 + 1 期下期），无法批量计算。";
-		int start = Math.Max(1, end - terms + 1);
+		int start = Math.Max(0, end - terms + 1);
 		int realTerms = end - start + 1;
 
 		StringBuilder sb = new StringBuilder();
@@ -1024,8 +1026,9 @@ internal static class XyW3Core
 			.Append("｜界面公式类 ").Append(ClassName(cls)).Append("（模 ").Append(ModOf(cls)).Append("）")
 			.Append("｜方向 ").Append(DirText(dir));
 		if (mode == 2) sb.Append("｜区域 左").Append(left).Append(" 右").Append(right);
+		// 抬头区间写「块头期号」的起止 = 目标期（start+1 ~ end+1），与下面每块的第一行一致
 		sb.Append("｜期数 ").Append(realTerms)
-			.Append("（").Append(PeriodLabel(rows[start])).Append(" ~ ").Append(PeriodLabel(rows[end])).Append("）");
+			.Append("（").Append(XyFal.TargetQiB(rows, start)).Append(" ~ ").Append(XyFal.TargetQiB(rows, end)).Append("）");
 		if (noSame > 0) sb.Append("｜排除相同 ").Append(noSame).Append(" 期公式");
 		sb.AppendLine();
 		sb.AppendLine();
@@ -1101,14 +1104,16 @@ internal static class XyW3Core
 			int[] disp = ToDisplayCounts(byClass, rows[i].Year, out dispCls, out dispMod);
 
 			XyVerify.Row draw = (i + 1 < rows.Count) ? rows[i + 1] : null;
-			string qiText = draw != null ? PeriodLabel(draw) : PeriodLabel(rows[i]);
+			// 块头期号 = 目标期（基准 i 的下一期）；最后一块是还没开出的预测期时用「最后一期 +1」。
+			string qiText = XyFal.TargetQiB(rows, i);
 
 			sb.Append(qiText).Append(',');
 			if (dirWord) sb.Append("目录");
 			sb.Append(ModeText(mode)).Append("批量计算结果统计如下(").Append(valid).Append("条):\n");
 			sb.Append(DrawLine(rows[i])).Append('\n');
 			if (draw != null) sb.Append(DrawLine(draw)).Append('\n');
-			sb.Append("[FALS").Append(i.ToString("0000")).Append("]\n");
+			// FALS = 目标期位置（= 基准行 + 1），与上面 qiText 写的是同一期（BaseData.cpp 28224-28227）
+			sb.Append("[FALS").Append(XyFal.OfBase(i).ToString("0000")).Append("]\n");
 			if (showDetail) sb.Append(detail);
 			sb.Append(StatsText(disp, dispMod, dispCls, rows[i].Year, dir, draw, showMaCi));
 			sb.Append('\n');
@@ -1306,7 +1311,10 @@ internal static class XyW3Core
 			.Append("｜界面公式类 ").Append(ClassName(cls)).Append("（模 ").Append(ModOf(cls)).Append("）")
 			.Append("｜方向 ").Append(DirText(dir));
 		if (mode == 2) sb.Append("｜区域 左").Append(left).Append(" 右").Append(right);
-		sb.Append("｜统计 ").Append(terms).Append(" 期（到 ").Append(PeriodLabel(rows[end])).Append(" 为止）");
+		// 期数口径（2026-12-10 统一）：统计窗口 = 基准期往前 terms 期（全是已开期），
+		// 块头写目标期（基准 + 1）。
+		sb.Append("｜统计 ").Append(terms).Append(" 期（基准 ").Append(PeriodLabel(rows[end]))
+		  .Append(" 往前 ").Append(terms).Append(" 期，均为已开期）｜目标期 ").Append(XyFal.TargetQiB(rows, end));
 		if (noSame > 0) sb.Append("｜排除相同 ").Append(noSame).Append(" 期公式");
 		sb.AppendLine();
 
@@ -1364,12 +1372,13 @@ internal static class XyW3Core
 			int dispMod;
 			int[] disp = ToDisplayCounts(tallyBucket[k], baseYear, out dispCls, out dispMod);
 
-			XyVerify.Row draw = (end + 1 < rows.Count) ? rows[end + 1] : rows[end];
-			sb.Append(PeriodLabel(draw)).Append(",命中").Append(k).Append("期的")
+			XyVerify.Row draw = (end + 1 < rows.Count) ? rows[end + 1] : null;
+			// 块头期号 = 目标期（基准 end 的下一期）；FALS 与它同一期（28224-28227 同源）
+			sb.Append(XyFal.TargetQiB(rows, end)).Append(",命中").Append(k).Append("期的")
 				.Append(ModeText(mode)).Append("分公式结果:\n");
 			sb.Append(DrawLine(rows[end])).Append('\n');
-			if (end + 1 < rows.Count) sb.Append(DrawLine(rows[end + 1])).Append('\n');
-			sb.Append("[FALS").Append(end.ToString("0000")).Append("]\n");
+			if (draw != null) sb.Append(DrawLine(draw)).Append('\n');
+			sb.Append("[FALS").Append(XyFal.OfBase(end).ToString("0000")).Append("]\n");
 			sb.Append(StatsText(disp, dispMod, dispCls, baseYear, dir, draw, showMaCi));
 			sb.Append('\n');
 		}

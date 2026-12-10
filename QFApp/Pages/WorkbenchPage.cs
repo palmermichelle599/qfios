@@ -262,7 +262,7 @@ public class WorkbenchPage : ContentPage
 
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
-		r3.Add(Field("查询期", PickList.Attach(this, _period, "查询期")), 0, 0);
+		r3.Add(Field("查询期(目标期)", PickList.Attach(this, _period, "查询期(目标期)")), 0, 0);
 		r3.Add(Field("参数", _pickParams), 1, 0);
 		r3.Add(Field("项数", PickList.Attach(this, _terms, "项数")), 2, 0);
 		form.Children.Add(r3);
@@ -581,7 +581,10 @@ public class WorkbenchPage : ContentPage
 			Microsoft.Maui.Storage.Preferences.Set(Sk("class"), _class.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("level"), _level.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("stage"), _stage.SelectedIndex);
-			// 查询期故意不做跨会话记忆：基准期永远默认「最新开出」，旧期次会把基准带回老日期
+			// 查询期：存的是**目标期标签**（如「2026年344期」），下次打开原样恢复；
+			// 恢复不到才回默认（列表最后一项 = 最新开出的下一期），不会退回基准期。
+			if (_period.SelectedIndex >= 0 && _period.SelectedIndex < _period.Items.Count)
+				Microsoft.Maui.Storage.Preferences.Set(Sk("period"), _period.Items[_period.SelectedIndex] ?? "");
 			Microsoft.Maui.Storage.Preferences.Set(Sk("terms"), _terms.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("display2"), _display.SelectedIndex);
 			Microsoft.Maui.Storage.Preferences.Set(Sk("showMode"), _showMode.SelectedIndex);
@@ -742,13 +745,20 @@ public class WorkbenchPage : ContentPage
 			if (_period.Items.Count == 0) return;
 			_period.Items.Add(NextPeriodKey(rows));          // 目标期 = 最新开出的下一期（预测期）
 			_period.SelectedIndex = _period.Items.Count - 1; // 默认：下一期
-			// 旧版把期次存成下标（wset_*_period）；现在期次不记忆，清掉旧值并提示一次
+			// 上次选的期次（存的是目标期标签）还在列表里就恢复，否则就用上面的默认值。
+			// 注：列表里每一项都是「目标期」，恢复旧标签不会把基准期带回老日期以外的语义，
+			// 只是把基准改成「那个目标期的上一期」——和用户当时的选择一致。
 			try
 			{
-				if (Microsoft.Maui.Storage.Preferences.ContainsKey(Sk("period")))
+				string saved = Microsoft.Maui.Storage.Preferences.Get(Sk("period"), "");
+				if (!string.IsNullOrEmpty(saved))
 				{
-					Microsoft.Maui.Storage.Preferences.Remove(Sk("period"));
-					_periodNotice = "上次选的期次已不可用，已回到最新一期。";
+					int at = _period.Items.IndexOf(saved);
+					if (at >= 0)
+					{
+						_period.SelectedIndex = at;
+						if (at != _period.Items.Count - 1) _periodNotice = "已恢复上次选的期次：" + saved;
+					}
 				}
 			}
 			catch

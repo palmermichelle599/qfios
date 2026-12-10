@@ -190,7 +190,10 @@ internal static class XyW8Core
 		if (gTerms > 0) sb.Append("｜过滤 ").Append(gTerms).Append(" 期命中 ").Append(gMin).Append("~").Append(gMax);
 		sb.Append("｜公式类型 ").Append(mode == 1 ? "模49" : (mode == 2 ? "定位" : "普通"));
 		if (mode == 2) sb.Append("（左").Append(left).Append(" 右").Append(right).Append("）");
-		sb.Append("｜基准期 ").Append(XyW3Core.PeriodLabel(rows[basePos]));
+		// 期数口径（2026-12-10 统一）：随机公式与期号无关，只用基准期（最新开出）那期的属性表，
+		// 所以这里写「基准期 X（已开出）」，并顺带给出去重期数的目标期，避免和别的窗口混读。
+		sb.Append("｜基准期 ").Append(XyW3Core.PeriodLabel(rows[basePos])).Append("（已开出）");
+		sb.Append("｜目标期 ").Append(XyFal.TargetQiB(rows, basePos));
 		sb.AppendLine();
 		if (noSameNote.Length > 0) sb.AppendLine(noSameNote);
 		if (allowed < requested)

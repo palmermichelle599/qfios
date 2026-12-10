@@ -312,7 +312,7 @@ public class PlanPage : ContentPage
 		_ops.IsVisible = false;
 		Grid op1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 3; i++) op1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		op1.Add(F("期次", _opPeriod), 0, 0);
+		op1.Add(F("期次(目标期)", _opPeriod), 0, 0);
 		op1.Add(F("连算N期（最多100）", _opTerms), 1, 0);
 		op1.Add(F("方向", _opDir), 2, 0);
 		_ops.Children.Add(op1);
@@ -492,25 +492,26 @@ public class PlanPage : ContentPage
 			List<Draw> rows = DrawStore.Rows;
 			if (rows.Count > 0)
 			{
+				// 期数口径（2026-12-10 统一，用户口径「期数要显示下一期，但计算按最新开出的算」）：
+				// 期次框列的是**目标期**（要算的那一期），末尾多一项「最新开出的下一期」并默认选它；
+				// 内部基准 = 选中项 - 1（见 SelectedOpBaseRow）。
 				int from = Math.Max(0, rows.Count - 60);
 				for (int i = from; i < rows.Count; i++)
 				{
-					if (!IsDrawnRow(rows[i])) continue;   // 只列「已开出」的期，基准不带未来期
+					if (!IsDrawnRow(rows[i])) continue;   // 只列「已开出」的期（当目标期用）
 					_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 				}
 				if (_opPeriod.Items.Count == 0) return;
-				// 期次不跨会话记忆：默认最新开出一期（预测期 = 它 +1）；用户本次手动选别的期才按他选的
+				string nextP = NextTargetLabel(_opPeriod.Items[_opPeriod.Items.Count - 1]);
+				if (!string.IsNullOrEmpty(nextP) && !_opPeriod.Items.Contains(nextP)) _opPeriod.Items.Add(nextP);
+				// 默认：最后一项 = 最新开出的下一期（目标期）
 				_opPeriod.SelectedIndex = _opPeriod.Items.Count - 1;
-				try
+				// 记忆上次选的**目标期**标签；还在列表里就恢复它（不会退回基准期）
+				string saved = PrefText(PrefPeriod, "");
+				if (!string.IsNullOrEmpty(saved))
 				{
-					if (Microsoft.Maui.Storage.Preferences.ContainsKey(PrefPeriod))
-					{
-						Microsoft.Maui.Storage.Preferences.Remove(PrefPeriod);
-						_result.Text = "上次选的期次已不可用，已回到最新一期。";
-					}
-				}
-				catch
-				{
+					int at = _opPeriod.Items.IndexOf(saved);
+					if (at >= 0) _opPeriod.SelectedIndex = at;
 				}
 			}
 		}
@@ -518,6 +519,20 @@ public class PlanPage : ContentPage
 		{
 			_restoringPrefs = false;
 		}
+	}
+
+	/// <summary>「2026年343期」→「2026年344期」（跨年 999 → 次年 001）。</summary>
+	private static string NextTargetLabel(string label)
+	{
+		System.Text.RegularExpressions.Match m =
+			System.Text.RegularExpressions.Regex.Match(label ?? "", @"^(\d{4})年(\d{1,3})期$");
+		if (!m.Success) return null;
+		int year, period;
+		if (!int.TryParse(m.Groups[1].Value, out year)) return null;
+		if (!int.TryParse(m.Groups[2].Value, out period)) return null;
+		period++;
+		if (period > 999) { period = 1; year++; }
+		return year + "年" + period.ToString("000") + "期";
 	}
 
 	protected override void OnDisappearing()
@@ -547,7 +562,12 @@ public class PlanPage : ContentPage
 		return rows.Count - 1;
 	}
 
-	/// <summary>方案运算「期次」选中项 → 行下标；对不上就回最新开出一期。</summary>
+	/// <summary>
+	/// 方案运算「期次」选中项 → **基准行**下标。
+	/// 期次框列的是目标期（要算的那一期），所以基准 = 目标期的上一期：
+	///   选中的标签在开奖表里找到第 r 行 → 基准 = r - 1；
+	///   选中的是末尾「最新开出的下一期」（表里没有这一行）→ 基准 = 最新开出那一行。
+	/// </summary>
 	private int SelectedOpBaseRow(int total)
 	{
 		List<Draw> rows = DrawStore.Rows;
@@ -560,7 +580,12 @@ public class PlanPage : ContentPage
 			{
 				if (!IsDrawnRow(rows[i])) continue;
 				string key = rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期";
-				if (key == sel) return i;
+				if (key == sel)
+				{
+					int b = i - 1;
+					if (b < 0) b = 0;
+					return b;
+				}
 			}
 		}
 		return LastDrawnRowIndex(rows);
@@ -644,7 +669,14 @@ public class PlanPage : ContentPage
 		_opCalc.SelectedIndexChanged += delegate { if (_opCalc.SelectedIndex >= 0) SavePref(PrefCalc, _opCalc.SelectedIndex); };
 		_dTiqu.SelectedIndexChanged += delegate { if (_dTiqu.SelectedIndex >= 0) SavePref(PrefTiqu, _dTiqu.SelectedIndex); };
 		_opDetail.CheckedChanged += delegate { SavePref(PrefDetail, _opDetail.IsChecked); };
-		// 期次故意不做跨会话记忆（否则旧期次会把基准期带回老日期）
+		// 期次：存的是**目标期标签**（如「2026年344期」），下次打开原样恢复；
+		// 恢复不到（换了开奖数据/那一期已不在列表里）才回默认的最后一项 = 最新开出的下一期。
+		_opPeriod.SelectedIndexChanged += delegate
+		{
+			if (_restoringPrefs) return;
+			int i = _opPeriod.SelectedIndex;
+			if (i >= 0 && i < _opPeriod.Items.Count) SavePref(PrefPeriod, _opPeriod.Items[i] ?? "");
+		};
 	}
 
 	/// <summary>从「文件」页点某个 .fan 进来：直接载入并切到「运算」页签。</summary>

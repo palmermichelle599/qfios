@@ -57,7 +57,19 @@ internal static class XyLegacyCore
 		HashSet<int> dirs = new HashSet<int> { ctx.Dir };
 
 		StringBuilder sb = new StringBuilder();
-		sb.Append(note).Append("；最近 ").Append(terms).Append(" 期\n\n");
+		sb.Append(note).Append("；最近 ").Append(terms).Append(" 期\n");
+		// 期数口径（2026-12-10 统一）：窗2 是回溯窗口，验证区间**一律是已开出期**，
+		// 所以这里把 A~B 写出来，并单独标出目标期（= B + 1，要预测的那一期）。
+		if (ctx.Rows != null && ctx.Rows.Count > 0)
+		{
+			int startRow = Math.Max(0, end - terms + 1);
+			sb.Append("期数 ").Append(end - startRow + 1).Append("（")
+			  .Append(XyW2Engine.PeriodText(ctx.Rows[startRow])).Append(" ~ ")
+			  .Append(XyW2Engine.PeriodText(ctx.Rows[end])).Append("，均为已开期）"); 
+			sb.Append("；基准 ").Append(XyW2Engine.PeriodText(ctx.Rows[end]));
+			sb.Append("；目标期 ").Append(XyFal.TargetQiB(ctx.Rows, end)).Append('\n');
+		}
+		sb.Append('\n');
 		int shown = 0;
 		foreach (FormulaParser.Formula f in list)
 		{

@@ -115,7 +115,7 @@ public class VerifyPage : ContentPage
 		// 验证期数 / 期数 / 方向 / 左右界
 		Grid r1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 5; i++) r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		r1.Add(F("验证期数", _period), 0, 0);
+		r1.Add(F("期次(目标期)", _period), 0, 0);
 		r1.Add(F("期数", _terms), 1, 0);
 		r1.Add(F("方向", _dir), 2, 0);
 		r1.Add(F("左界", _left), 3, 0);

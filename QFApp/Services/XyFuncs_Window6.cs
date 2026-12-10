@@ -1257,8 +1257,10 @@ internal sealed class Xy6FenzuEngine
 		int end = Math.Max(0, Math.Min(Ctx.EndIndex, Ctx.Rows.Count - 1));
 		int[] kaichu = Xy56.Kaichu(Ctx, 0);
 		sb.AppendLine(string.Format("{0},{1}分组提取结果数据({2}库共{3}组,每组{4}条):",
-			Xy56.Qi(Ctx, end), modeText, srcName, GroupCur, PerGroup));
-		sb.AppendLine(Xy56.Qi(Ctx, end) + "[FALS" + end.ToString("0000") + "]");
+			XyFal.TargetQiB(Ctx.Rows, end), modeText, srcName, GroupCur, PerGroup));
+		// 期数口径（2026-12-10 统一）：块头 = 目标期，FALS = 目标期位置
+		// （BaseData.cpp 58529 `%s,%s分组提取结果数据…` + `%s[FALS%04d]`，v% 与 %04d 同源）
+		sb.AppendLine(XyFal.TargetQiB(Ctx.Rows, end) + "[FALS" + XyFal.OfBase(end).ToString("0000") + "]");
 		sb.Append(Xy56.TongjiText(Total, 49, 0, Ctx.Year, kaichu, true));
 		return sb.ToString();
 	}
@@ -1662,9 +1664,14 @@ public class Xy6FenzuTiqu : IXyFunc
 		try
 		{
 			bool fromScheme = ctx.Setting != null && ctx.Setting.Length > 2 && ctx.Setting[2] > 0;
-			sb.AppendLine(string.Format("参数来源：{0}；方向={1} 属性类={2} 分析期数={3} 组数={4} 计算方式={5}（球模={6}）",
+			// 期数口径（2026-12-10 统一）：这一行写清「分析的是哪些已开期 / 出的是哪一期数据」。
+			// 公式集合与开奖数据都取基准期（最新开出）及之前；块头/目标写下一期。
+			int baseRow = ctx.Rows == null || ctx.Rows.Count == 0 ? -1
+				: Math.Min(Math.Max(0, ctx.EndIndex), ctx.Rows.Count - 1);
+			string qiMark = baseRow < 0 ? "" : "｜基准 " + XyFal.TargetQiB(ctx.Rows, baseRow - 1) + " → 目标 " + XyFal.TargetQiB(ctx.Rows, baseRow);
+			sb.AppendLine(string.Format("参数来源：{0}；方向={1} 属性类={2} 分析期数={3} 组数={4} 计算方式={5}（球模={6}）{7}",
 				fromScheme ? "方案设置表" : "步骤参数", XyW2Engine.DirName(ctx.Dir), ctx.ClassIdx,
-				eng.Periods, eng.MaxGroup, Xy6Common.ModeText(mode), mode));
+				eng.Periods, eng.MaxGroup, Xy6Common.ModeText(mode), mode, qiMark));
 		}
 		catch
 		{
@@ -2151,9 +2158,10 @@ public sealed class Xy6WenbenTongwei : IXyFunc
 		}
 
 		sb.AppendLine(string.Format("{0},文本同位提取结果(输入框中,{1}组有效,{2}组提取):",
-			Xy56.Qi(ctx, end), groupCur, groupTiqu));
+			XyFal.TargetQiB(ctx.Rows, end), groupCur, groupTiqu));
 		sb.Append(body);
-		sb.AppendLine(Xy56.Qi(ctx, end) + "[FALS" + end.ToString("0000") + "]");
+		// 块头 = 目标期，FALS = 目标期位置（45840 的 %s 与 %04d 同源）
+		sb.AppendLine(XyFal.TargetQiB(ctx.Rows, end) + "[FALS" + XyFal.OfBase(end).ToString("0000") + "]");
 		sb.Append(Xy56.TongjiText(totalAcc, 49, 0, ctx.Year, Xy56.Kaichu(ctx, 0), true));
 		return sb.ToString();
 	}
@@ -2183,7 +2191,18 @@ public sealed class Xy6WenbenTongwei : IXyFunc
 				cur.Cls = cls;
 				cur.Mod = mod;
 				cur.Period = num;
-				if (ctx.Rows != null && num >= 0 && num < ctx.Rows.Count) cur.Drawn = Xy56.Drawn(ctx.Rows[num], cls, ctx.Dir);
+				// FALS 编号口径（见 XyFal）：= 该块写的目标期位置 = 基准行 + 1。
+				// 老结果文件（本次统一之前窗口4/6 写的）是「FALS = 基准行」，靠同一行的
+				// 期号文本区分：文本落在第 num 行 → 老口径；落在 num-1 行或（目标期还没开出、
+				// 查不到行）→ 新口径。判不出就按新口径（num - 1）。
+				int baseRow = XyFal.BaseOf(num);
+				int textRow = RowOfPeriodText(s, ctx.Rows);
+				if (textRow >= 0)
+				{
+					if (textRow == num) baseRow = num;        // 老口径
+					else if (textRow == num - 1) baseRow = num - 1;   // 新口径
+				}
+				if (ctx.Rows != null && baseRow >= 0 && baseRow < ctx.Rows.Count) cur.Drawn = Xy56.Drawn(ctx.Rows[baseRow], cls, ctx.Dir);
 				else cur.Drawn = new int[0];
 				list.Add(cur);
 				continue;
@@ -2210,9 +2229,24 @@ public sealed class Xy6WenbenTongwei : IXyFunc
 		return list;
 	}
 
-	private static int MatchName(string[] names, int mod, string t)
+	/// <summary>行里「YYYY年(第)NNN期」落在开奖表第几行；没有/查不到返回 -1。</summary>
+	private static int RowOfPeriodText(string s, List<XyVerify.Row> rows)
 	{
-		for (int v = 1; v <= mod; v++)
+		if (string.IsNullOrEmpty(s) || rows == null || rows.Count == 0) return -1;
+		System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(s, @"(\d{4})年第?(\d{1,3})期");
+		if (!m.Success) return -1;
+		int y, p;
+		if (!int.TryParse(m.Groups[1].Value, out y)) return -1;
+		if (!int.TryParse(m.Groups[2].Value, out p)) return -1;
+		for (int i = rows.Count - 1; i >= 0; i--)
+		{
+			if (rows[i] != null && rows[i].Year == y && rows[i].Period == p) return i;
+		}
+		return -1;
+	}
+
+	private static int MatchName(string[] names, int mod, string t)
+	{		for (int v = 1; v <= mod; v++)
 		{
 			string nm = names[v];
 			if (!string.IsNullOrEmpty(nm) && nm == t) return v;

@@ -1529,8 +1529,9 @@ internal static class XyFanganOps
 
 	/// <summary>
 	/// 方案输出里标的期次：电脑端标的是**被预测的那一期**——用 P 期的数据算，就标 P+1 期
-	/// （最新一期时标下一期的期号，即使还没开奖）。本版原来标的是输入期 P，与桌面整整差一期，
-	/// 逐行对比时全部错位。原始期次位置仍由 [FALSnnnn]（= pos）承载，读写不受影响。
+	/// （最新一期时标下一期的期号，即使还没开奖）。
+	/// 期数口径（2026-12-10 统一）：块头期号 = 目标期 = 基准 + 1，[FALS] 号 = 同一期的位置
+	/// （= 基准行 + 1，见 XyFal），两者永远同一期。
 	/// </summary>
 	private static string PredictPeriodText(List<XyVerify.Row> rows, int pos)
 	{

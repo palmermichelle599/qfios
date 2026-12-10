@@ -165,8 +165,9 @@ internal sealed class XyDcPeriod
 		if (rows == null || Pos <= 0 || Pos >= rows.Count) return;
 		XyVerify.Row row = rows[Pos];
 		if (row == null) return;
-		QiText = row.Year.ToString(CultureInfo.InvariantCulture) + "年第"
-			+ row.Period.ToString("000", CultureInfo.InvariantCulture) + "期";
+		// 期数口径（2026-12-10 统一）：Pos 是基准行（列里要判 ★☆ 的那一期），
+		// 而这一块写出去的期号是**目标期**（基准 + 1），见 ShowPeriod 的 [FALS]。
+		QiText = XyFal.TargetQiB(rows, Pos);
 		Drawn = Xy56.Drawn(row, ClassIdx, Dir);
 	}
 }
@@ -615,7 +616,8 @@ internal sealed class XyDataCenter
 		XyDcPeriod p = _rows[index];
 		StringBuilder sb = new StringBuilder();
 		sb.Append(QiOf(p)).Append(",数据中心第").Append((index + 1).ToString(CultureInfo.InvariantCulture))
-			.Append("组数据:[FALS").Append(p.Pos.ToString("0000", CultureInfo.InvariantCulture)).Append(']').Append('\n');
+			// FALS = 目标期位置（= 基准行 p.Pos + 1），与前面那期号同一期（XyFal）
+			.Append("组数据:[FALS").Append(XyFal.OfBase(p.Pos).ToString("0000", CultureInfo.InvariantCulture)).Append(']').Append('\n');
 		string block = DataBlock(p);
 		if (block.Length > 0) sb.Append(block).Append('\n');
 		return sb.ToString();

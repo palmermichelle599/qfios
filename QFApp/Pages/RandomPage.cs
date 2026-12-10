@@ -74,7 +74,7 @@ public class RandomPage : ContentPage
 		for (int i = 0; i < 3; i++) r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r1.Add(F("平码球序", PickList.Attach(this, _sort, "平码球序")), 0, 0);
 		r1.Add(F("计算方向", PickList.Attach(this, _dir, "计算方向")), 1, 0);
-		r1.Add(F("期次", PickList.Attach(this, _period, "期次")), 2, 0);
+		r1.Add(F("期次(目标期)", PickList.Attach(this, _period, "期次(目标期)")), 2, 0);
 		root.Children.Add(r1);
 		_formRow = r1;
 
@@ -285,6 +285,22 @@ public class RandomPage : ContentPage
 			for (int i = from; i < rows.Count; i++)
 			{
 				_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
+			}
+			// 期数口径（2026-12-10 统一）：末尾补「最新开出的下一期」并默认选中，
+			// 框里显示目标期、内部基准 = 它 - 1（随机公式与期号无关，但口径要和别的窗口一致）。
+			if (_period.Items.Count > 0)
+			{
+				string lastP = _period.Items[_period.Items.Count - 1];
+				System.Text.RegularExpressions.Match mm =
+					System.Text.RegularExpressions.Regex.Match(lastP, "(\\d+)(?!.*\\d)");
+				int lastNo;
+				if (mm.Success && int.TryParse(mm.Value, out lastNo))
+				{
+					string nextP = lastP.Substring(0, mm.Index)
+						+ (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0')
+						+ lastP.Substring(mm.Index + mm.Length);
+					if (!_period.Items.Contains(nextP)) _period.Items.Add(nextP);
+				}
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}

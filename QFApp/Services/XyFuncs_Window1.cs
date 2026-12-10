@@ -287,6 +287,16 @@ internal sealed class W1P
 		sb.Append(" [模").Append(mod.ToString("00")).Append("]");
 		if (UseNumber) sb.Append("(有附加数值) ");
 		else sb.Append("(无附加数值,默认").Append((Number % (mod <= 0 ? 49 : mod)).ToString("00")).Append(") ");
+		// 期数口径（用户 2026-12-10 统一口径）：这一行必须写清「基准期 / 目标期」两期。
+		// 源码 32361-32364 在方案模式下也只写 GetFmNianQiText([10]) 一期，这里按统一口径补全两期，
+		// 免得用户在结果里分不清「用的是哪一期数据 / 算的是哪一期」。
+		// 基准期 = Pos（已开出，只用一个）；目标期 = Pos + 1（要预测的那期）。
+		if (ctx != null && ctx.Rows != null && Pos >= 0 && Pos < ctx.Rows.Count)
+		{
+			XyVerify.Row r = ctx.Rows[Pos];
+			sb.Append(",基准").Append(r.Year).Append("年").Append(r.Period.ToString("000")).Append("期");
+			sb.Append("(已开出),目标").Append(XyFal.TargetQi(ctx.Rows, Pos));
+		}
 		return sb.ToString();
 	}
 
@@ -1940,7 +1950,9 @@ internal static class W1Run
 		}
 
 		// 汇总结果
-		string fal = (d.P.Pos + 1).ToString("0000");
+		// FALS 编号 = 目标期下标（= 基准行 + 1），与下面 yearQi 写的目标期严格同一期。
+		// 源码 37466：`查询结果如下[FALS%04d]` 与 37479 的 GetFmNianQiText(nPosScroll) 用同一个变量。
+		string fal = XyFal.OfBase(d.P.Pos).ToString("0000");
 		if (mode == DAI) sb.Append("区域查询结果如下[FALS").Append(fal).Append("]:\r\n");
 		else if (mode == M49) sb.Append("球模查询结果如下[FALS").Append(fal).Append("]:\r\n");
 		else sb.Append("查询结果如下[FALS").Append(fal).Append("]:\r\n");
@@ -2229,7 +2241,7 @@ internal static class W1BaiLi
 			else
 			{
 				sb.Append(d.NianQi(pos)).Append(XyClassValue.NameOf(shuXing))
-					.Append("挑一定位结果[FALS").Append((pos + 1).ToString("0000")).Append("]\r\n")
+					.Append("挑一定位结果[FALS").Append(XyFal.OfBase(pos).ToString("0000")).Append("]\r\n")
 					.Append(zh).Append("\r\n");
 			}
 		}
@@ -2254,7 +2266,7 @@ internal static class W1BaiLi
 			}
 		}
 		sb.Append(d.NianQi(pos)).Append("百里定位出码综合结果(模07到模13)[FALS")
-			.Append((pos + 1).ToString("0000")).Append("]:\r\n")
+			.Append(XyFal.OfBase(pos).ToString("0000")).Append("]:\r\n")
 			.Append(W1Kit.StatText(d, stand, 0, pos, false, false)).Append("\r\n");
 		return sb.ToString();
 	}
@@ -2914,7 +2926,7 @@ internal static class W1JiBieRun
 			sb.Append(formulaText.ToString());
 			if (total > 2000) sb.Append("……共 ").Append(total).Append(" 条公式，只列出前 2000 条\r\n");
 		}
-		string fal = (d.P.Pos + 1).ToString("0000");
+		string fal = XyFal.OfBase(d.P.Pos).ToString("0000");
 		sb.Append(d.NianQi(d.P.Pos)).Append(",级别挑选结果(").Append(total).Append("条):\r\n");
 		sb.Append(W1Kit.WagerText(d, d.P.Pos, d.P.Sort)).Append("\r\n");
 		if (d.P.Pos + 1 < d.Rows.Count) sb.Append(W1Kit.WagerText(d, d.P.Pos + 1, d.P.Sort)).Append("\r\n");

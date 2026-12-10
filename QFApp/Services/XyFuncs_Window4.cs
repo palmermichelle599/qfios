@@ -859,10 +859,15 @@ public static class XyWindow4Ops
 
 		string span = a > 0 ? a + "期" : "整个历史";
 		StringBuilder sb = new StringBuilder();
-		sb.Append(XyWindow4Core.FmText(ctx.Rows[end]))
-		  .Append(",近期统计结果(").Append(XyClassValue.NameOf(cls)).Append(',').Append(span).Append("):").Append(NL);
+		// 期数口径（2026-12-10 统一）：块头写**目标期**（= 基准 + 1，要预测的那一期），
+		// 括号里再标一句「基准 X 期」——统计只用已开出数据（BaseData.cpp 34647 的
+		// GetFmNianQiText(nPosEnd) 就是期次框里那期，即目标期）。
+		sb.Append(XyFal.TargetQi(ctx.Rows, end))
+		  .Append(",近期统计结果(").Append(XyClassValue.NameOf(cls)).Append(',').Append(span)
+		  .Append(",基准").Append(XyWindow4Core.FmText(ctx.Rows[end])).Append("):").Append(NL);
 		sb.Append(XyWindow4Core.TwoTermText(ctx, end));
-		sb.Append("[FALS").Append(end.ToString("0000")).Append(']').Append(NL);
+		// FALS = 目标期位置（= 基准行 + 1），与块头同一期
+		sb.Append("[FALS").Append(XyFal.OfBase(end).ToString("0000")).Append(']').Append(NL);
 		sb.Append(XyWindow4Core.TongjiText(field, mod, cur, true, cls));
 		return sb.ToString();
 	}
@@ -1110,7 +1115,7 @@ public static class XyWindow4Ops
 		StringBuilder sb = new StringBuilder();
 		if (typeCount > 1)
 		{
-			sb.Append(XyWindow4Core.FmText(end >= 0 ? ctx.Rows[end] : null))
+			sb.Append(end >= 0 ? XyFal.TargetQi(ctx.Rows, end) : "")
 			  .Append("号码统计的分属性结果:").Append(NL);
 			for (int c = 0; c < XyClassValue.Count; c++)
 			{
@@ -1122,10 +1127,12 @@ public static class XyWindow4Ops
 		}
 
 		int rowNo = end >= 0 ? end : 0;
-		sb.Append(XyWindow4Core.FmText(end >= 0 ? ctx.Rows[end] : null))
-		  .Append(",号码统计综合结果(").Append(dataTotal).Append("):").Append(NL);
+		sb.Append(end >= 0 ? XyFal.TargetQi(ctx.Rows, end) : "")
+		  .Append(",号码统计综合结果(").Append(dataTotal).Append(",基准")
+		  .Append(XyWindow4Core.FmText(end >= 0 ? ctx.Rows[end] : null)).Append("):").Append(NL);
 		sb.Append(end >= 0 ? XyWindow4Core.TwoTermText(ctx, end) : "");
-		sb.Append("[FALS").Append(rowNo.ToString("0000")).Append(']').Append(NL);
+		// FALS = 目标期位置（= 基准行 + 1）
+		sb.Append("[FALS").Append(XyFal.OfBase(rowNo).ToString("0000")).Append(']').Append(NL);
 		sb.Append(XyWindow4Core.TongjiText(resultField, showMod, null, true, showCls));
 		return sb.ToString();
 	}
@@ -1180,11 +1187,13 @@ public static class XyWindow4Ops
 
 		int rowNo = end >= 0 ? end : 0;
 		StringBuilder sb = new StringBuilder();
-		sb.Append(XyWindow4Core.FmText(end >= 0 ? ctx.Rows[end] : null))
+		sb.Append(end >= 0 ? XyFal.TargetQi(ctx.Rows, end) : "")
 		  .Append(',').Append(XyClassValue.NameOf(cls))
-		  .Append(",单属性号码统计结果(").Append(dataTotal).Append("):").Append(NL);
+		  .Append(",单属性号码统计结果(").Append(dataTotal).Append(",基准")
+		  .Append(XyWindow4Core.FmText(end >= 0 ? ctx.Rows[end] : null)).Append("):").Append(NL);
 		sb.Append(end >= 0 ? XyWindow4Core.TwoTermText(ctx, end) : "");
-		sb.Append("[FALS").Append(rowNo.ToString("0000")).Append(']').Append(NL);
+		// FALS = 目标期位置（= 基准行 + 1）
+		sb.Append("[FALS").Append(XyFal.OfBase(rowNo).ToString("0000")).Append(']').Append(NL);
 		sb.Append(XyWindow4Core.TongjiText(field, mod, null, true, cls));
 		return sb.ToString();
 	}

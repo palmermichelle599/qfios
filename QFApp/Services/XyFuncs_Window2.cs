@@ -436,11 +436,21 @@ internal static class XyW2Batch
 		//   球模  ：球模验证的条件:%s位置,验证%d期,%s方向.
 		//   定位  ：验证的条件:%s位置,验证%d期,%s方向,左界%d,右界%d.
 		sb.Append(mode == XyVerify.Mode.Qiumo ? "球模验证的条件:" : "验证的条件:")
-		  .Append(XyW2Engine.PeriodText(baseRow)).Append("位置,验证")
+		  .Append(XyW2Engine.PeriodText(baseRow)).Append("位置(基准,已开出),验证")
 		  .Append(totalTerms).Append("期,").Append(XyW2Engine.DirName(dir)).Append("方向");
 		if (mode == XyVerify.Mode.Dingwei)
 			sb.Append(",左界").Append(left).Append(",右界").Append(right);
-		sb.Append(".\n");
+		// 期数口径（2026-12-10 统一）：验证区间 = 基准期往前 totalTerms 期，全是已开期；
+		// 目标期 = 基准期 + 1（要预测的那一期），单独写出来。
+		if (rows != null && rows.Count > 0)
+		{
+			int startRow = Math.Max(0, end - totalTerms + 1);
+			sb.Append("；期数 ").Append(end - startRow + 1).Append("（")
+			  .Append(XyW2Engine.PeriodText(rows[startRow])).Append(" ~ ")
+			  .Append(XyW2Engine.PeriodText(rows[end])).Append("，均为已开期）")
+			  .Append("，目标期 ").Append(XyFal.TargetQiB(rows, end));
+		}
+		sb.Append("。\n");
 		sb.Append('\n');
 
 		if (rows == null || rows.Count == 0)

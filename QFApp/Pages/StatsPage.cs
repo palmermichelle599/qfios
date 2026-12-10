@@ -110,7 +110,7 @@ public class StatsPage : ContentPage
 		r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		r1.Add(F("计算方向", _dir), 0, 0);
-		r1.Add(F("期次", _period), 1, 0);
+		r1.Add(F("期次(目标期)", _period), 1, 0);
 		r1.Add(Cb("强制号码", _force), 2, 0);
 		formBody.Children.Add(r1);
 
@@ -361,12 +361,27 @@ public class StatsPage : ContentPage
 		List<Draw> rows = DrawStore.Rows;
 		if (rows.Count > 0)
 		{
-			// 源码窗口4 IninCtrl4 6140-6148：期次 = g_nTxRecordTotal - 1（最新记录），
-			// 范围 [min(total-1,100), total-1]，没有「下一期」这一项。
+			// 期数口径（2026-12-10 统一）：期次框显示**目标期**（= 最新开出 + 1，默认选它），
+			// 内部基准 = 目标期 - 1，统计只用已开出数据。原来只列到最新开出一期，
+			// 和窗口1/2/3/5/6 的「末尾多一项下一期」不一致，这里补齐。
 			int from = Math.Max(0, rows.Count - 60);
 			for (int i = from; i < rows.Count; i++)
 			{
 				_period.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
+			}
+			if (_period.Items.Count > 0)
+			{
+				string lastP = _period.Items[_period.Items.Count - 1];
+				System.Text.RegularExpressions.Match mm =
+					System.Text.RegularExpressions.Regex.Match(lastP, "(\\d+)(?!.*\\d)");
+				int lastNo;
+				if (mm.Success && int.TryParse(mm.Value, out lastNo))
+				{
+					string nextP = lastP.Substring(0, mm.Index)
+						+ (lastNo + 1).ToString().PadLeft(mm.Value.Length, '0')
+						+ lastP.Substring(mm.Index + mm.Length);
+					if (!_period.Items.Contains(nextP)) _period.Items.Add(nextP);
+				}
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
