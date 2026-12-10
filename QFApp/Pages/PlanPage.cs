@@ -85,6 +85,8 @@ public class PlanPage : ContentPage
 	// 正在按选中的步骤回填「设计」页：这期间 Entry/Picker 的 TextChanged、SelectedIndexChanged
 	// 一律不写回步骤（否则选中 B 会把 A 的数字参数写进 B —— 真机上「选中查询窗口设置却显示 260/269」就是这么来的）
 	private bool _designBinding;
+	// 「新步骤选择」区当前装着哪一步的参数（只有「返回设置」会设它；点其它步骤不会改）
+	private int _designStep = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
 	private readonly Entry _opTerms = new Entry { Text = "100", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
@@ -1010,12 +1012,27 @@ public class PlanPage : ContentPage
 		_dAct.SelectedIndex = 0;
 	}
 
+	/// <summary>
+	/// 点中某一步：按逍遥 GUI 实测（截图证据），**只选中高亮**——
+	/// 左下「新步骤选择」区内容完全不变、不跳页、不写方案、不改树。
+	/// 要把这一步的参数带回设计区，必须走右键菜单「返回设置」。
+	/// </summary>
 	private void SelectStep(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
-		FanFile.Step st = _current.Steps[index];
+		_sel = index;
+		HighlightFlow(index);
+	}
 
-		// ① 先把这一步骤自己的值读出来（帮助文档：数字参数1/2、提取约定都属于「这个步骤」）
+	/// <summary>
+	/// 「返回设置」：按逍遥 GUI 实测，**只把该步参数回填到左下「新步骤选择」区**
+	/// （类型/步骤/数字参数1、2/结果提取/上交方式/文本参数），不 Push 窗口、不写方案、不改树。
+	/// 回填期间用 _designBinding 屏蔽控件事件，绝不写回任何步骤。
+	/// </summary>
+	private void BindDesignFromStep(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[index];
 		int p1 = st.Params.Length > 0 ? st.Params[0] : 0;
 		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
 		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
@@ -1025,14 +1042,12 @@ public class PlanPage : ContentPage
 		string text = "";
 		try { text = QFApp.Services.FanParamEdit.GetText(_current, st); } catch { }
 
-		_sel = index;
-		// ② 回填设计页：这期间所有控件事件都不许写回步骤（否则会把上一步的 260/269 写进这一步）
+		_designStep = index;
 		_designBinding = true;
 		try
 		{
 			BuildDesign();
-			SwitchTab(1);
-
+			SwitchTab(1);   // 设计区就在本页「设计」页签，切页签不算跳页
 			for (int i = 0; i < _dType.Items.Count; i++)
 			{
 				string s = _dType.Items[i] ?? "";
@@ -1055,7 +1070,7 @@ public class PlanPage : ContentPage
 		{
 			_designBinding = false;
 		}
-		HighlightFlow(index);
+		Toast("已把第 " + (index + 1) + " 步的参数带回「新步骤选择」区");
 	}
 
 	/// <summary>
@@ -1183,19 +1198,30 @@ public class PlanPage : ContentPage
 		ShowStepMenuPopup(idx, line);
 	}
 
+	/// <summary>
+	/// 设计区控件变化时**不再实时写方案**（逍遥 GUI 实测：左下「新步骤选择」区的值只有在
+	/// 「修改同类步骤」/「保存修改」这类明确动作时才落到某一步上）。
+	/// 真正的写入统一走 ApplyDesignTo(index)。
+	/// </summary>
 	private void ApplyDesign()
 	{
-		// 回填设计页期间（SelectStep 里改 Entry/Picker）绝不动方案：字段只属于当前 _sel，且值来自那一步自己
-		if (_designBinding) return;
-		if (_current == null || _sel < 0 || _sel >= _current.Steps.Count) return;
-		FanFile.Step st = _current.Steps[_sel];
+	}
 
+	/// <summary>
+	/// 把「新步骤选择」区当前的取值写到**指定的那一步**（只有保存/修改同类步骤会调用）。
+	/// 只动 index 这一条：动作码、数字参数1/2、结果提取、上交方式、文本参数。
+	/// </summary>
+	private void ApplyDesignTo(int index)
+	{
+		if (_designBinding) return;
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		FanFile.Step st = _current.Steps[index];
 		if (_dAct.SelectedIndex >= 0)
 		{
 			string s = (_dAct.Items[_dAct.SelectedIndex] ?? "").Split(' ')[0];
 			int act;
 			// 动作码要同时改 100 字节结构和 Data（否则只改模型字段，Save() 出来的字节没变 → 落盘等于没改）
-			if (int.TryParse(s, out act)) _current.SetAct(_sel, act);
+			if (int.TryParse(s, out act)) _current.SetAct(index, act);
 		}
 		int v1, v2;
 		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1))
@@ -1206,12 +1232,23 @@ public class PlanPage : ContentPage
 				v1 = 100;
 				if ((_dNum1.Text ?? "").Trim() != "100") _dNum1.Text = "100";
 			}
-			_current.SetParam(_sel, 0, v1);
+			_current.SetParam(index, 0, v1);
 		}
-		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(_sel, 1, v2);
-		if (_dTiqu.SelectedIndex >= 0) _current.SetParam(_sel, 2, _dTiqu.SelectedIndex);
-		if (_dSubmit.SelectedIndex >= 0) _current.SetParam(_sel, 3, _dSubmit.SelectedIndex);
-		// 方案步骤不自动写回：只有用户点「保存修改」才落盘，避免程序改动原方案
+		if (int.TryParse((_dNum2.Text ?? "").Trim(), out v2)) _current.SetParam(index, 1, v2);
+		if (_dTiqu.SelectedIndex >= 0) _current.SetParam(index, 2, _dTiqu.SelectedIndex);
+		if (_dSubmit.SelectedIndex >= 0) _current.SetParam(index, 3, _dSubmit.SelectedIndex);
+		// 文本参数（目录/路径）改动也一起写回 .fan
+		try
+		{
+			string now = _dText.Text ?? "";
+			if (!string.Equals(now, _dTextLoaded, StringComparison.Ordinal))
+			{
+				if (QFApp.Services.FanParamEdit.SetText(_current, st, now)) _dTextLoaded = now;
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private void SaveStep()
@@ -1221,30 +1258,21 @@ public class PlanPage : ContentPage
 			_ = DisplayAlert("提示", "先加载一个方案。", "好");
 			return;
 		}
+		// 保存的目标步骤 = 「返回设置」带回设计区的那一步；没有就退回当前选中的一步
+		int target = _designStep >= 0 ? _designStep : _sel;
+		if (target < 0 || target >= _current.Steps.Count)
+		{
+			Toast("先点某一步的「返回设置」把参数带回设计区，再改");
+			return;
+		}
 		try
 		{
-			// 文本参数（目录/路径）改动也一起写回 .fan
-			try
-			{
-				if (_sel >= 0 && _sel < _current.Steps.Count)
-				{
-					string now = _dText.Text ?? "";
-					if (!string.Equals(now, _dTextLoaded, StringComparison.Ordinal))
-					{
-						if (QFApp.Services.FanParamEdit.SetText(_current, _current.Steps[_sel], now))
-							_dTextLoaded = now;
-					}
-				}
-			}
-			catch
-			{
-			}
+			ApplyDesignTo(target);   // 只写这一步
 			// 磁盘上的原字节才是要留的 .bak（内存里 _current.Data 已经被改过了）
 			byte[] oldData = null;
 			try { oldData = File.ReadAllBytes(_currentPath); } catch { }
-			int keepSel = _sel;
 			// 写完立刻重读方案 + 重建流程树：树上文字马上变成新参数（不再等下次加载）
-			WritePlanAndReload(oldData, _current.Save(), keepSel, "已保存 " + System.IO.Path.GetFileName(_currentPath));
+			WritePlanAndReload(oldData, _current.Save(), target, "已保存第 " + (target + 1) + " 步");
 		}
 		catch (Exception ex)
 		{
@@ -2069,50 +2097,39 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>
-	/// 「修改同类步骤」——按帮助文档 daeiaa2oee.htm：
-	///   「修改一个步骤的参数,或者把一个步骤换成同类型的其它步骤,就可以用到修改同类步骤操作.
-	///     修改同类步骤只适用于一个大类型中的步骤的修改和替换.比如,可以在公式查询类步骤之间修改,
-	///     也可以在分组功能类步骤之间修改.但不能把公式查询类步骤修改成分组功能类步骤.」
-	/// 所以「同类」= 同一个大类型（窗口号 Sub），同窗口里换动作也算同类；
-	/// 源值取「新步骤设置部分」（_dNum1/_dNum2/结果提取/上交方式），这正是文档里的操作流程
-	/// （先返回设置把该步骤的参数带回设置部分，改好，再右键「修改同类步骤」）。
-	/// 只改这些同类节点的对应字段，一次落盘 + 重载；成功只 toast。
+	/// 「修改同类步骤」——按逍遥 GUI 实测（截图证据）：
+	///   · 没有确认框；
+	///   · **只改右键点中的那一步**（名字叫「同类」，但并不批量）；
+	///   · 改完立即存盘 + 立即刷新树；
+	///   · 设计区（新步骤选择）的类型和这一步不同 → 结果区打印「步骤类型不同,不能修改」，树不变、不存盘。
+	/// 设计区里的 类型/步骤/数字参数1、2/结果提取/上交方式/文本参数 就是「新设置」，落到这一步上。
 	/// </summary>
 	private void ApplyToSameKind(int index)
 	{
 		if (_current == null || string.IsNullOrEmpty(_currentPath) || index < 0 || index >= _current.Steps.Count) return;
-		// 没先点「返回设置」就直接长按别的步骤：先把这一步的几个参数带回设计页，
-		// 保证「修改同类步骤」用的就是这一步的设置（文档：参数/提取约定和要返回设置的步骤一致）
-		if (_sel != index) SelectStep(index);
-		FanFile.Step cur = _current.Steps[index];
-		int sub = cur.Sub;
-		int h1 = 0, h2 = 0;
-		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
-		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
-		// 历史分析期数（窗口1 动作37）：上限 100 期，超过夹到 100 并回显
-		if (sub == 1 && cur.Act == 37 && h1 > 100)
+		FanFile.Step target = _current.Steps[index];
+
+		// 设计区当前选中的「步骤类型」（大类型 = 窗口号）
+		int designWindow = -1;
+		if (_dType.SelectedIndex >= 0 && _dType.SelectedIndex < _dType.Items.Count)
 		{
-			h1 = 100;
-			if ((_dNum1.Text ?? "").Trim() != "100") _dNum1.Text = "100";
+			int win;
+			if (int.TryParse((_dType.Items[_dType.SelectedIndex] ?? "").Split(' ')[0], out win)) designWindow = win;
 		}
-		int rm = _dTiqu.SelectedIndex < 0 ? 0 : _dTiqu.SelectedIndex;
-		int rs = _dSubmit.SelectedIndex < 0 ? 0 : _dSubmit.SelectedIndex;
-		int n = 0;
-		for (int i = 0; i < _current.Steps.Count; i++)
+		if (designWindow != target.Sub)
 		{
-			FanFile.Step s = _current.Steps[i];
-			if (s.Sub != sub) continue;   // 同类 = 同一个大类型（窗口）
-			_current.SetParam(i, 0, h1);
-			_current.SetParam(i, 1, h2);
-			_current.SetParam(i, 2, rm);
-			_current.SetParam(i, 3, rs);
-			n++;
+			// 逍遥：结果框打印「步骤类型不同,不能修改」，树不变、不存盘
+			_result.Text = "步骤类型不同,不能修改";
+			Toast("步骤类型不同,不能修改");
+			return;
 		}
+
 		byte[] oldData = null;
 		try { oldData = File.ReadAllBytes(_currentPath); } catch { }
-		// 批量改的是内存里所有同类结点，这里只落盘一次，然后重载让流程树立刻显示新值；
-		// 留在当前页签（不跳到设计页），用户抬头就能在流程树里看到改后的文字
-		WritePlanAndReload(oldData, _current.Save(), -1, "已改 " + n + " 个同类步骤并保存");
+		ApplyDesignTo(index);          // 只写这一条步骤
+		_designStep = index;           // 设计区现在对应这一步
+		// 一次落盘 + 重载树；静默 toast，不弹确认框
+		WritePlanAndReload(oldData, _current.Save(), index, "已修改第 " + (index + 1) + " 步");
 	}
 
 	private void PasteAfter(int index)
@@ -2395,6 +2412,7 @@ public class PlanPage : ContentPage
 			_treeLineNodes.Clear();
 			_treeSelectedLine = -1;
 			_sel = -1;
+			_designStep = -1;   // 换方案后设计区不再对应旧方案的任何一步
 
 			// 先逐步骤校验一遍（照源码 JudgeValidBuzou*）：流程表、信息页、详细设置共用这份结果。
 			// 无效 = ✗ 红字；有规则没实现/无法判定 = ? 棕字「未校验」，绝不静默当有效。
@@ -2863,7 +2881,8 @@ public class PlanPage : ContentPage
 				ShowStepDetail(index);
 				break;
 			case "返回设置":
-				_ = GoWindowForStep(index);
+				// 逍遥实测：只把该步参数回填到左下「新步骤选择」区；不跳页、不弹窗口、不写方案、不改树
+				BindDesignFromStep(index);
 				break;
 			case "添加子步骤":
 				AddChildStep();
