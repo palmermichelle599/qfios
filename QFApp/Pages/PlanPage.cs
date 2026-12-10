@@ -59,6 +59,8 @@ public class PlanPage : ContentPage
 	private string _dTextLoaded = "";
 	private readonly Picker _dSubmit = new Picker { Title = "上交方式" };
 	private string[] _makeNames = new string[0];
+	// 「步骤」下拉里每一项对应的动作码（和文本并行存，避免从「13 幸运妹妹同位(...)」这种带长参数的名字里解析）
+	private readonly List<int> _actCodes = new List<int>();
 	private byte[] _copiedStep;
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
 	// 流程树整块渲染：所有行拼成一个等宽文本块（FormattedString 分段只为按行上色），
@@ -184,6 +186,8 @@ public class PlanPage : ContentPage
 	private Grid _headerBar;
 	// 页头里的「▶ 运算」入口：把运算区作为独立页 PlanRunPage 打开
 	private Button _opsEntryBtn;
+	// 页头最左的「‹ 返回」（只在 PlanRunPage 显示）：PopAsync 回管理页
+	private Button _runBackBtn;
 	// 「更多功能」下拉的最近一次状态（成功/失败/进行中，明确反馈，不让人点了没反应）
 	private Label _moreStatus;
 	// 更多功能里「目录连算/新目录连算」用的提取方式（0 = 不提取，1..13 同 XyFanNames.ResultMakeName）
@@ -319,8 +323,29 @@ public class PlanPage : ContentPage
 		if (!string.IsNullOrEmpty(path)) LoadPlan(path);
 		if (_tabBar != null) _tabBar.IsVisible = false;
 		if (_opsEntryBtn != null) _opsEntryBtn.IsVisible = false;
+		if (_runBackBtn != null) _runBackBtn.IsVisible = true;   // 顶部最左「‹ 返回」
 		SwitchTab(3);
 		UpdateRunButton();
+	}
+
+	/// <summary>当前导航栈的类型名序列（真机贴在 PlanRunPage 底部，也写 Debug 日志）。</summary>
+	protected string NavStackText()
+	{
+		try
+		{
+			if (Navigation == null || Navigation.NavigationStack == null) return "(Navigation 为 null)";
+			System.Text.StringBuilder sb = new System.Text.StringBuilder();
+			foreach (Page p in Navigation.NavigationStack)
+			{
+				if (sb.Length > 0) sb.Append(" → ");
+				sb.Append(p != null ? p.GetType().Name : "null");
+			}
+			return sb.ToString();
+		}
+		catch (Exception ex)
+		{
+			return "(读栈失败：" + ex.Message + ")";
+		}
 	}
 
 	/// <summary>
@@ -470,12 +495,14 @@ public class PlanPage : ContentPage
 		root.Children.Add(tabBar);
 
 		// 管理：面包屑 + 图标 + 右侧「▶ 开始/⏹ 停止」（固定在页头，不随页面滚动）
+		// 第 0 列是「‹ 返回」：只在运算独立页（PlanRunPage）显示，点一下 PopAsync 回管理页
 		Grid crumbBar = new Grid
 		{
-			Padding = new Thickness(12, 6, 12, 4),
+			Padding = new Thickness(8, 6, 12, 4),
 			BackgroundColor = PageColor,
 			ColumnDefinitions =
 			{
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Star },
 				new ColumnDefinition { Width = GridLength.Auto },
@@ -485,19 +512,37 @@ public class PlanPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Auto }
 			}
 		};
+		// 「‹ 返回」：44×44 点击区，顶部最左
+		_runBackBtn = new Button
+		{
+			Text = "‹",
+			FontSize = 30,
+			WidthRequest = 44,
+			HeightRequest = 44,
+			Padding = new Thickness(0),
+			CornerRadius = 10,
+			BackgroundColor = Colors.Transparent,
+			TextColor = Color.FromArgb("#1E4FD8"),
+			IsVisible = false
+		};
+		_runBackBtn.Clicked += async delegate
+		{
+			try { await Navigation.PopAsync(); } catch { }
+		};
+		crumbBar.Add(_runBackBtn, 0, 0);
 		Button upBtn = new Button { Text = "↑", FontSize = 16, WidthRequest = 36, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		upBtn.Clicked += delegate { GoUp(); };
-		crumbBar.Add(upBtn, 0, 0);
-		crumbBar.Add(_crumb, 1, 0);
+		crumbBar.Add(upBtn, 1, 0);
+		crumbBar.Add(_crumb, 2, 0);
 		Button addDir = new Button { Text = "📁+", FontSize = 12, WidthRequest = 44, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		addDir.Clicked += delegate { _ = NewFolderAsync(); };
-		crumbBar.Add(addDir, 2, 0);
+		crumbBar.Add(addDir, 3, 0);
 		Button addFile = new Button { Text = "📄+", FontSize = 12, WidthRequest = 44, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		addFile.Clicked += delegate { _ = AddFileAsync(); };
-		crumbBar.Add(addFile, 3, 0);
+		crumbBar.Add(addFile, 4, 0);
 		Button refresh = new Button { Text = "⟳", FontSize = 14, WidthRequest = 40, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		refresh.Clicked += delegate { LoadList(); };
-		crumbBar.Add(refresh, 4, 0);
+		crumbBar.Add(refresh, 5, 0);
 		// 「▶ 运算」：进独立页 PlanRunPage（原来它是第 4 个页签，右滑会直接把整页弹回主页）
 		_opsEntryBtn = new Button
 		{
@@ -511,7 +556,7 @@ public class PlanPage : ContentPage
 			TextColor = Color.FromArgb("#1E4FD8")
 		};
 		_opsEntryBtn.Clicked += delegate { _ = OpenRunPageAsync(); };
-		crumbBar.Add(_opsEntryBtn, 5, 0);
+		crumbBar.Add(_opsEntryBtn, 6, 0);
 		// 开始/停止：空闲蓝「▶ 开始」，计算中红「⏹ 停止」，位置固定、计算中也能点
 		_runBtn = new Button
 		{
@@ -525,7 +570,7 @@ public class PlanPage : ContentPage
 			TextColor = Colors.White
 		};
 		_runBtn.Clicked += delegate { ToggleRun(); };
-		crumbBar.Add(_runBtn, 6, 0);
+		crumbBar.Add(_runBtn, 7, 0);
 		_headerBar = crumbBar;
 
 		// 方案列表
@@ -1411,6 +1456,7 @@ public class PlanPage : ContentPage
 	private void FillActs()
 	{
 		_dAct.Items.Clear();
+		_actCodes.Clear();
 		if (_dType.SelectedIndex < 0) return;
 		string first = (_dType.Items[_dType.SelectedIndex] ?? "").Split(' ')[0];
 		int sub;
@@ -1420,16 +1466,28 @@ public class PlanPage : ContentPage
 			// 基本操作类：动作码单独存在 FanNames.BasicOps 里（原来只查 Actions，列表是空的）
 			List<KeyValuePair<int, string>> ops = new List<KeyValuePair<int, string>>(FanNames.BasicOps);
 			ops.Sort(delegate (KeyValuePair<int, string> a, KeyValuePair<int, string> b) { return a.Key.CompareTo(b.Key); });
-			foreach (KeyValuePair<int, string> kv in ops) _dAct.Items.Add(kv.Key + " " + kv.Value);
+			foreach (KeyValuePair<int, string> kv in ops)
+			{
+				_dAct.Items.Add(kv.Key + " " + kv.Value);
+				_actCodes.Add(kv.Key);
+			}
 		}
 		else
 		{
 			foreach (KeyValuePair<int, string> kv in FanNames.Actions)
 			{
-				if (kv.Key / 1000 == sub) _dAct.Items.Add((kv.Key % 1000) + " " + TmplPreview(kv.Value));
+				if (kv.Key / 1000 == sub)
+				{
+					_dAct.Items.Add((kv.Key % 1000) + " " + TmplPreview(kv.Value));
+					_actCodes.Add(kv.Key % 1000);
+				}
 			}
 		}
-		if (_dAct.Items.Count == 0) _dAct.Items.Add("0 （无动作）");
+		if (_dAct.Items.Count == 0)
+		{
+			_dAct.Items.Add("0 （无动作）");
+			_actCodes.Add(0);
+		}
 		_dAct.SelectedIndex = 0;
 	}
 
@@ -1489,10 +1547,10 @@ public class PlanPage : ContentPage
 				if (s.StartsWith(st.Sub + " ")) { _dType.SelectedIndex = i; break; }
 			}
 			FillActs();
-			for (int i = 0; i < _dAct.Items.Count; i++)
+			// 用动作码列表定位（动作名里可能带长参数/空格，靠文本前缀匹配不可靠）
+			for (int i = 0; i < _actCodes.Count; i++)
 			{
-				string s = _dAct.Items[i] ?? "";
-				if (s.StartsWith(st.Act + " ")) { _dAct.SelectedIndex = i; break; }
+				if (_actCodes[i] == st.Act) { _dAct.SelectedIndex = i; break; }
 			}
 			_dNum1.Text = p1.ToString();
 			_dNum2.Text = p2.ToString();
@@ -1962,33 +2020,15 @@ public class PlanPage : ContentPage
 				VerticalTextAlignment = TextAlignment.Center
 			});
 			TapGestureRecognizer tap = new TapGestureRecognizer();
+			int capturedOpIndex = index;
 			tap.Tapped += delegate
 			{
-				HideStepMenuPopup();
-				switch (item)
-				{
-					case "返回设置（去设计页回填）":
-						// 运算页没有设计区：切到「设计」页签 + 回填这一步 + 高亮 + 滚到可见（不写盘、不改树）
-						SelectStep(index);          // 内含回填（_designBinding 守卫）+ 高亮 + 必要时切设计页签
-						ScrollDesignTreeToLine(index);
-						Toast("已把第 " + (index + 1) + " 步的参数带回设计页");
-						break;
-					case "详细设置":
-						ShowStepDetail(index);
-						break;
-					case "添加子步骤":
-						AddChildStep();
-						break;
-					case "粘贴后步骤":
-						PasteAfter(index);
-						break;
-					case "删除步骤":
-						DeleteStep(index);
-						break;
-					case "修改同类步骤（请到设计页）":
-						Toast("修改同类步骤请到「设计」页：先返回设置，再长按这一步选「修改同类步骤」");
-						break;
-				}
+				// 同上：先关浮层再执行会把当前行从视图树摘掉，统一排到下一帧
+				string act2 = item;
+				if (Dispatcher != null)
+					Dispatcher.Dispatch(delegate { OnOpStepMenuItem(capturedOpIndex, act2); });
+				else
+					OnOpStepMenuItem(capturedOpIndex, act2);
 			};
 			row.GestureRecognizers.Add(tap);
 			_menuList.Children.Add(row);
@@ -2090,12 +2130,10 @@ public class PlanPage : ContentPage
 		if (_designBinding) return;
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[index];
-		if (_dAct.SelectedIndex >= 0)
+		if (_dAct.SelectedIndex >= 0 && _dAct.SelectedIndex < _actCodes.Count)
 		{
-			string s = (_dAct.Items[_dAct.SelectedIndex] ?? "").Split(' ')[0];
-			int act;
-			// 动作码要同时改 100 字节结构和 Data（否则只改模型字段，Save() 出来的字节没变 → 落盘等于没改）
-			if (int.TryParse(s, out act)) _current.SetAct(index, act);
+			// 动作码直接取并行列表（不解析文本：动作名里可能带长参数/空格）
+			_current.SetAct(index, _actCodes[_dAct.SelectedIndex]);
 		}
 		int v1, v2;
 		if (int.TryParse((_dNum1.Text ?? "").Trim(), out v1))
@@ -2132,26 +2170,47 @@ public class PlanPage : ContentPage
 			_ = DisplayAlert("提示", "先加载一个方案。", "好");
 			return;
 		}
-		// 保存的目标步骤 = 「返回设置」带回设计区的那一步；没有就退回当前选中的一步
-		int target = _designStep >= 0 ? _designStep : _sel;
+		// 保存目标 = **当前高亮选中的那一步**（用户就是在这一步上改的）；
+		// 没有选中（_sel<0）才退回「返回设置」带回设计区的那一步。
+		int target = _sel >= 0 ? _sel : _designStep;
 		if (target < 0 || target >= _current.Steps.Count)
 		{
-			Toast("先点某一步的「返回设置」把参数带回设计区，再改");
+			_ = DisplayAlert("提示", "请先点选一个步骤（点树上的某一行，或长按「返回设置」），再点保存。", "好");
 			return;
 		}
 		try
 		{
-			ApplyDesignTo(target);   // 只写这一步
 			// 磁盘上的原字节才是要留的 .bak（内存里 _current.Data 已经被改过了）
 			byte[] oldData = null;
 			try { oldData = File.ReadAllBytes(_currentPath); } catch { }
+			if (_designBinding) _designBinding = false;   // 防止守卫残留把写入挡掉
+			ApplyDesignTo(target);   // 只写这一步
+			byte[] newData = _current.Save();
+			if (oldData != null && !FanFile.Differs(oldData, newData))
+			{
+				// 值没变：也要给反馈，不能“点了没反应”
+				Toast("第 " + (target + 1) + " 步没有需要保存的修改");
+				return;
+			}
+			// 写盘后必须让解析缓存失效：同一秒内 mtime 可能没变，否则重载会拿旧树
+			InvalidatePlanCache();
 			// 写完立刻重读方案 + 重建流程树：树上文字马上变成新参数（不再等下次加载）
-			WritePlanAndReload(oldData, _current.Save(), target, "已保存第 " + (target + 1) + " 步");
+			WritePlanAndReload(oldData, newData, target, "已保存第 " + (target + 1) + " 步");
 		}
 		catch (Exception ex)
 		{
 			_ = DisplayAlert("保存失败", ex.Message, "好");
 		}
+	}
+
+	/// <summary>清掉解析缓存（写盘/外部改动后必须调，否则同一秒内重载会复用旧树）。</summary>
+	private void InvalidatePlanCache()
+	{
+		_cachePath = null;
+		_cacheLen = 0;
+		_cacheTime = DateTime.MinValue;
+		_cacheFan = null;
+		_cacheScheme = null;
 	}
 
 	private void AddChildStep()
@@ -2176,11 +2235,7 @@ public class PlanPage : ContentPage
 			string s = (_dType.Items[_dType.SelectedIndex] ?? "").Split(' ')[0];
 			int.TryParse(s, out window);
 		}
-		if (_dAct.SelectedIndex >= 0)
-		{
-			string s = (_dAct.Items[_dAct.SelectedIndex] ?? "").Split(' ')[0];
-			int.TryParse(s, out act);
-		}
+		if (_dAct.SelectedIndex >= 0 && _dAct.SelectedIndex < _actCodes.Count) act = _actCodes[_dAct.SelectedIndex];
 		int.TryParse((_dNum1.Text ?? "").Trim(), out h1);
 		int.TryParse((_dNum2.Text ?? "").Trim(), out h2);
 		// 历史分析期数（窗口1 动作37）：界面上默认/上限都按 100 期
@@ -2968,7 +3023,17 @@ public class PlanPage : ContentPage
 	/// </summary>
 	private void ApplyToSameKind(int index)
 	{
-		if (_current == null || string.IsNullOrEmpty(_currentPath) || index < 0 || index >= _current.Steps.Count) return;
+		try { System.Diagnostics.Debug.WriteLine("[STEPMENU] 修改同类步骤 index=" + index + " sel=" + _sel + " designStep=" + _designStep); } catch { }
+		if (_current == null || string.IsNullOrEmpty(_currentPath))
+		{
+			Toast("先加载一个方案再修改");
+			return;
+		}
+		if (index < 0 || index >= _current.Steps.Count)
+		{
+			Toast("这一步无效（index=" + index + "），请重新长按选一次");
+			return;
+		}
 		FanFile.Step target = _current.Steps[index];
 
 		// 设计区当前选中的「步骤类型」（大类型 = 窗口号）
@@ -2982,16 +3047,33 @@ public class PlanPage : ContentPage
 		{
 			// 逍遥：结果框打印「步骤类型不同,不能修改」，树不变、不存盘
 			_result.Text = "步骤类型不同,不能修改";
-			Toast("步骤类型不同,不能修改");
+			Toast("步骤类型不同,不能修改（设计区=" + designWindow + "，这一步=" + target.Sub + "）");
 			return;
 		}
 
-		byte[] oldData = null;
-		try { oldData = File.ReadAllBytes(_currentPath); } catch { }
-		ApplyDesignTo(index);          // 只写这一条步骤
-		_designStep = index;           // 设计区现在对应这一步
-		// 一次落盘 + 重载树；静默 toast，不弹确认框
-		WritePlanAndReload(oldData, _current.Save(), index, "已修改第 " + (index + 1) + " 步");
+		try
+		{
+			byte[] oldData = null;
+			try { oldData = File.ReadAllBytes(_currentPath); } catch { }
+			_designBinding = false;        // 防止守卫残留把写入挡掉
+			ApplyDesignTo(index);          // 只写这一条步骤
+			_designStep = index;           // 设计区现在对应这一步
+			byte[] newData = _current.Save();
+			if (oldData != null && !FanFile.Differs(oldData, newData))
+			{
+				Toast("第 " + (index + 1) + " 步没有需要修改的值");
+				return;
+			}
+			InvalidatePlanCache();
+			// 一次落盘 + 重载树；静默 toast，不弹确认框
+			WritePlanAndReload(oldData, newData, index, "已修改第 " + (index + 1) + " 步");
+		}
+		catch (Exception ex)
+		{
+			// 绝不静默：失败必须有可见反馈
+			Toast("修改失败：" + ex.Message);
+			try { _result.Text = "修改失败：" + ex.Message; } catch { }
+		}
 	}
 
 	private void PasteAfter(int index)
@@ -3046,6 +3128,8 @@ public class PlanPage : ContentPage
 			_ = DisplayAlert("写入失败", ex.Message, "好");
 			return;
 		}
+		// 写盘后缓存必须失效：同一秒内 mtime 可能不变，否则重载会拿到旧树
+		InvalidatePlanCache();
 		LoadPlan(_currentPath);
 		if (selectIndex >= 0 && selectIndex < _current.Steps.Count) SelectStep(selectIndex);
 		if (!string.IsNullOrEmpty(okMsg)) Toast(okMsg);
@@ -3944,10 +4028,59 @@ public class PlanPage : ContentPage
 			if (enabled)
 			{
 				TapGestureRecognizer tap = new TapGestureRecognizer();
-				tap.Tapped += delegate { HideStepMenuPopup(); RunStepMenu(index, capturedItem); };
+				// 注意：不能在点击回调里先 HideStepMenuPopup（会把当前这一行从视图树摘掉，
+				// iOS 上后续代码可能不执行，表现为「点了没反应」）。排到下一帧再关浮层+执行。
+				int capturedIndex = index;
+				tap.Tapped += delegate
+				{
+					string item2 = capturedItem;
+					if (Dispatcher != null)
+						Dispatcher.Dispatch(delegate { HideStepMenuPopup(); RunStepMenu(capturedIndex, item2); });
+					else
+					{
+						HideStepMenuPopup();
+						RunStepMenu(capturedIndex, item2);
+					}
+				};
 				row.GestureRecognizers.Add(tap);
 			}
 			_menuList.Children.Add(row);
+		}
+	}
+
+	/// <summary>运算页长按菜单的执行（从手势回调里排到下一帧再执行，避免先关浮层把行摘掉）。</summary>
+	private void OnOpStepMenuItem(int index, string item)
+	{
+		try
+		{
+			HideStepMenuPopup();
+			switch (item)
+			{
+				case "返回设置（去设计页回填）":
+					SelectStep(index);
+					ScrollDesignTreeToLine(index);
+					Toast("已把第 " + (index + 1) + " 步的参数带回设计页");
+					break;
+				case "详细设置":
+					ShowStepDetail(index);
+					break;
+				case "添加子步骤":
+					AddChildStep();
+					break;
+				case "粘贴后步骤":
+					PasteAfter(index);
+					break;
+				case "删除步骤":
+					DeleteStep(index);
+					break;
+				case "修改同类步骤（请到设计页）":
+					Toast("修改同类步骤请到「设计」页：先返回设置，再长按这一步选「修改同类步骤」");
+					break;
+			}
+		}
+		catch (Exception ex)
+		{
+			Toast("操作失败：" + ex.Message);
 		}
 	}
 

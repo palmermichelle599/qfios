@@ -6,52 +6,160 @@ using Microsoft.Maui.Graphics;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 「方案运算」独立页：从管理页页头的「▶ 运算」PushAsync 进来。
+/// 「方案运算」独立页：由 PlanPage 顶部页头的「▶ 运算」按钮
+/// `Navigation.PushAsync(new PlanRunPage(_currentPath))` 打开。
 ///
-/// 导航栈因此是 主页 → PlanPage(管理) → PlanRunPage：
-///   右滑一次 → 回管理页；再右滑 → 回主页。全部交给系统手势，不需要拦
-///   InteractivePopGestureRecognizer、也不需要自定义 UIScreenEdgePanGestureRecognizer。
-///
-/// 内容完全复用 PlanPage 的运算区（树只读区 + 期次/连算N期/方向/同位/计算方案/详细内容
-/// + 页头「▶ 开始 / ⏹ 停止」+ 结果区），只通过 EnterRunMode() 把其它面板收起来，
-/// 没有第二份运算界面/计算逻辑。
+/// 返回行为改成**确定性**，不依赖系统手势层数：
+///   · OnAppearing 把系统 pop 手势 Enabled=false（右滑不可能弹回主页），OnDisappearing 恢复；
+///   · 自己挂 UIScreenEdgePanGestureRecognizer(Left)：右滑一次 = 一次 PopAsync（PlanRunPage → PlanPage）；
+///   · 顶部最左「‹ 返回」（44×44，画在 PlanPage 固定页头第 0 列）同样一次 PopAsync。
+/// 页面底部显示「栈: …」类型名序列，Debug 日志里也有 [NAV] 行。
 /// </summary>
 public class PlanRunPage : PlanPage
 {
+	private readonly Label _navStackLabel = new Label
+	{
+		FontSize = 10,
+		TextColor = Color.FromArgb("#8A97A5"),
+		LineBreakMode = LineBreakMode.WordWrap,
+		Margin = new Thickness(12, 2, 12, 6)
+	};
+
+#if IOS
+	private UIKit.UIScreenEdgePanGestureRecognizer _edge;
+#endif
+
 	public PlanRunPage(string path) : base()
 	{
 		Title = "方案运算 窗口7";
 		EnterRunMode(path);
 
-		// 左上「← 返回管理」＝ PopAsync（和右滑同一条路）
-		Button back = new Button
-		{
-			Text = "← 返回管理",
-			FontSize = 12,
-			HeightRequest = 32,
-			Padding = new Thickness(10, 0),
-			CornerRadius = 8,
-			BackgroundColor = Color.FromArgb("#EEF2F6"),
-			TextColor = Color.FromArgb("#1F2A36"),
-			HorizontalOptions = LayoutOptions.Start,
-			VerticalOptions = LayoutOptions.Start,
-			// 顶上是固定页头（方案组 + 开始/停止），按钮贴在它下面左上角，避免遮挡
-			Margin = new Thickness(10, 46, 0, 0)
-		};
-		back.Clicked += async delegate
-		{
-			try { await Navigation.PopAsync(); } catch { }
-		};
+		// 把「导航栈」小字贴在页面最底部（不影响操作区）
 		try
 		{
 			View old = Content;
-			Grid host = new Grid();
-			host.Add(old);
-			host.Add(back);
+			Grid host = new Grid
+			{
+				RowDefinitions =
+				{
+					new RowDefinition { Height = GridLength.Star },
+					new RowDefinition { Height = GridLength.Auto }
+				}
+			};
+			host.Add(old, 0, 0);
+			host.Add(_navStackLabel, 0, 1);
 			Content = host;
 		}
 		catch
 		{
 		}
 	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		EnsurePlanPageBelow();
+		LogNavStack();
+#if IOS
+		HookIosBackGesture();
+#endif
+	}
+
+	protected override void OnDisappearing()
+	{
+#if IOS
+		RestoreIosBackGesture();
+#endif
+		base.OnDisappearing();
+	}
+
+	/// <summary>如果栈里没有 PlanPage，就在本页下面补一层，保证右滑/返回落点是方案管理页。</summary>
+	private void EnsurePlanPageBelow()
+	{
+		try
+		{
+			if (Navigation == null || Navigation.NavigationStack == null) return;
+			foreach (Page p in Navigation.NavigationStack)
+			{
+				if (p is PlanPage && !ReferenceEquals(p, this)) return;   // 已在栈里
+			}
+			Navigation.InsertPageBefore(new PlanPage(), this);
+		}
+		catch
+		{
+		}
+	}
+
+	private void LogNavStack()
+	{
+		try
+		{
+			string text = "栈: " + NavStackText();
+			_navStackLabel.Text = text;
+			System.Diagnostics.Debug.WriteLine("[NAV] " + text);
+		}
+		catch
+		{
+		}
+	}
+
+#if IOS
+	/// <summary>禁用系统 pop 手势（右滑不可能直接弹回主页）。</summary>
+	private void HookIosBackGesture()
+	{
+		try
+		{
+			UIKit.UIViewController vc = Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController();
+			UIKit.UINavigationController nc = vc != null ? vc.NavigationController : null;
+			if (nc != null && nc.InteractivePopGestureRecognizer != null)
+				nc.InteractivePopGestureRecognizer.Enabled = false;
+			if (vc == null || vc.View == null) return;
+			if (_edge == null)
+			{
+				_edge = new UIKit.UIScreenEdgePanGestureRecognizer(OnEdgePan);
+				_edge.Edges = UIKit.UIRectEdge.Left;
+			}
+			if (_edge.View != vc.View) vc.View.AddGestureRecognizer(_edge);
+		}
+		catch
+		{
+		}
+	}
+
+	private void RestoreIosBackGesture()
+	{
+		try
+		{
+			UIKit.UIViewController vc = Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController();
+			UIKit.UINavigationController nc = vc != null ? vc.NavigationController : null;
+			if (nc != null && nc.InteractivePopGestureRecognizer != null)
+				nc.InteractivePopGestureRecognizer.Enabled = true;
+			if (_edge != null && _edge.View != null) _edge.View.RemoveGestureRecognizer(_edge);
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>运算页右滑：只弹一层（PlanRunPage → PlanPage）。</summary>
+	private void OnEdgePan(UIKit.UIScreenEdgePanGestureRecognizer gr)
+	{
+		try
+		{
+			if (gr == null || gr.State != UIKit.UIGestureRecognizerState.Ended) return;
+			CoreGraphics.CGPoint t = gr.TranslationInView(gr.View);
+			if (t.X > 60)
+			{
+				UIKit.UINavigationController nc = Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController()?.NavigationController;
+				if (nc != null && nc.ViewControllers != null && nc.ViewControllers.Length > 1)
+					nc.PopViewController(true);   // 明确只 pop 一层
+				else
+					_ = Navigation.PopAsync();
+			}
+		}
+		catch
+		{
+		}
+	}
+#endif
 }
