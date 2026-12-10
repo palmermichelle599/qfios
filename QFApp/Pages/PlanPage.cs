@@ -58,16 +58,21 @@ public class PlanPage : ContentPage
 	private string[] _makeNames = new string[0];
 	private byte[] _copiedStep;
 	private readonly VerticalStackLayout _flowList = new VerticalStackLayout { Spacing = 2 };
-	// 流程表每一行（点选后整行上蓝色，便于看出当前在改哪一步）
-	private readonly List<Border> _flowRows = new List<Border>();
-	private readonly List<Label> _flowRowLabels = new List<Label>();
-	private readonly List<bool> _flowRowInvalid = new List<bool>();
-	private readonly List<bool> _flowRowWarn = new List<bool>();
+	// 流程树整块渲染：所有行拼成一个等宽文本块（FormattedString 分段只为按行上色），
+	// 缩进 / │ / ├- / └- 全是字符，等宽字体 + NoWrap 下必然对齐，不会再被逐行 UI 的行距/换行搞乱。
+	// 点按/长按按「y ÷ 实测行高」算行号，再用 _treeLineNodes 映射回步骤（行 0 是根行「[-]-■方案名称」）。
+	private Label _treeBlock;                       // 整块文本（一行一个 Span）
+	private ScrollView _treeHScroll;                // 横向滚动（NoWrap 的长行）
+	private Grid _treeHost;                         // 选中高亮条 + 文本
+	private BoxView _treeSelBar;                    // 选中行的高亮条（叠在文字下面，不改文字颜色）
+	private readonly List<XyStepTree.Node> _treeLineNodes = new List<XyStepTree.Node>();  // 行号 → 节点（0 = 根行，null）
+	private int _treeSelectedLine = -1;
+	private const double TreeFontSize = 13;
+	private const double TreeLineHeightScale = 1.35;   // 行距倍数（真实行高布局后实测 = 整块高度 ÷ 行数）
 	// 每次 LoadPlan 时算一遍的逐步校验结果（流程表、信息页、详细设置共用）
 	private List<StepCheckResult> _stepChecks = new List<StepCheckResult>();
 	// 当前方案的步骤树（填动作名模板里的 %d/%s 时取 m_nWorkHelp1/2 和文本参数）
 	private XyFanScheme _tree;
-	private static readonly Color FlowSelBack = Color.FromArgb("#2F6BFF");
 	private static readonly Color WarnColor = Color.FromArgb("#B26A00");
 	// 流程树（方案文本窗口）：所有文本、层级、方框都由 XyStepTree（照 FanganXy.cpp /
 	// BaseData.cpp 逐条移植）算出来，这里只负责摆到界面上。
@@ -1016,20 +1021,129 @@ public class PlanPage : ContentPage
 		HighlightFlow(index);
 	}
 
-	/// <summary>流程表里把当前步骤整行上蓝色（无效步骤保持红字），方便一眼看出在改哪一步。</summary>
+	/// <summary>
+	/// 流程表里把当前步骤那一行上高亮条（无效步骤的文字本来就是红的，不动文字颜色）。
+	/// 传的是步骤下标（== XyStepTree.Node.Index），这里按 _treeLineNodes 找到块里的行号。
+	/// </summary>
 	private void HighlightFlow(int index)
 	{
-		for (int i = 0; i < _flowRows.Count; i++)
+		try
 		{
-			bool sel = i == index;
-			_flowRows[i].BackgroundColor = sel ? FlowSelBack : Colors.Transparent;
-			if (i < _flowRowLabels.Count)
+			for (int line = 1; line < _treeLineNodes.Count; line++)
 			{
-				bool invalid = i < _flowRowInvalid.Count && _flowRowInvalid[i];
-				bool warn = i < _flowRowWarn.Count && _flowRowWarn[i];
-				_flowRowLabels[i].TextColor = sel ? Colors.White : (invalid ? Colors.Red : (warn ? WarnColor : TitleColor));
+				XyStepTree.Node n = _treeLineNodes[line];
+				if (n != null && n.Index == index)
+				{
+					SetTreeSelection(line);
+					return;
+				}
 			}
 		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>树块的一行高度（布局完成后 = Label 高度 ÷ 行数；等宽 + NoWrap 每行等高）。</summary>
+	private double TreePitch()
+	{
+		try
+		{
+			int n = _treeLineNodes.Count;
+			if (_treeBlock == null || _treeBlock.Height <= 0 || n <= 0) return 0;
+			return _treeBlock.Height / n;
+		}
+		catch
+		{
+			return 0;
+		}
+	}
+
+	/// <summary>还没量到高度时的兜底行高（字体尺寸 × 行距倍数 × 约 1.2 倍字体的行高）。</summary>
+	private static double TreePitchFallback
+	{
+		get { return TreeFontSize * TreeLineHeightScale * 1.2; }
+	}
+
+	/// <summary>
+	/// 整块文本要的宽度：给 Label 一个「不小于实际宽度」的 WidthRequest，
+	/// 这样即使 ScrollView 把宽度约束住，WordWrap 也绝不会真的换行（一换行行号就对不上了）。
+	/// 半角算 1 格、全角（CJK/全角标点/全角Ｘ）算 2 格，一格约 0.62 em，再留 25% 余量。
+	/// </summary>
+	private static double EstimateTreeWidth(List<string> lines)
+	{
+		int maxCells = 0;
+		foreach (string s in lines)
+		{
+			if (string.IsNullOrEmpty(s)) continue;
+			int cells = 0;
+			foreach (char c in s) cells += c >= 0x2E80 ? 2 : 1;
+			if (cells > maxCells) maxCells = cells;
+		}
+		double w = (maxCells + 2) * TreeFontSize * 0.62 * 1.25;
+		if (w < 220) w = 220;
+		if (w > 8000) w = 8000;
+		return w;
+	}
+
+	/// <summary>点击/长按的 y（相对整块 Label 左上角）→ 行号；越界夹到首/末行，-1 表示无效。</summary>
+	private int TreeLineAtY(double y)
+	{
+		if (_treeLineNodes.Count == 0 || y < 0) return -1;
+		double pitch = TreePitch();
+		if (pitch <= 0) pitch = TreePitchFallback;
+		int line = (int)Math.Floor(y / pitch);
+		if (line < 0) line = 0;
+		if (line >= _treeLineNodes.Count) line = _treeLineNodes.Count - 1;
+		return line;
+	}
+
+	/// <summary>行号 → 步骤下标；根行（0）或越界返回 -1。</summary>
+	private int TreeStepIndex(int line)
+	{
+		if (line <= 0 || line >= _treeLineNodes.Count) return -1;
+		XyStepTree.Node n = _treeLineNodes[line];
+		return n != null ? n.Index : -1;
+	}
+
+	/// <summary>选中行：只挪高亮条（背景），不改文字。</summary>
+	private void SetTreeSelection(int line)
+	{
+		_treeSelectedLine = line;
+		try
+		{
+			if (_treeSelBar == null) return;
+			double pitch = TreePitch();
+			if (pitch <= 0) pitch = TreePitchFallback;
+			if (line < 0 || line >= _treeLineNodes.Count)
+			{
+				_treeSelBar.IsVisible = false;
+				return;
+			}
+			_treeSelBar.HeightRequest = pitch;
+			_treeSelBar.TranslationY = line * pitch;
+			_treeSelBar.IsVisible = true;
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>点一行：选中（高亮）+ 回填设计页（和以前点一行一样）。</summary>
+	private void OnTreeLineTapped(int line)
+	{
+		SetTreeSelection(line);
+		int idx = TreeStepIndex(line);
+		if (idx >= 0) SelectStep(idx);
+	}
+
+	/// <summary>长按一行：选中（高亮）+ 在这一行旁边弹出步骤菜单。</summary>
+	private void OnTreeLineLongPress(int line)
+	{
+		int idx = TreeStepIndex(line);
+		if (idx < 0) return;
+		SetTreeSelection(line);
+		ShowStepMenuPopup(idx, line);
 	}
 
 	private void ApplyDesign()
@@ -2197,12 +2311,10 @@ public class PlanPage : ContentPage
 			_flow.HorizontalTextAlignment = TextAlignment.Start;
 
 			_flowHasInvalid = false;
-			// 流程表：每行可点，点了就在「设计」页显示并改这一步骤
+			// 流程树：整块重画（点行号 → 设计页改这一步）
 			_flowList.Children.Clear();
-			_flowRows.Clear();
-			_flowRowLabels.Clear();
-			_flowRowInvalid.Clear();
-			_flowRowWarn.Clear();
+			_treeLineNodes.Clear();
+			_treeSelectedLine = -1;
 			_sel = -1;
 
 			// 先逐步骤校验一遍（照源码 JudgeValidBuzou*）：流程表、信息页、详细设置共用这份结果。
@@ -2255,25 +2367,110 @@ public class PlanPage : ContentPage
 				rootNode = make(tree.Root);
 			}
 			List<XyStepTree.Node> nodeRows = XyStepTree.Flatten(rootNode);
-			Dictionary<int, XyStepTree.Node> nodeOf = new Dictionary<int, XyStepTree.Node>();
-			foreach (XyStepTree.Node n in nodeRows) nodeOf[n.Index] = n;
-			// 纯文本版（_flow 标签 / 复制提示用；界面上那棵树逐行走 nodeOf）
-			// 根行也带方框前缀（[-]-■方案名称: …），和界面上那一行逐字符一致。
-			StringBuilder sb = new StringBuilder();
-			sb.Append(XyStepTree.RootPrefix).Append(XyStepTree.RootText(path, badSteps > 0)).Append('\n');
-			foreach (XyStepTree.Node n in nodeRows)
-				sb.Append(XyStepTree.Line(n)).Append('\n');
-			_flow.Text = sb.ToString();
 
-			string headText = XyStepTree.RootPrefix + XyStepTree.RootText(path, badSteps > 0);
-			_flowList.Children.Add(new Label
+			// 3) 整块文本：行 0 = 根行「[-]-■方案名称: …」，之后每行一个步骤（XyStepTree.Line）。
+			//    缩进 / │ / ├- / └- 全是字符，等宽字体下必然对齐（不再一行拼一个 Label/Grid）。
+			List<string> treeLines = new List<string>();
+			List<Color> treeColors = new List<Color>();
+			_treeLineNodes.Clear();
+			treeLines.Add(XyStepTree.RootPrefix + XyStepTree.RootText(path, badSteps > 0));
+			treeColors.Add(badSteps > 0 ? Colors.Red : TitleColor);
+			_treeLineNodes.Add(null);                     // 行 0 = 根行，没有可编辑的步骤
+			foreach (XyStepTree.Node n in nodeRows)
 			{
-				Text = headText,
-				FontSize = 14,
-				TextColor = badSteps > 0 ? Colors.Red : TitleColor,
-				FontAttributes = FontAttributes.Bold,
-				Margin = new Thickness(2, 0, 2, 2)
-			});
+				StepCheckResult cr = (n.Index >= 0 && n.Index < _stepChecks.Count) ? _stepChecks[n.Index] : null;
+				bool invalid = cr != null && cr.State == StepCheckState.Invalid;
+				bool warn = cr != null && cr.State == StepCheckState.Unchecked;
+				treeLines.Add(XyStepTree.Line(n));
+				treeColors.Add(invalid ? Colors.Red : (warn ? WarnColor : TitleColor));
+				_treeLineNodes.Add(n);
+			}
+			// 树结构读不出来（不是 .fan / 文件坏了）：退回平铺，至少还能看到每一步
+			if (nodeRows.Count == 0)
+			{
+				for (int i = 0; i < steps.Count; i++)
+				{
+					treeLines.Add("   " + steps[i].ClassName + "." + ActionText(i));
+					treeColors.Add(TitleColor);
+					_treeLineNodes.Add(null);
+				}
+			}
+			StringBuilder block = new StringBuilder();
+			for (int i = 0; i < treeLines.Count; i++)
+			{
+				if (i > 0) block.Append('\n');
+				block.Append(treeLines[i]);
+			}
+			_flow.Text = block.ToString();   // 纯文本版（复制提示/排错用）
+			FormattedString fstr = new FormattedString();
+			for (int i = 0; i < treeLines.Count; i++)
+			{
+				fstr.Spans.Add(new Span
+				{
+					Text = treeLines[i] + (i + 1 < treeLines.Count ? "\n" : ""),
+					TextColor = treeColors[i],
+					FontAttributes = i == 0 ? FontAttributes.Bold : FontAttributes.None
+				});
+			}
+
+			// 4) 整块渲染：所有行在同一个等宽 Label 里，外层套一个横向 ScrollView。
+			//    行高不写死：布局完成后 行高 = Label 高度 ÷ 行数（等宽 + 不自动换行 → 每行等高），
+			//    点按/长按拿到的 y ÷ 行高 = 行号，再用 _treeLineNodes[行号] 映射回步骤。
+			_treeSelBar = new BoxView
+			{
+				Color = Color.FromArgb("#332F6BFF"),   // 选中行：半透明蓝，叠在文字下面（不改文字颜色）
+				HorizontalOptions = LayoutOptions.Fill,
+				VerticalOptions = LayoutOptions.Start,
+				InputTransparent = true,
+				IsVisible = false
+			};
+			_treeBlock = new Label
+			{
+				FormattedText = fstr,
+				FontFamily = MonoFont,
+				FontSize = TreeFontSize,
+				LineHeight = TreeLineHeightScale,
+				// 不用 NoWrap：iOS 上 NoWrap 会把 UILabel.Lines 设成 1，整块只剩一行；
+				// 横向 ScrollView 给的是无限宽，WordWrap 实际不会换行。
+				LineBreakMode = LineBreakMode.WordWrap,
+				WidthRequest = EstimateTreeWidth(treeLines),   // 给足宽度，保证一行也不会被折行
+				HorizontalOptions = LayoutOptions.Start,
+				VerticalOptions = LayoutOptions.Start
+			};
+			_treeHost = new Grid { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Start };
+			_treeHost.Add(_treeSelBar);   // 先加：在下层，文字压在上面
+			_treeHost.Add(_treeBlock);
+			_treeHScroll = new ScrollView
+			{
+				Orientation = ScrollOrientation.Horizontal,
+				HorizontalOptions = LayoutOptions.Fill,
+				VerticalOptions = LayoutOptions.Start,
+				Margin = new Thickness(2, 2, 2, 0),
+				Content = _treeHost
+			};
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate (object sender, TappedEventArgs e)
+			{
+				try
+				{
+					Point? pt = e.GetPosition(_treeBlock);
+					if (!pt.HasValue) return;
+					int line = TreeLineAtY(pt.Value.Y);
+					if (line >= 0) OnTreeLineTapped(line);
+				}
+				catch
+				{
+				}
+			};
+			_treeBlock.GestureRecognizers.Add(tap);
+			_treeBlock.SizeChanged += delegate { SetTreeSelection(_treeSelectedLine); };   // 量到高度后把高亮条摆正
+#if IOS
+			// 长按要知道「按在哪一行」，而 Toolkit 的 LongPressCommand 不传坐标：直接给原生 UILabel 挂
+			// UILongPressGestureRecognizer，LocationInView(gr.View) → y → 行号 → 菜单。
+			_treeBlock.HandlerChanged += delegate { HookTreeLongPress(); };
+			HookTreeLongPress();
+#endif
+			_flowList.Children.Add(_treeHScroll);
 			// 原版只有「 (无效)」两个字，具体哪几步为什么不行放到下面这行小字（信息页有完整清单）
 			if (badSteps > 0 || gapSteps > 0)
 			{
@@ -2288,66 +2485,6 @@ public class PlanPage : ContentPage
 					TextColor = SubColor,
 					Margin = new Thickness(2, 0, 2, 4)
 				});
-			}
-			for (int i = 0; i < steps.Count; i++)
-			{
-				FanFile.Step st = steps[i];
-				int captured = i;
-				StepCheckResult cr = i < _stepChecks.Count ? _stepChecks[i] : null;
-				bool stepInvalid = cr != null && cr.State == StepCheckState.Invalid;
-				bool stepUnchecked = cr != null && cr.State == StepCheckState.Unchecked;
-				// 一行 = 树前缀（XyStepTree.Prefix：父级前缀 + ├-/└- + 方框）+ 项文本（XyStepTree.Text）。
-				// 项文本本身完全没有缩进：源码里那棵树是 SysTreeView32 自己画的。
-				// XyStepTree.Line 另外去掉源码在行尾补的那一个空格。
-				XyStepTree.Node node;
-				string line;
-				if (nodeOf.TryGetValue(i, out node) && node != null)
-				{
-					line = XyStepTree.Line(node);
-				}
-				else
-				{
-					// 树结构读不出来（不是 .fan / 文件坏了）：退化成平铺，不带层级
-					line = "   " + st.ClassName + "." + ActionText(i);
-				}
-				Label lb = new Label
-				{
-					Text = line,
-					FontSize = 13,
-					TextColor = stepInvalid ? Colors.Red : (stepUnchecked ? WarnColor : TitleColor),
-					LineBreakMode = LineBreakMode.WordWrap
-				};
-				// 行尾不再放「⋮」按钮：整行可点可长按。
-				// 点按 = 选中这一步（回填设计页）；长按 = 整行高亮 + 在这一行旁边弹出步骤菜单。
-				// 用 Toolkit 的 TouchBehavior 而不是自拼计时器：iOS 上是 UIGestureRecognizer，
-				// ScrollView 的 pan 一动就会被取消（不会滑一下弹菜单），滚动手感和原来一样。
-				Border row = new Border
-				{
-					Padding = new Thickness(8, 6),
-					BackgroundColor = Colors.Transparent,
-					StrokeThickness = 0,
-					StrokeShape = new RoundRectangle { CornerRadius = 8 },
-					Content = lb
-				};
-				// 设了 LongPressCommand 后，长按就不会再触发 Command（Toolkit 明确保证），所以点按/长按不会同时响应
-				TouchBehavior touch = new TouchBehavior
-				{
-					LongPressDuration = 500,
-					PressedBackgroundColor = Color.FromArgb("#DCE8FF"),   // 按住时的浅色底，先让用户看见按到哪一行
-					Command = new Command(() => SelectStep(captured)),
-					LongPressCommand = new Command(() =>
-					{
-						// 长按选中态：整行变蓝，再在这行旁边弹出步骤菜单（点空白关闭）
-						HighlightFlow(captured);
-						ShowStepMenuPopup(captured, row);
-					})
-				};
-				row.Behaviors.Add(touch);
-				_flowRows.Add(row);
-				_flowRowLabels.Add(lb);
-				_flowRowInvalid.Add(stepInvalid);
-				_flowRowWarn.Add(stepUnchecked);
-				_flowList.Children.Add(row);
 			}
 		}
 		catch (Exception ex)
@@ -2473,18 +2610,24 @@ public class PlanPage : ContentPage
 		"修改同类步骤", "复制步骤", "粘贴后步骤", "删除步骤", "查看查询参数表"
 	};
 
-	/// <summary>在这一行旁边弹出步骤菜单（页面级浮层，贴着按下的行；点空白处关闭）。</summary>
-	private void ShowStepMenuPopup(int index, Border row)
+	/// <summary>
+	/// 在按下的那一行旁边弹出步骤菜单（页面级浮层；点空白处关闭）。
+	/// line = 整块文本里的行号（0 = 根行），行高按实测 TreePitch() 算。
+	/// </summary>
+	private void ShowStepMenuPopup(int index, int line)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count || _menuLayer == null || _menuCard == null) return;
 		_sel = index;
 		BuildStepMenuItems(index);
 		double menuH = StepMenuItems.Length * 34 + 8;
 		double viewH = _menuLayer.Height > 0 ? _menuLayer.Height : (Height > 0 ? Height : 640);
-		double rowY = RowYInPage(row);
+		double pitch = TreePitch();
+		if (pitch <= 0) pitch = TreePitchFallback;
+		double blockTop = _treeHScroll != null ? _treeHScroll.Y : 0;   // 整块在 _flowList 里的 Y（有 2px 外边距）
+		double rowY = RowYInPage(blockTop + line * pitch, pitch);
 		// 默认从这一行往下展开；下面放不下就翻到这一行上方，再夹在可视区内
 		double y = rowY;
-		if (y + menuH > viewH - 8) y = rowY - menuH + (row != null && row.Height > 0 ? row.Height : 0);
+		if (y + menuH > viewH - 8) y = rowY - menuH + pitch;
 		if (y < 8) y = 8;
 		double x = 16;
 		if (Width > 0 && x + 212 > Width) x = Math.Max(8, Width - 220);
@@ -2532,15 +2675,15 @@ public class PlanPage : ContentPage
 		}
 	}
 
-	/// <summary>这一行在页面浮层坐标系里的 Y（页面滚动、流程面板滚动都算进去）。</summary>
-	private double RowYInPage(Border row)
+	/// <summary>行在页面浮层坐标系里的 Y：页面滚动、流程面板滚动都算进去（rowTopInContent = 行在 _flowList 里的 Y）。</summary>
+	private double RowYInPage(double rowTopInContent, double rowH)
 	{
 		try
 		{
 			double y = _flowPanelBox != null ? _flowPanelBox.Y : 0;          // 相对页面内容 root
 			y += 10;                                                         // flowBox 的 Padding
 			y += _flowPanelHeader != null ? _flowPanelHeader.Height + 6 : 0;  // 标题 + flowIn 间距
-			y += row != null ? row.Y : 0;                                    // 相对 _flowList（滚动内容）
+			y += rowTopInContent + rowH * 0.5;                               // 相对 _flowList（滚动内容）的行中心
 			if (_flowPanelScroll != null) y -= _flowPanelScroll.ScrollY;
 			if (_pageScroll != null) y -= _pageScroll.ScrollY;
 			return y;
@@ -2550,6 +2693,73 @@ public class PlanPage : ContentPage
 			return 0;
 		}
 	}
+
+	/// <summary>
+	/// 等宽字体：iOS 自带 Menlo（ASCII + 制表符/方框字符都是等宽，├- └- │ 才对得齐），
+	/// Android 用 monospace，Windows 用 Consolas；都没有就 Courier New。
+	/// </summary>
+	private static string MonoFont
+	{
+		get
+		{
+			try
+			{
+				// DevicePlatform 是结构体不是 enum，不能 switch-case 常量，只能逐条比较
+				if (Microsoft.Maui.Devices.DeviceInfo.Platform == Microsoft.Maui.Devices.DevicePlatform.iOS) return "Menlo";
+				if (Microsoft.Maui.Devices.DeviceInfo.Platform == Microsoft.Maui.Devices.DevicePlatform.Android) return "monospace";
+				if (Microsoft.Maui.Devices.DeviceInfo.Platform == Microsoft.Maui.Devices.DevicePlatform.WinUI) return "Consolas";
+				return "Courier New";
+			}
+			catch
+			{
+				return "Menlo";
+			}
+		}
+	}
+
+#if IOS
+	/// <summary>
+	/// 给整块 Label 的原生 UILabel 挂 UILongPressGestureRecognizer：长按位置 → y → 行号 → 弹菜单。
+	/// （Toolkit 的 LongPressCommand 不传坐标，没有别的办法知道「按在哪一行」。）
+	/// </summary>
+	private void HookTreeLongPress()
+	{
+		try
+		{
+			if (_treeBlock == null) return;
+			UIKit.UIView view = _treeBlock.Handler != null ? _treeBlock.Handler.PlatformView as UIKit.UIView : null;
+			if (view == null) return;
+			view.UserInteractionEnabled = true;
+			if (view.GestureRecognizers != null)
+			{
+				for (int i = 0; i < view.GestureRecognizers.Length; i++)
+					if (view.GestureRecognizers[i] is UIKit.UILongPressGestureRecognizer) return;   // 已经挂过
+			}
+			UIKit.UILongPressGestureRecognizer lp = new UIKit.UILongPressGestureRecognizer(OnTreeLongPress);
+			lp.MinimumPressDuration = 0.45;
+			lp.CancelsTouchesInView = false;   // 别把点按和滚动吞掉
+			view.AddGestureRecognizer(lp);
+		}
+		catch
+		{
+		}
+	}
+
+	private void OnTreeLongPress(UIKit.UILongPressGestureRecognizer gr)
+	{
+		try
+		{
+			if (gr == null || gr.State != UIKit.UIGestureRecognizerState.Began) return;
+			CoreGraphics.CGPoint p = gr.LocationInView(gr.View);
+			int line = TreeLineAtY(p.Y);
+			if (line < 0) return;
+			OnTreeLineLongPress(line);
+		}
+		catch
+		{
+		}
+	}
+#endif
 
 	/// <summary>菜单项分发：全部走原来 ShowStepMenu 的分支（返回设置/复制/删除… 行为不变）。</summary>
 	private void RunStepMenu(int index, string item)
