@@ -1,3 +1,22 @@
+#if XBXY_DESKTOP
+// 电脑版（XBXY，没有 MAUI）：WebView 取页用不了，这里给同一签名的空壳，
+// 让 SourceScraper「用内置浏览器读取」拿不到内容时自动退回普通 HttpClient。
+// 手机端不定义 XBXY_DESKTOP，编的是下面 #else 里的真实现，行为不变。
+using System;
+using System.Threading.Tasks;
+
+namespace QFApp.Services;
+
+public static class ScrapeWebView
+{
+	/// <summary>桌面版没有 WebView：一律返回 null（上层自动退回普通请求）。</summary>
+	public static Task<string> FetchHtmlAsync(string url, TimeSpan timeout)
+	{
+		return Task.FromResult<string>(null);
+	}
+}
+#else
+
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -122,3 +141,5 @@ public static class ScrapeWebView
 		return s;
 	}
 }
+
+#endif

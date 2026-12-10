@@ -35,7 +35,9 @@ public sealed class PreferencesUiStateStore : IUiStateStore
 	{
 		try
 		{
-			if (Microsoft.Maui.Storage.Preferences.ContainsKey(key)) Microsoft.Maui.Storage.Preferences.Remove(key);
+			// 不要用 Preferences.ContainsKey：电脑版的兼容层（flpc/Compat.cs）只实现了 Get/Set/Remove。
+			// Get(key, (string)null) 在手机端（iOS NSUserDefaults）和兼容层语义一致：没存过 = null。
+			if (Microsoft.Maui.Storage.Preferences.Get(key, (string)null) != null) Microsoft.Maui.Storage.Preferences.Remove(key);
 		}
 		catch { }
 	}
