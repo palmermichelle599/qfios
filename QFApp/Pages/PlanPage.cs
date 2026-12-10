@@ -1078,23 +1078,35 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>
-	/// 点中某一步：按逍遥 GUI 实测（截图证据），**只选中高亮**——
-	/// 左下「新步骤选择」区内容完全不变、不跳页、不写方案、不改树。
-	/// 要把这一步的参数带回设计区，必须走右键菜单「返回设置」。
+	/// 点中某一步（用户确认的定稿口径）：**选中高亮 + 把这一步的参数回填到下方设计区**
+	/// （类型/步骤/数字参数1、2/结果提取/上交方式/文本参数）。
+	/// 回填期间用 _designBinding 屏蔽控件事件 —— **绝不写盘、不改方案**；
+	/// 只有「修改同类步骤」才落盘。
 	/// </summary>
 	private void SelectStep(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		_sel = index;
 		HighlightFlow(index);
+		FillDesignFromStep(index);
 	}
 
 	/// <summary>
-	/// 「返回设置」：按逍遥 GUI 实测，**只把该步参数回填到左下「新步骤选择」区**
-	/// （类型/步骤/数字参数1、2/结果提取/上交方式/文本参数），不 Push 窗口、不写方案、不改树。
-	/// 回填期间用 _designBinding 屏蔽控件事件，绝不写回任何步骤。
+	/// 「返回设置」：和点选同一效果（回填 + 高亮 + 滚到该行），另外给一句 toast；
+	/// 不 Push 窗口、不写方案、不改树。
 	/// </summary>
 	private void BindDesignFromStep(int index)
+	{
+		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
+		FillDesignFromStep(index);
+		Toast("已把第 " + (index + 1) + " 步的参数带回「新步骤选择」区");
+	}
+
+	/// <summary>
+	/// 把某一步的 类型/步骤/数字参数1、2/结果提取/上交方式/文本参数 回填到设计区。
+	/// 只改控件，不碰 _current —— 所以在 _designBinding 守卫下绝不会有半行写回。
+	/// </summary>
+	private void FillDesignFromStep(int index)
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[index];
@@ -1112,7 +1124,8 @@ public class PlanPage : ContentPage
 		try
 		{
 			BuildDesign();
-			SwitchTab(1);   // 设计区就在本页「设计」页签，切页签不算跳页
+			// 设计区就在本页「设计」页签；不在这个页签时切过去，用户才看得到回填结果
+			if (!_design.IsVisible) SwitchTab(1);
 			for (int i = 0; i < _dType.Items.Count; i++)
 			{
 				string s = _dType.Items[i] ?? "";
@@ -1135,7 +1148,6 @@ public class PlanPage : ContentPage
 		{
 			_designBinding = false;
 		}
-		Toast("已把第 " + (index + 1) + " 步的参数带回「新步骤选择」区");
 	}
 
 	/// <summary>
@@ -1450,9 +1462,7 @@ public class PlanPage : ContentPage
 				{
 					case "返回设置（去设计页回填）":
 						// 运算页没有设计区：切到「设计」页签 + 回填这一步 + 高亮 + 滚到可见（不写盘、不改树）
-						SwitchTab(1);
-						BindDesignFromStep(index);
-						SelectStep(index);
+						SelectStep(index);          // 内含回填（_designBinding 守卫）+ 高亮 + 必要时切设计页签
 						ScrollDesignTreeToLine(index);
 						Toast("已把第 " + (index + 1) + " 步的参数带回设计页");
 						break;
