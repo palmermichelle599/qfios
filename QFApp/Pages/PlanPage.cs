@@ -1547,41 +1547,10 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>
-	/// 返回设置（帮助文档 eeoea.htm）：
-	///   「把指定步骤的各个关键参数返回到设置新步骤的窗口和相关的功能窗口. …
-	///     在新步骤选择部分,类型,步骤名称,参数,提取约定都和要返回设置的步骤一致了.
-	///     在分组功能窗口,可以注意到均分的组数也变成了80,和刚才那个步骤的详细设置是一致的.」
-	/// 所以这里分两步：① 先把这一步的 类型/步骤/数字参数1、2/提取约定 回填到「设计」页；
-	/// ② 再打开这一步自己的窗口（窗口1/2/…）或按动作定制的参数设置窗。
-	/// 回填一律走 SelectStep（带 _designBinding 保护，绝不写回任何步骤）。
+	/// 已废弃的旧「返回设置」实现（会 Push 窗口页）。
+	/// 按用户确认的最终口径：返回设置**只回填「新步骤选择」区**，不跳转到任何窗口，
+	/// 现在右键菜单直接调 BindDesignFromStep(index)，本方法不再被调用，已删除。
 	/// </summary>
-	private async System.Threading.Tasks.Task GoWindowForStep(int index)
-	{
-		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
-		SelectStep(index);   // 文档：返回设置也要改「新步骤设置部分」
-		int w = _current.Steps[index].Sub;
-		Page page = null;
-		switch (w)
-		{
-			case 1: page = new WorkbenchPage("query"); break;
-			case 2: page = new VerifyPage(); break;
-			case 3: page = new BatchPage(); break;
-			case 4: page = new StatsPage(); break;
-			case 5: page = new SynthPage(); break;
-			case 6: page = new GroupPage(); break;
-			case 8: page = new RandomPage(); break;
-		}
-		if (page == null || (w == 1 && BuildStepFields(_current.Steps[index]).Count > 0))
-		{
-			// 循环类（窗口0）、基本操作类（窗口7）、方案后期处理类（窗口9）没有独立页面：
-			// 给它们弹一个按动作定制的设置窗口（字段照着源码 m_nWorkHelp1/2 和文本参数来）。
-			// 窗口1 的「设置公式项数 / 加减公式项数」也不在查询窗口里改（那只改窗口控件，不改步骤），
-			// 一并走这个设置窗口，保存后才会写回 m_nWorkHelp1 并重载流程树。
-			await ShowStepParamEditor(index);
-			return;
-		}
-		await Navigation.PushAsync(page);
-	}
 
 	/// <summary>步骤参数编辑窗口的一个字段。</summary>
 	private sealed class StepField
