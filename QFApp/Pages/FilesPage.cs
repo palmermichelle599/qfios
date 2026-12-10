@@ -44,7 +44,18 @@ public class FilesPage : ContentPage
 		Title = picking ? "选择文件" : "文件";
 		BackgroundColor = PageColor;
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 0 };
+		// 三行 Grid：顶部栏(Auto) + 面包屑(Auto) + 列表(*)。
+		// 之前是 VerticalStackLayout 里塞 ScrollView —— Stack 给子项无限高，
+		// ScrollView 量出「内容多高就多高」，于是永远不滚、底部被 tab 栏挡住。
+		Grid root = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition { Height = GridLength.Auto },
+				new RowDefinition { Height = GridLength.Auto },
+				new RowDefinition { Height = GridLength.Star }
+			}
+		};
 
 		Grid top = new Grid
 		{
@@ -95,7 +106,7 @@ public class FilesPage : ContentPage
 		filza.Clicked += delegate { _ = OpenFilzaAsync(); };
 		top.Add(filza, 4, 0);
 		}
-		root.Children.Add(top);
+		root.Add(top, 0, 0);
 
 		Grid crumbBar = new Grid
 		{
@@ -115,9 +126,15 @@ public class FilesPage : ContentPage
 		Button reload = new Button { Text = "⟳", FontSize = 15, WidthRequest = 36, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		reload.Clicked += delegate { _ = RefreshAsync(); };
 		crumbBar.Add(reload, 2, 0);
-		root.Children.Add(crumbBar);
+		root.Add(crumbBar, 0, 1);
 
-		root.Children.Add(new ScrollView { Content = _list });
+		// 列表独立滚动，底部留 32pt：最后几项不会被 Home 指示条/底部 tab 挡住
+		ScrollView listScroll = new ScrollView
+		{
+			Content = _list,
+			Padding = new Thickness(0, 0, 0, 32)
+		};
+		root.Add(listScroll, 0, 2);
 		Content = root;
 	}
 

@@ -47,6 +47,8 @@ public class AiPage : ContentPage
 	private bool _autoScroll = true;
 	/// <summary>一次「滚到最新」正在排队/执行中，用来合并连续多次触发（恢复 80 条历史时会连发很多次）。</summary>
 	private bool _scrollPending;
+	/// <summary>用户上一次手动滚动的时刻：刚拖过就别程序化抢占（真机上会和手指打架，表现为「滑不到底」）。</summary>
+	private DateTime _lastUserScrollUtc = DateTime.MinValue;
 	/// <summary>是否已经显示过一次（区分「首次进入」和「切页签回来」）。</summary>
 	private bool _firstShown;
 
@@ -67,12 +69,17 @@ public class AiPage : ContentPage
 	private readonly Entry _vModel = new Entry { Text = "qwen-vl-max", FontSize = 12 };
 	private readonly Entry _vBase = new Entry { Text = "https://dashscope.aliyuncs.com/compatible-mode/v1", FontSize = 12 };
 	private readonly Editor _input = new Editor { Placeholder = "问点什么…", HeightRequest = 76, FontSize = 13, BackgroundColor = Colors.White, AutoSize = EditorAutoSizeOption.Disabled, VerticalOptions = LayoutOptions.Fill };
-	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4) };
+	// 底部内边距留 0：让「最后一条气泡的下边缘 == 内容高度」，按 ScrollToPosition.End 滚就是精确的最底部
+	//（视觉上的留白由外面 Border 的 Padding 提供）。
+	private readonly VerticalStackLayout _log = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(4, 4, 4, 0) };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
 
 	// 给模型看的对话记录（含工具调用/结果），和界面上的气泡分开
 	private readonly List<JsonObject> _api = new List<JsonObject>();
+
+	/// <summary>本次请求要带的 App 实时上下文（每次发送前重建，不写进对话历史）。</summary>
+	private string _ctxBlock = "";
 
 	public AiPage()
 	{
@@ -476,6 +483,7 @@ public class AiPage : ContentPage
 			{
 				// 程序自己滚的时候不更新，否则动画中途会被误判成「用户在往上翻」
 				if (_scrollPending) return;
+				_lastUserScrollUtc = DateTime.UtcNow;   // 用户在手动滑
 				_autoScroll = ChatAtBottom();
 			}
 			catch
@@ -487,6 +495,24 @@ public class AiPage : ContentPage
 		try
 		{
 			_log.SizeChanged += delegate { ScrollToLatest(true, false); };
+		}
+		catch
+		{
+		}
+		// 视口高度变化（键盘弹出/收起、转屏、底部栏抬起）：滚动上限跟着变，
+		// 原本在底部就重新贴底，否则最后一条会被挡住/露不出来。
+		try
+		{
+			_chatScroll.SizeChanged += delegate
+			{
+				try
+				{
+					if (_autoScroll) ScrollToLatest(false, false);
+				}
+				catch
+				{
+				}
+			};
 		}
 		catch
 		{
@@ -627,7 +653,7 @@ public class AiPage : ContentPage
 		{
 			try
 			{
-				AddBubble("assistant", "你好，我是数据大师的 AI 助手。填了 DeepSeek API Key 就能对话；要算公式/看开奖，直接说，我会调用本机功能算给你。");
+				AddBubble("assistant", "你好，我是数据大师的 AI 助手，懂本 App 的窗口/期次/公式/方案术语。填了 DeepSeek API Key 就能对话；要算公式、看最新开奖，直接说，我会在本机算完再回答。");
 			}
 			catch (Exception ex)
 			{
@@ -769,7 +795,9 @@ public class AiPage : ContentPage
 			double contentH = ContentHeightOfChat();
 			double viewH = _chatScroll.Height;
 			if (contentH <= 0 || viewH <= 0) return true;   // 还没布局完，按「可以自动滚」处理
-			return _chatScroll.ScrollY + viewH >= contentH - 28;
+			// 阈值取小一点（16）：只要用户确实滑到底（哪怕差几像素），就算「在底部」，
+			// 之后新消息继续自动跟随；反过来也不会在半屏外就抢位置。
+			return _chatScroll.ScrollY + viewH >= contentH - 16;
 		}
 		catch
 		{
@@ -861,23 +889,126 @@ public class AiPage : ContentPage
 	}
 
 	/// <summary>真正执行滚动的部分（多次调用无害：已经在底部就跳过）。</summary>
+	/// <remarks>
+	/// 不再只靠 `ContentSize.Height - Height` 算目标：内容刚变长时 ContentSize 可能还是上一帧的，
+	/// 会少滚一截（表现就是「滑不到最底部」）。这里改成：
+	/// ① 先按「最后一条气泡」的布局坐标滚（ScrollToPosition.End，元素坐标是当帧的，不依赖 ContentSize）；
+	/// ② 再按坐标比对一次，没到底就补滚（最多 3 次），每次重新读尺寸；
+	/// ③ 用户刚手动滑过（700ms 内）就不抢，避免和手指打架把列表卡在半路。
+	/// </remarks>
 	private async Task ScrollToLatestCoreAsync(bool animated, bool force)
 	{
 		try
 		{
 			if (_chatScroll == null) return;
-			if (!force && !_autoScroll) return;   // 用户上翻看历史了，不要抢
-			double contentH = ContentHeightOfChat();
-			double viewH = _chatScroll.Height;
-			if (contentH <= 0 || viewH <= 0) return;
-			double target = Math.Max(0, contentH - viewH);
-			if (target <= 0) return;
-			if (Math.Abs(_chatScroll.ScrollY - target) < 6) return;   // 已经在底部，不重复滚
-			await _chatScroll.ScrollToAsync(0, target, animated);
+			if (!force)
+			{
+				if (!_autoScroll) return;   // 用户上翻看历史了，绝不抢
+				// 刚手动滑过、而且现在不在最底部（还在拖/停在半路）：不抢，免得跟手指打架。
+				// 注意：如果用户已经滑到底，这里放行——这样「滑到底后发新消息」仍会自动跟随。
+				if (UserScrolledRecently() && !AtVeryBottom()) return;
+			}
+			await ScrollToTailAsync(animated);
+			await NudgeToTailAsync();
 		}
 		catch (Exception ex)
 		{
 			LogSoft(ex, "滚动到最新(执行)");
+		}
+	}
+
+	/// <summary>用户是否刚刚手动滑过（700ms 内）。</summary>
+	private bool UserScrolledRecently()
+	{
+		try
+		{
+			return DateTime.UtcNow - _lastUserScrollUtc < TimeSpan.FromMilliseconds(700);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>是否已经贴在真正的最底部（2px 容差，比 ChatAtBottom 严格）。</summary>
+	private bool AtVeryBottom()
+	{
+		try
+		{
+			if (_chatScroll == null) return true;
+			double contentH = ContentHeightOfChat();
+			double viewH = _chatScroll.Height;
+			if (contentH <= 0 || viewH <= 0) return true;
+			return _chatScroll.ScrollY >= contentH - viewH - 2;
+		}
+		catch
+		{
+			return true;
+		}
+	}
+
+	/// <summary>滚到最后一条气泡（没有气泡就回顶部）。</summary>
+	private async Task ScrollToTailAsync(bool animated)
+	{
+		try
+		{
+			View last = LastLogChild();
+			if (last != null)
+			{
+				try
+				{
+					await _chatScroll.ScrollToAsync(last, ScrollToPosition.End, animated);
+					return;
+				}
+				catch
+				{
+					// 元素不在滚动内容里等情况：退回坐标滚
+				}
+			}
+			await _chatScroll.ScrollToAsync(0, 0, animated);
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "滚动到最后一条");
+		}
+	}
+
+	/// <summary>补滚到真正的底部：按当前尺寸反复校正（尺寸会晚一帧，所以循环几次）。</summary>
+	private async Task NudgeToTailAsync()
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			try
+			{
+				double contentH = ContentHeightOfChat();
+				double viewH = _chatScroll.Height;
+				if (contentH <= 0 || viewH <= 0) return;
+				double max = Math.Max(0, contentH - viewH);
+				if (_chatScroll.ScrollY >= max - 1) return;   // 真的到底了
+				await _chatScroll.ScrollToAsync(0, max, false);
+				if (i < 2) await Task.Delay(60);
+			}
+			catch (Exception ex)
+			{
+				LogSoft(ex, "补滚到最底部");
+				return;
+			}
+		}
+	}
+
+	/// <summary>对话区最后一条气泡（用来算「滚到最底部」的位置）。</summary>
+	private View LastLogChild()
+	{
+		try
+		{
+			if (_log == null) return null;
+			int n = _log.Children.Count;
+			if (n <= 0) return null;
+			return _log.Children[n - 1] as View;
+		}
+		catch
+		{
+			return null;
 		}
 	}
 
@@ -923,14 +1054,16 @@ public class AiPage : ContentPage
 			Padding = new Thickness(10, 8),
 			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
 		};
-		b.Content = new Editor
+		// 气泡正文用 Label，不再用 Editor(AutoSize=TextChanges)：
+		// iOS 上 Editor 的 AutoSize 在 ScrollView + VerticalStackLayout 里测量会过期（内容变长但
+		// DesiredSize/ContentSize 不跟着变），表现就是「滚不到最底部、最后几条显示不全」。
+		// Label 的高度测量是可靠的；复制整条消息靠下面那个 TapGesture，功能没丢。
+		b.Content = new Label
 		{
 			Text = text ?? "",
 			FontSize = 13,
 			TextColor = TitleColor,
-			IsReadOnly = true,          // 只读但可长按选中/复制
-			BackgroundColor = Colors.Transparent,
-			AutoSize = EditorAutoSizeOption.TextChanges,
+			LineBreakMode = LineBreakMode.WordWrap,
 			HorizontalOptions = LayoutOptions.Fill
 		};
 		// 点一下气泡 = 复制这条消息
@@ -1045,14 +1178,13 @@ public class AiPage : ContentPage
 			Padding = new Thickness(10, 8),
 			HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
 		};
-		b.Content = new Editor
+		// 同上：Label 测量可靠，恢复历史后内容高度才是真的（否则手动滚不到底）
+		b.Content = new Label
 		{
 			Text = text ?? "",
 			FontSize = 13,
 			TextColor = TitleColor,
-			IsReadOnly = true,
-			BackgroundColor = Colors.Transparent,
-			AutoSize = EditorAutoSizeOption.TextChanges,
+			LineBreakMode = LineBreakMode.WordWrap,
 			HorizontalOptions = LayoutOptions.Fill
 		};
 		_log.Children.Add(b);
@@ -1136,6 +1268,9 @@ public class AiPage : ContentPage
 		AddBubble("user", text);
 		_input.Text = "";
 
+		// 用户贴的是 nq 脚本：记下来，后面上下文里带上（模型要按 nq 语义逐行解释，不能当自然语言猜）
+		try { if (NqEngine.Looks(text)) AiKnowledge.NoteNq(text, AiKnowledge.LastNqResult); } catch { }
+
 		// /nq 指令：不联网，直接在本机算
 		if (text.StartsWith("/nq", StringComparison.OrdinalIgnoreCase))
 		{
@@ -1164,6 +1299,7 @@ public class AiPage : ContentPage
 			try
 			{
 				string r = await NqEngine.RunAsync(nqText);
+				AiKnowledge.NoteNq(nqText, r);
 				AddBubble("assistant", "🛠 nq 执行结果\n" + (string.IsNullOrEmpty(r) ? "（没有输出）" : r));
 			}
 			catch (Exception ex)
@@ -1235,17 +1371,30 @@ public class AiPage : ContentPage
 				["content"] = "以下是用户本机的资料摘录，回答时优先参考（不要编造资料里没有的内容）：\n\n" + docCtx
 			});
 		}
+
+		// 每次都重新取一份 App 实时上下文（当前页面/方案/期次/最近结果/最新开奖/nq），
+		// 单独作为一条 system 消息放在对话后面，不写进 _api 历史，免得越滚越长
+		_ctxBlock = "";
+		try { _ctxBlock = AiKnowledge.ContextMessage(await BuildContextAsync()); } catch { _ctxBlock = ""; }
+
 		_api.Add(new JsonObject { ["role"] = "user", ["content"] = text });
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		try
 		{
-			string reply = await ChatAsync(key);
-			if (!string.IsNullOrEmpty(reply))
+			string raw = await ChatAsync(key);
+			bool empty = string.IsNullOrWhiteSpace(raw);
+			if (empty)
 			{
-				AddBubble("assistant", reply);
-				_lastReply = reply;
-				_api.Add(new JsonObject { ["role"] = "assistant", ["content"] = reply });
+				// 返回空不要假装回答：按原有兜底提示，并给一次可操作建议
+				raw = "（模型这次返回为空，没拿到内容）\n"
+					+ "可以：· 换个问法再问一次；· 要算具体数据就把公式/期数写清楚；· 检查 API Key 与模型名。";
+			}
+			AddBubble("assistant", raw);
+			if (!empty)
+			{
+				_lastReply = raw;
+				_api.Add(new JsonObject { ["role"] = "assistant", ["content"] = raw });
 			}
 		}
 		catch (Exception ex)
@@ -1260,43 +1409,176 @@ public class AiPage : ContentPage
 	}
 
 	/// <summary>一轮对话；模型要调用工具就本地执行，把结果喂回去，最多 3 轮。</summary>
-	/// <summary>系统提示词：告诉模型自己是谁、有哪些工具、nq 怎么写。缺了这段模型就会乱猜。</summary>
+	/// <summary>
+	/// 系统提示词：内容全部在 Services\AiKnowledge.cs（便于维护/自检），
+	/// 这里只负责取出来 —— 页面里不再塞几千字。
+	/// </summary>
 	private static string SysPrompt()
 	{
-		string cur = "";
+		return AiKnowledge.Prompt();
+	}
+
+	// ------------------------------------------------------------------ 当前上下文（每次发送前重建）
+
+	/// <summary>
+	/// 取一份 App 实时上下文：当前页面（看的是哪个窗口）/ 当前方案 / 基准期+目标期 /
+	/// 最近一次结果前 10 行 / 开奖库最新一期 / 最近 nq 脚本与结果。
+	/// 全部从现有对象读，取不到就不填（JSON 里是 null）。
+	/// </summary>
+	private async Task<AiKnowledge.ContextInfo> BuildContextAsync()
+	{
+		AiKnowledge.ContextInfo c = new AiKnowledge.ContextInfo();
+
+		try { c.Page = CurrentPageName(); } catch { }
+
+		// 开奖库：按当前彩种装载（切过彩种也不会拿到旧数据）
 		try
 		{
-			cur = "【当前彩种】" + (DrawRepo.Cur != null ? DrawRepo.Cur.Name : "未知")
-				+ "（本机开奖数据只有这一个彩种；用户问到别的彩种，先提醒他回首页切换，不要拿别的数据硬凑）\n";
+			if (DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
+			else await DrawStore.LoadAsync(false);
 		}
 		catch
 		{
 		}
-		return "你是「数据大师」App 内置的彩析助手，能直接操作本机功能，也能联网。\n"
-			+ cur
-			+ "【可用工具】\n"
-			+ "1) draw_data：读本机开奖数据（参数 count）\n"
-			+ "2) refresh_draws：联网更新开奖数据到最新一期\n"
-			+ "3) web_fetch：联网抓网页/接口，返回纯文本（参数 url、max_chars）\n"
-			+ "4) verify_formulas：本机公式验证（参数 formulas、periods、dir）\n"
-			+ "5) run_nq：执行 nq 指令\n"
-			+ "【nq 与方案互通】\n"
-			+ "- 方案列表()：列出本机 .fan\n"
-			+ "- 逍遥方案计算(方案名)/期数/方向：直接算，名字不用写全路径\n"
-			+ "- 方案结果(方案名)：读上次算出的结果 txt\n"
-			+ "【nq 指令语法（一行一条）】\n"
-			+ "  开奖 [N]\n"
-			+ "  查询 [期数=N] [方向=X] [左=N] [右=N]  后面跟公式\n"
-			+ "  验证 [期数=N] [方向=X]  后面跟公式\n"
-			+ "  方案 <方案名> [期数=N] [方向=X]\n"
-			+ "  方向可写：特别号 / 平码一..平码六 / 纯平码 / 平特码\n"
-			+ "  示例：查询 期数=10 方向=特别号 左=10 右=0\n"
-			+ "        [L肖位类]平码三+平码二+平码一+00\n"
-			+ "【行为要求】\n"
-			+ "- 需要最新开奖或外部资料时，先 refresh_draws / web_fetch，不要凭记忆编数字。\n"
-			+ "- 要用本机算的时候优先 run_nq，比你自己推更准。\n"
-			+ "- 也可以直接回 ```nq 代码块，App 会弹窗让用户一键执行。\n"
-			+ "- 中文回答，先给结论再给依据，别长篇大论。";
+		try { c.DrawType = DrawRepo.Cur != null ? DrawRepo.Cur.Name : null; } catch { }
+
+		try
+		{
+			Draw latest = DrawStore.Latest(DrawStore.Rows);
+			if (latest != null)
+			{
+				string y = (latest.Date ?? "").Length >= 4 ? latest.Date.Substring(0, 4) : "";
+				string head = y.Length > 0 ? y + "-" : "";
+				c.BasePeriod = head + DrawText.Period(latest);
+				c.TargetPeriod = AiKnowledge.TargetPeriodOf(latest);
+				c.LatestDraw = DrawText.Period(latest) + "期 " + AiKnowledge.BallsText(latest)
+					+ (string.IsNullOrEmpty(latest.Date) ? "" : "（" + latest.Date + "）");
+			}
+		}
+		catch
+		{
+		}
+
+		// 最近结果：方案结果目录里最新落盘的那份，前 10 行
+		string planFromResult = null;
+		try
+		{
+			string file = AiKnowledge.NewestResultFile(out planFromResult);
+			c.RecentResult = AiKnowledge.ReadHead(file, 10, 700);
+		}
+		catch
+		{
+		}
+
+		// 当前方案：方案设计窗口里真正打开的那份优先，否则用最近结果的文件名
+		try
+		{
+			string open = OpenedPlanPath();
+			if (!string.IsNullOrEmpty(open)) planFromResult = System.IO.Path.GetFileNameWithoutExtension(open);
+		}
+		catch
+		{
+		}
+		c.Plan = string.IsNullOrEmpty(planFromResult) ? null : planFromResult;
+
+		// nq：最近执行过（或贴过）的脚本前 30 行 + 结果摘要
+		c.NqScript = AiKnowledge.Head(AiKnowledge.LastNqScript, 30, 1200);
+		c.NqResult = AiKnowledge.LastNqResult;
+		return c;
+	}
+
+	/// <summary>当前可见页面 → 窗口名（AI 页自己除外，那种情况看其它页签停在哪个窗口）。</summary>
+	private static string CurrentPageName()
+	{
+		try
+		{
+			TabbedPage tabs = Application.Current != null ? Application.Current.MainPage as TabbedPage : null;
+			if (tabs == null) return null;
+			Page cur = tabs.CurrentPage;
+			if (cur != null && !(cur is AiPage))
+			{
+				string own = PageNameOf(TopOf(cur));
+				if (!string.IsNullOrEmpty(own)) return own;
+			}
+			// 在 AI 页签上：窗口都挂在「数据大师」页签的导航栈里，找最近打开的那个
+			foreach (Page t in tabs.Children)
+			{
+				if (ReferenceEquals(t, cur)) continue;
+				string n = PageNameOf(TopOf(t));
+				if (!string.IsNullOrEmpty(n)) return n;
+			}
+		}
+		catch
+		{
+		}
+		return null;
+	}
+
+	/// <summary>导航页的栈顶；本身不是导航页就返回自己。</summary>
+	private static Page TopOf(Page p)
+	{
+		try
+		{
+			NavigationPage np = p as NavigationPage;
+			if (np == null || np.Navigation == null || np.Navigation.NavigationStack == null) return p;
+			var stack = np.Navigation.NavigationStack;
+			return stack.Count > 0 ? stack[stack.Count - 1] : p;
+		}
+		catch
+		{
+			return p;
+		}
+	}
+
+	/// <summary>页面类型 → 用户嘴里的窗口名。</summary>
+	private static string PageNameOf(Page p)
+	{
+		if (p == null) return null;
+		if (p is WorkbenchPage) return "窗口1 公式查询";
+		if (p is VerifyPage) return "窗口2 公式验证";
+		if (p is BatchPage) return "窗口3 批量计算";
+		if (p is StatsPage) return "窗口4 号码统计";
+		if (p is SynthPage) return "窗口5 结果综合";
+		if (p is GroupPage) return "窗口6 分组功能";
+		if (p is PlanPage) return "窗口7 方案运算";
+		if (p is PlanRunPage) return "窗口7 方案运算";
+		if (p is StepDetailPage) return "窗口7 方案步骤详情";
+		if (p is RandomPage) return "窗口8 随机公式";
+		if (p is LuaPage) return "窗口9 方案脚本";
+		if (p is DocPage) return "资料/帮助";
+		if (p is FilesPage) return "文件页";
+		if (p is HomePage) return "首页";
+		if (p is ScrapePage) return "抓取页";
+		if (p is AiPage) return "AI 页";
+		return null;
+	}
+
+	/// <summary>方案设计窗口里当前打开的 .fan 路径（页面私有字段，只读反射；拿不到就算了）。</summary>
+	private static string OpenedPlanPath()
+	{
+		try
+		{
+			TabbedPage tabs = Application.Current != null ? Application.Current.MainPage as TabbedPage : null;
+			if (tabs == null) return null;
+			foreach (Page t in tabs.Children)
+			{
+				NavigationPage np = t as NavigationPage;
+				if (np == null || np.Navigation == null || np.Navigation.NavigationStack == null) continue;
+				foreach (Page p in np.Navigation.NavigationStack)
+				{
+					if (!(p is PlanPage)) continue;
+					System.Reflection.FieldInfo f = typeof(PlanPage).GetField(
+						"_planPath",
+						System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+					if (f == null) return null;
+					return f.GetValue(p) as string;
+				}
+			}
+		}
+		catch
+		{
+		}
+		return null;
 	}
 
 	private async Task<string> ChatAsync(string key)
@@ -1306,6 +1588,9 @@ public class AiPage : ContentPage
 		{
 			JsonArray messages = new JsonArray();
 			messages.Add(new JsonObject { ["role"] = "system", ["content"] = SysPrompt() });
+			// 实时上下文单独一条 system（在历史前、系统提示后），每次请求都是最新的
+			if (!string.IsNullOrEmpty(_ctxBlock))
+				messages.Add(new JsonObject { ["role"] = "system", ["content"] = _ctxBlock });
 			foreach (JsonObject m in _api) messages.Add(m.DeepClone());
 			JsonObject payload = new JsonObject
 			{
@@ -1333,6 +1618,25 @@ public class AiPage : ContentPage
 			if (calls == null || calls.Count == 0)
 			{
 				string content = msg["content"]?.GetValue<string>() ?? "";
+
+				// <<RUN>>{json}<</RUN>>：模型要看真实数据 → 本机执行 → 结果回传 → 让它总结（最多 2 轮）
+				List<AiKnowledge.RunCmd> runs = AiKnowledge.ParseRun(content);
+				if (runs.Count > 0 && round < 2)
+				{
+					List<string> outs = new List<string>();
+					foreach (AiKnowledge.RunCmd rc in runs)
+					{
+						string r = await AiKnowledge.ExecuteAsync(rc);
+						AddBubble("assistant", "🛠 本机执行 op=" + rc.Op + "\n" + Trunc(r, 400));
+						outs.Add(r);
+					}
+					string pre = AiKnowledge.StripRun(content);
+					if (pre.Length > 0) _api.Add(new JsonObject { ["role"] = "assistant", ["content"] = pre });
+					_api.Add(new JsonObject { ["role"] = "user", ["content"] = AiKnowledge.RunResultText(runs, outs) });
+					continue;
+				}
+				// 轮次用完或没解析出指令：控制标记不给用户看
+				content = AiKnowledge.StripRun(content);
 				// 回复里带 ```nq 代码块 -> 问一句要不要本机执行（这就是「AI 写指令、本机跑」）
 				string nq = ExtractNq(content);
 				if (nq.Length > 0)
@@ -1342,6 +1646,7 @@ public class AiPage : ContentPage
 					if (go)
 					{
 						string r = await NqEngine.RunAsync(nq);
+						AiKnowledge.NoteNq(nq, r);
 						content += "\n\n—— nq 执行结果 ——\n" + (string.IsNullOrEmpty(r) ? "（没有输出）" : r);
 					}
 				}
@@ -1950,7 +2255,7 @@ public class AiPage : ContentPage
 			}
 		}
 
-		Editor view = AddBubbleOnly("assistant", "🤖 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
+		Label view = AddBubbleOnly("assistant", "🤖 本地模型" + (model.Length > 0 ? "（" + model + "）" : "") + " 生成中…（纯 CPU，可能要几十秒）");
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		bool timedOut = false;   // 超时后不能在 finally 里 Unload（原生还在跑，强杀句柄就是段错误）
@@ -2113,8 +2418,8 @@ public class AiPage : ContentPage
 		}
 	}
 
-	/// <summary>只画气泡、返回可改写的 Editor（生成过程中要原地更新）。</summary>
-	private Editor AddBubbleOnly(string role, string text)
+	/// <summary>只画气泡、返回可改写的 Label（生成过程中要原地更新）。</summary>
+	private Label AddBubbleOnly(string role, string text)
 	{
 		try
 		{
@@ -2128,14 +2433,14 @@ public class AiPage : ContentPage
 				Padding = new Thickness(10, 8),
 				HorizontalOptions = user ? LayoutOptions.End : LayoutOptions.Start
 			};
-			Editor ed = new Editor
+			// 和普通气泡一样用 Label：Editor(AutoSize) 在 ScrollView 里测量会过期，
+			// 生成中边写边长的场景最容易把内容高度算小（结果就是滚不到底）。
+			Label ed = new Label
 			{
 				Text = text ?? "",
 				FontSize = 13,
 				TextColor = TitleColor,
-				IsReadOnly = true,
-				BackgroundColor = Colors.Transparent,
-				AutoSize = EditorAutoSizeOption.TextChanges,
+				LineBreakMode = LineBreakMode.WordWrap,
 				HorizontalOptions = LayoutOptions.Fill
 			};
 			b.Content = ed;
@@ -2150,7 +2455,7 @@ public class AiPage : ContentPage
 		}
 	}
 
-	private static void SetBubble(Editor ed, string text)
+	private static void SetBubble(Label ed, string text)
 	{
 		if (ed == null) return;
 		try { ed.Text = text ?? ""; } catch { }
