@@ -398,9 +398,8 @@ public class FilesPage : ContentPage
 	{
 		try
 		{
-			PlanPage page = new PlanPage();
-			await Navigation.PushAsync(page);
-			page.OpenPlan(path);
+			// 复用「方案设计」窗口的同一个页面实例（和顶部下拉共享同一份状态，不新建页面）
+			await QFApp.Pages.WindowNav.OpenPlanFileAsync(this, path);
 		}
 		catch (Exception ex)
 		{

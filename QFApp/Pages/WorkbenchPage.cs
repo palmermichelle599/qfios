@@ -106,9 +106,17 @@ public class WorkbenchPage : ContentPage
 	/// <summary>从公式库导入的公式（窗口1 用；非空时查询只算这些，不再用参数池）。</summary>
 	private string _imported = "";
 
+	// ---------- 界面记忆（统一走 Services/UiState.cs，键 = ui.window{N}.xxx） ----------
+	/// <summary>本页负责的窗口编号（query=1、verify=2 … group=6）。六个窗口各记一份，互不串味。</summary>
+	private readonly int _win;
+	/// <summary>记忆器：构造末尾 Load()，控件一改就写（200ms 防抖），离开页面 SaveNow() 兜底。</summary>
+	private readonly UiBinder _ui;
+
 	public WorkbenchPage(string mode)
 	{
 		_mode = mode;
+		_win = WindowOf(mode);
+		_ui = new UiBinder(_win);
 		Title = TitleOf(mode);
 		// 项数：1..36（原版「设置公式项数」范围 1..36），用全屏列表选，不再用 iOS 原生小滚轮
 		for (int i = 1; i <= 36; i++) _terms.Items.Add(CnNum(i) + "项");
@@ -557,17 +565,83 @@ public class WorkbenchPage : ContentPage
 		HookSettings();
 	}
 
-	// ---------- 记忆上次设置（公式查询等窗口） ----------
+	// ---------- 界面记忆（统一走 Services/UiState.cs；本页只声明「哪个控件记到哪个键」） ----------
+
+	/// <summary>老版本（wset_{mode}_xxx）的键名，只在 MigrateLegacySettings 里读一次，不再写入。</summary>
 	private string Sk(string name) { return "wset_" + _mode + "_" + name; }
 
+	/// <summary>窗口号 = 本页负责的窗口编号（与标题「窗口N」一致）。</summary>
+	private static int WindowOf(string mode)
+	{
+		int i = Array.IndexOf(WindowNav.Modes, mode);
+		return (i >= 0 && i < 9) ? i + 1 : 1;
+	}
+
+	/// <summary>
+	/// 老版本（wset_{mode}_xxx）一次性搬到新键 ui.windowN.*，免得升级后设置回默认。
+	/// 只搬走过 v4 默认值修正的（wset_ver>=4）；更老的直接吃源码默认值，
+	/// 免得把当年写坏的「排除相同/保存公式/公式级别」带回来。
+	/// </summary>
+	private void MigrateLegacySettings()
+	{
+		if (UiState.Get(_win, "migrated", false)) return;
+		try
+		{
+			if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) >= 4)
+			{
+				UiState.Set(_win, "sort", PrefInt(Sk("sort"), _sort.SelectedIndex));
+				UiState.Set(_win, "dir", PrefInt(Sk("dir"), _dir.SelectedIndex));
+				UiState.Set(_win, "class", PrefInt(Sk("class"), _class.SelectedIndex));
+				UiState.Set(_win, "level", PrefInt(Sk("level"), _level.SelectedIndex));
+				UiState.Set(_win, "stage", PrefInt(Sk("stage"), _stage.SelectedIndex));
+				UiState.Set(_win, "terms", PrefInt(Sk("terms"), _terms.SelectedIndex));
+				UiState.Set(_win, "display", PrefInt(Sk("display2"), _display.SelectedIndex));
+				UiState.Set(_win, "showMode", PrefInt(Sk("showMode"), _showMode.SelectedIndex));
+				UiState.Set(_win, "func", PrefInt(Sk("func"), _func.SelectedIndex));
+				UiState.Set(_win, "stageN", PrefText(Sk("stageN"), _stageN.Text ?? ""));
+				UiState.Set(_win, "excludeN", PrefText(Sk("exN"), _excludeN.Text ?? ""));
+				UiState.Set(_win, "findN", PrefText(Sk("findN"), _findN.Text ?? ""));
+				UiState.Set(_win, "historyN", PrefText(Sk("histN"), _historyN.Text ?? ""));
+				UiState.Set(_win, "left", PrefText(Sk("left"), _left.Text ?? ""));
+				UiState.Set(_win, "right", PrefText(Sk("right"), _right.Text ?? ""));
+				UiState.Set(_win, "saveFormula", PrefBool(Sk("saveF"), _saveFormula.IsChecked));
+				UiState.Set(_win, "zyk", PrefBool(Sk("zyk"), _zyk.IsChecked));
+				UiState.Set(_win, "excludeSame", PrefBool(Sk("exSame"), _excludeSame.IsChecked));
+				UiState.Set(_win, "forceParam", PrefBool(Sk("force"), _forceParam.IsChecked));
+				UiState.Set(_win, "limitFind", PrefBool(Sk("limit"), _limitFind.IsChecked));
+				UiState.Set(_win, "history", PrefBool(Sk("hist"), _history.IsChecked));
+				string ids = PrefText(Sk("params"), "");
+				if (ids.Length > 0) UiState.SetRaw(UiState.KeyOf(_win, "params"), ids);
+				string savedPeriod = PrefText(Sk("period"), "");
+				if (savedPeriod.Length > 0) UiState.Set(_win, "period", savedPeriod);
+			}
+			UiState.Set(_win, "migrated", true);
+		}
+		catch
+		{
+		}
+	}
+
+	private static int PrefInt(string key, int def)
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(key, def); } catch { return def; }
+	}
+
+	private static string PrefText(string key, string def)
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(key, def) ?? def; } catch { return def; }
+	}
+
+	private static bool PrefBool(string key, bool def)
+	{
+		try { return Microsoft.Maui.Storage.Preferences.Get(key, def); } catch { return def; }
+	}
+
+	/// <summary>挂「历史分析期数夹到 100」这类行为钩子 + 建立界面记忆（回填一次）。</summary>
 	private void HookSettings()
 	{
 		try
 		{
-			Picker[] picks = { _sort, _dir, _class, _level, _stage, _period, _terms, _display, _showMode, _func };
-			foreach (Picker p in picks) p.SelectedIndexChanged += delegate { SaveSettings(); };
-			Entry[] edits = { _stageN, _excludeN, _findN, _historyN, _left, _right };
-			foreach (Entry e in edits) e.TextChanged += delegate { SaveSettings(); };
 			// 历史分析期数：输入超过 100 就立刻夹回 100（最多 100 期）
 			_historyN.TextChanged += delegate
 			{
@@ -578,129 +652,56 @@ public class WorkbenchPage : ContentPage
 			{
 				if (!_fillingPeriod) RefreshBaseNote(DrawStore.Rows);
 			};
-			CheckBox[] checks = { _saveFormula, _zyk, _excludeSame, _forceParam, _limitFind, _history };
-			foreach (CheckBox c in checks) c.CheckedChanged += delegate { SaveSettings(); };
-			// 老版本存过「重计算」默认值（排除相同/历史/强制/只要/左右界 4）→ 一次性回到「最少计算」
-			try
-			{
-				if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) < 2)
-				{
-					Microsoft.Maui.Storage.Preferences.Set(Sk("exSame"), false);
-					Microsoft.Maui.Storage.Preferences.Set(Sk("hist"), false);
-					Microsoft.Maui.Storage.Preferences.Set(Sk("force"), false);
-					Microsoft.Maui.Storage.Preferences.Set(Sk("limit"), false);
-					Microsoft.Maui.Storage.Preferences.Set(Sk("left"), "0");
-					Microsoft.Maui.Storage.Preferences.Set(Sk("right"), "0");
-					Microsoft.Maui.Storage.Preferences.Set(Sk("histN"), "100");
-					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 2);
-				}
-				// v3：源码默认「保存公式」= 不勾（BaseData.cpp 18172-18175 的 Ini 默认 0），
-				// 以前本版默认勾上，老用户全被存成 true → 一次性回到源码默认。
-				if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) < 3)
-				{
-					Microsoft.Maui.Storage.Preferences.Set(Sk("saveF"), false);
-					Microsoft.Maui.Storage.Preferences.Set(Sk("zyk"), false);
-					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 3);
-				}
-				// v4：公式级别默认回到源码的 0 = 一级公式（BaseData.cpp 18105-18108 / XiaoYaoDlg 3158）
-				if (Microsoft.Maui.Storage.Preferences.Get("wset_ver", 0) < 4)
-				{
-					Microsoft.Maui.Storage.Preferences.Set(Sk("level"), 0);
-					Microsoft.Maui.Storage.Preferences.Set("wset_ver", 4);
-				}
-			}
-			catch
-			{
-			}
-			LoadSettings();
+			MigrateLegacySettings();
+			BindSettings();
+			_ui.Load();          // 回填（期间控件事件不写回）
+			UpdateParamButton();
 		}
 		catch
 		{
 		}
 	}
 
-	private void SaveSettings()
+	/// <summary>
+	/// 哪些控件记到哪个键（窗口1）。加新控件只要在这里补一行；
+	/// 值的读写/防抖/落盘都由 UiBinder + UiState 统一负责，页面里不再出现 Preferences。
+	/// </summary>
+	private void BindSettings()
 	{
-		try
-		{
-			if (_fillingPeriod) return;   // 重建查询期列表时的选中变化不算用户设置
-			Microsoft.Maui.Storage.Preferences.Set(Sk("sort"), _sort.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("dir"), _dir.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("class"), _class.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("level"), _level.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("stage"), _stage.SelectedIndex);
-			// 查询期：存的是**目标期标签**（如「2026年344期」），下次打开原样恢复；
-			// 恢复不到才回默认（列表最后一项 = 最新开出的下一期），不会退回基准期。
-			if (_period.SelectedIndex >= 0 && _period.SelectedIndex < _period.Items.Count)
-				Microsoft.Maui.Storage.Preferences.Set(Sk("period"), _period.Items[_period.SelectedIndex] ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("terms"), _terms.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("display2"), _display.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("showMode"), _showMode.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("func"), _func.SelectedIndex);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("stageN"), _stageN.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("exN"), _excludeN.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("findN"), _findN.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("histN"), _historyN.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("left"), _left.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("right"), _right.Text ?? "");
-			Microsoft.Maui.Storage.Preferences.Set(Sk("saveF"), _saveFormula.IsChecked);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("zyk"), _zyk.IsChecked);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("exSame"), _excludeSame.IsChecked);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("force"), _forceParam.IsChecked);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("limit"), _limitFind.IsChecked);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("hist"), _history.IsChecked);
-			System.Text.StringBuilder sb = new System.Text.StringBuilder();
-			foreach (int id in ParamPool.Selected) sb.Append(id).Append(',');
-			Microsoft.Maui.Storage.Preferences.Set(Sk("params"), sb.ToString());
-		}
-		catch
-		{
-		}
-	}
-
-	private void LoadSettings()
-	{
-		try
-		{
-			_sort.SelectedIndex = Math.Min(_sort.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("sort"), _sort.SelectedIndex)));
-			_dir.SelectedIndex = Math.Min(_dir.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("dir"), _dir.SelectedIndex)));
-			_class.SelectedIndex = Math.Min(_class.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("class"), _class.SelectedIndex)));
-			_level.SelectedIndex = Math.Min(_level.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("level"), _level.SelectedIndex)));
-			_stage.SelectedIndex = Math.Min(_stage.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("stage"), _stage.SelectedIndex)));
-			// 查询期不恢复（见 SaveSettings 注释），默认由 FillPickers 选中最新开出那一期
-			_terms.SelectedIndex = Math.Min(_terms.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("terms"), _terms.SelectedIndex)));
-			_display.SelectedIndex = Math.Min(_display.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("display2"), _display.SelectedIndex)));
-			_showMode.SelectedIndex = Math.Min(_showMode.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("showMode"), _showMode.SelectedIndex)));
-			_func.SelectedIndex = Math.Min(_func.Items.Count - 1, Math.Max(0, Microsoft.Maui.Storage.Preferences.Get(Sk("func"), _func.SelectedIndex)));
-			_stageN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("stageN"), _stageN.Text ?? "");
-			_excludeN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("exN"), _excludeN.Text ?? "");
-			_findN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("findN"), _findN.Text ?? "");
-			_historyN.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("histN"), _historyN.Text ?? "");
-			_left.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("left"), _left.Text ?? "");
-			_right.Text = Microsoft.Maui.Storage.Preferences.Get(Sk("right"), _right.Text ?? "");
-			_saveFormula.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("saveF"), _saveFormula.IsChecked);
-			_zyk.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("zyk"), _zyk.IsChecked);
-			_zyk.IsEnabled = _saveFormula.IsChecked;   // 源码：专用格式只在勾了保存公式时可用
-			_excludeSame.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("exSame"), _excludeSame.IsChecked);
-			_forceParam.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("force"), _forceParam.IsChecked);
-			_limitFind.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("limit"), _limitFind.IsChecked);
-			_history.IsChecked = Microsoft.Maui.Storage.Preferences.Get(Sk("hist"), _history.IsChecked);
-			string ids = Microsoft.Maui.Storage.Preferences.Get(Sk("params"), "");
-			if (ids.Length > 0)
-			{
-				ParamPool.Selected.Clear();
-				foreach (string s in ids.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+		_ui
+			.Picker(_sort, "sort")
+			.Picker(_dir, "dir")
+			.Picker(_class, "class")
+			.Picker(_level, "level")
+			.Picker(_stage, "stage")
+			.Picker(_showMode, "showMode")
+			.Picker(_display, "display")
+			.Picker(_terms, "terms")
+			.Picker(_func, "func")
+			.Period(_period, "period")          // 查询期(目标期)：存标签，列表重建后再恢复（LoadDeferred）
+			.EntryBox(_stageN, "stageN")        // 阶段期数
+			.EntryBox(_excludeN, "excludeN")    // 排除相同 N 期公式
+			.EntryBox(_findN, "findN")          // 只需要找到 N 条
+			.EntryBox(_historyN, "historyN")    // 历史分析 N 期
+			.EntryBox(_left, "left")            // 左界
+			.EntryBox(_right, "right")          // 右界
+			.Check(_saveFormula, "saveFormula")
+			.Check(_zyk, "zyk")
+			.Check(_excludeSame, "excludeSame")
+			.Check(_forceParam, "forceParam")
+			.Check(_limitFind, "limitFind")
+			.Check(_history, "history")
+			// 「已选参数集合」：id 列表 → 逗号串；恢复时回填 ParamPool 并刷新「已选 N 类 M 个」
+			.Ints("params",
+				delegate { return new List<int>(ParamPool.Selected); },
+				delegate (List<int> ids)
 				{
-					int id;
-					if (int.TryParse(s, out id)) ParamPool.Selected.Add(id);
-				}
-				UpdateParamButton();
-			}
-			ApplyLevelRange();
-		}
-		catch
-		{
-		}
+					ParamPool.Selected.Clear();
+					foreach (int id in ids) ParamPool.Selected.Add(id);
+					UpdateParamButton();
+				});
+		// 专用格式只在勾了「保存公式」时可用（源码 XiaoYaoDlg.cpp 3214）：记忆回填后也要对一次
+		_zyk.IsEnabled = _saveFormula.IsChecked;
 	}
 
 	private static View Stack(string label, View field)
@@ -772,6 +773,13 @@ public class WorkbenchPage : ContentPage
 		}
 	}
 
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘（防抖队列里没写完的也不丢）。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
+	}
+
 	private void FillPickers(List<Draw> rows)
 	{
 		// 查询期 = 目标期（逍遥口径，见 XiaoYaoDlg.cpp 3288-3300 / BaseData.cpp 8900-8911）：
@@ -796,9 +804,11 @@ public class WorkbenchPage : ContentPage
 			// 上次选的期次（存的是目标期标签）还在列表里就恢复，否则就用上面的默认值。
 			// 注：列表里每一项都是「目标期」，恢复旧标签不会把基准期带回老日期以外的语义，
 			// 只是把基准改成「那个目标期的上一期」——和用户当时的选择一致。
+			// 值来自统一的界面记忆（ui.windowN.period），这里顺手带上「已恢复上次选的期次」提示；
+			// FillPickers 末尾的 _ui.LoadDeferred() 会再按同一个标签对一次，结果相同。
 			try
 			{
-				string saved = Microsoft.Maui.Storage.Preferences.Get(Sk("period"), "");
+				string saved = UiState.Get(_win, "period", "");
 				if (!string.IsNullOrEmpty(saved))
 				{
 					int at = _period.Items.IndexOf(saved);
@@ -819,6 +829,8 @@ public class WorkbenchPage : ContentPage
 			_fillingPeriod = false;
 		}
 		UpdateParamButton();
+		// 查询期列表刚建好：这时候才能按「上次选的目标期标签」恢复（见 UiBinder.Period）
+		try { _ui.LoadDeferred(); } catch { }
 	}
 
 	/// <summary>期次标签：2026342（年 + 期号）。</summary>
@@ -1073,8 +1085,8 @@ public class WorkbenchPage : ContentPage
 			await DisplayAlertAsync("没有保存", "本次没有找到可保存的公式。", "好");
 			return;
 		}
-		string startDir = Microsoft.Maui.Storage.Preferences.Get(Sk("saveDir"), "公式库");
-		string startName = Microsoft.Maui.Storage.Preferences.Get(Sk("saveName"), "公式库.txt");
+		string startDir = UiState.Get(_win, "saveDir", "公式库");
+		string startName = UiState.Get(_win, "saveName", "公式库.txt");
 		string path = "";
 		try
 		{
@@ -1093,8 +1105,8 @@ public class WorkbenchPage : ContentPage
 			string dir = System.IO.Path.GetDirectoryName(path) ?? XyDirs.Root;
 			string relDir = System.IO.Path.GetRelativePath(XyDirs.Root, dir).Replace('\\', '/');
 			if (relDir == ".") relDir = "";
-			Microsoft.Maui.Storage.Preferences.Set(Sk("saveDir"), relDir);
-			Microsoft.Maui.Storage.Preferences.Set(Sk("saveName"), System.IO.Path.GetFileName(path));
+			UiState.Set(_win, "saveDir", relDir);
+			UiState.Set(_win, "saveName", System.IO.Path.GetFileName(path));
 		}
 		catch
 		{

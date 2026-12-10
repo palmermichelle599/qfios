@@ -38,20 +38,79 @@ internal static class WindowNav
 		return (i >= 0 && i < Names.Length) ? Names[i] : "切换窗口";
 	}
 
+	// ---------------- 九窗口页面实例缓存 ----------------
+	// 用户要求：顶部下拉切来切去，每个窗口的「控件值 / 参数勾选 / 结果区内容 / 滚动位置」必须原样保留，
+	// 不能每次切都新建一个页面。所以这里缓存 9 个 Page 实例，切窗口只换「导航栈顶」：
+	//   PushAsync(目标实例, false) 之后把旧页 RemovePage
+	//   → 栈里始终是 主页 + 当前窗口（右滑一次回主页），而每个窗口的 Page 实例一直活着，状态全在。
+	private static readonly System.Collections.Generic.Dictionary<int, Page> PageCache
+		= new System.Collections.Generic.Dictionary<int, Page>();
+
+	/// <summary>取窗口页实例（首次创建，之后复用同一个实例）。</summary>
 	private static Page PageFor(int i)
 	{
+		Page cached;
+		if (PageCache.TryGetValue(i, out cached) && cached != null) return cached;
+		Page created;
 		switch (i)
 		{
-			case 0: return new WorkbenchPage("query");
-			case 1: return new VerifyPage();
-			case 2: return new BatchPage();
-			case 3: return new StatsPage();
-			case 4: return new SynthPage();
-			case 5: return new GroupPage();
-			case 6: return new PlanPage();
-			case 7: return new RandomPage();
-			case 8: return new LuaPage();
+			case 0: created = new WorkbenchPage("query"); break;
+			case 1: created = new VerifyPage(); break;
+			case 2: created = new BatchPage(); break;
+			case 3: created = new StatsPage(); break;
+			case 4: created = new SynthPage(); break;
+			case 5: created = new GroupPage(); break;
+			case 6: created = new PlanPage(); break;
+			case 7: created = new RandomPage(); break;
+			case 8: created = new LuaPage(); break;
 			default: return null;
+		}
+		PageCache[i] = created;
+		return created;
+	}
+
+	/// <summary>窗口页实例是否已经建过（主页进来时判断用）。</summary>
+	public static bool HasCached(int i) { return PageCache.ContainsKey(i) && PageCache[i] != null; }
+
+	/// <summary>
+	/// 从主页/文件页进入某个窗口：**用缓存实例**（和顶部下拉共享同一个页面，状态不丢）。
+	/// 已经在栈里就不重复压栈。
+	/// </summary>
+	public static async Task OpenWindowAsync(Page from, int idx)
+	{
+		if (from == null) return;
+		Page target = PageFor(idx);
+		if (target == null) return;
+		try
+		{
+			INavigation nav = from.Navigation;
+			if (nav == null) return;
+			foreach (Page p in nav.NavigationStack) if (ReferenceEquals(p, target)) return;
+			await nav.PushAsync(target, true);
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>文件页「点 .fan 直接打开」：复用方案设计窗口的同一实例，载入指定方案。</summary>
+	public static async Task OpenPlanFileAsync(Page from, string path)
+	{
+		Page target = PageFor(6);
+		bool isPlan = target is PlanPage;
+		try
+		{
+			INavigation nav = from != null ? from.Navigation : null;
+			if (nav != null)
+			{
+				bool inStack = false;
+				foreach (Page p in nav.NavigationStack) if (ReferenceEquals(p, target)) { inStack = true; break; }
+				if (!inStack) await nav.PushAsync(target, true);
+			}
+			if (isPlan) ((PlanPage)target).OpenPlan(path);
+		}
+		catch
+		{
 		}
 	}
 
@@ -233,18 +292,53 @@ internal static class WindowNav
 		}
 	}
 
-	/// <summary>切到第 idx 个窗口：浮层已经关掉了，这里只 Push 目标窗口页。</summary>
+	/// <summary>
+	/// 切到第 idx 个窗口：**复用页面实例**，不新建页面。
+	/// 做法：PushAsync(缓存的实例, 无动画) → 把离开的页面从导航栈里 RemovePage。
+	/// 结果：栈里始终是 主页 + 当前窗口（右滑一次回主页），而每个窗口页实例一直活着，
+	/// 控件值、参数勾选、结果区文本、滚动位置都保留（切回来还是离开时那套）。
+	/// </summary>
 	private static async Task SwitchToAsync(Page page, int idx, int cur)
 	{
 		if (page == null || idx == cur) return;
 		Page target = PageFor(idx);
-		if (target == null) return;
+		if (target == null || ReferenceEquals(target, page)) return;
 		try
 		{
 			await Task.Yield();
-			if (page.Navigation != null && page.Navigation.NavigationStack.Count > 0)
+			INavigation nav = page.Navigation;
+			if (nav != null && nav.NavigationStack != null && nav.NavigationStack.Count > 0)
 			{
-				await page.Navigation.PushAsync(target);
+				// 目标已经在栈里（比如从 PlanRunPage 切走又切回）时，先把它上面的页清掉再回到它
+				bool inStack = false;
+				foreach (Page p in nav.NavigationStack) if (ReferenceEquals(p, target)) { inStack = true; break; }
+				if (inStack)
+				{
+					// 没有「激活已有页」的公开 API：用 PopTo 语义手写——从顶往下弹，直到 target 成为栈顶
+					while (nav.NavigationStack.Count > 0 && !ReferenceEquals(nav.NavigationStack[nav.NavigationStack.Count - 1], target))
+					{
+						Page top = nav.NavigationStack[nav.NavigationStack.Count - 1];
+						if (nav.NavigationStack.Count <= 2) break;   // 保留主页
+						nav.RemovePage(top);
+					}
+				}
+				else
+				{
+					await nav.PushAsync(target, false);
+				}
+				// 离开的页面从栈里摘掉（实例仍被 PageCache 持有，状态不丢）
+				try
+				{
+					if (!ReferenceEquals(page, target))
+					{
+						bool stillThere = false;
+						foreach (Page p in nav.NavigationStack) if (ReferenceEquals(p, page)) { stillThere = true; break; }
+						if (stillThere && nav.NavigationStack.Count > 1) nav.RemovePage(page);
+					}
+				}
+				catch
+				{
+				}
 			}
 			else
 			{

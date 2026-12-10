@@ -50,6 +50,8 @@ public class BatchPage : ContentPage
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private readonly Label _progText = new Label { FontSize = 11, TextColor = SubColor, IsVisible = false };
 	private Border _formBox;
+	// 界面记忆（窗口3）：控件 ↔ ui.window3.*（见 Services/UiState.cs、Services/UiBinder.cs）
+	private readonly UiBinder _ui;
 
 	public BatchPage()
 	{
@@ -216,6 +218,24 @@ public class BatchPage : ContentPage
 
 		_input.TextChanged += delegate { UpdateLines(); };
 		UpdateLines();
+
+		// 界面记忆（窗口3）：所有选项都加完了，这里一次回填 + 挂「一改就记」
+		_ui = new UiBinder(3)
+			.Period(_period, "period")          // 期次(目标期)：存标签
+			.Picker(_dir, "dir")                // 方向
+			.EntryBox(_nTerms, "nTerms")        // 查询N期
+			.Picker(_func, "func")              // 功能选择
+			.EntryBox(_left, "left")            // 左界
+			.EntryBox(_right, "right")          // 右界
+			.EntryBox(_paramA, "paramA")        // 参数A
+			.EntryBox(_paramB, "paramB")        // 参数B
+			.Check(_showMaCi, "showMaCi")       // 显码次
+			.Check(_detail, "detail")           // 详细内容
+			.Check(_exclude, "excludeSame")     // 排除相同
+			.EntryBox(_excludeN, "excludeN")    // 排除相同 N 期公式
+			.EntryBox(_group, "group")          // 分组（条/组）
+			.EntryBox(_op, "op");               // 操作（期分公式）
+		_ui.Load();
 	}
 
 	private View BuildSwitcher(int cur)
@@ -317,6 +337,15 @@ public class BatchPage : ContentPage
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
+		// 期次列表刚建好：这时候才能按「上次选的目标期标签」恢复
+		try { _ui.LoadDeferred(); } catch { }
+	}
+
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
 	}
 
 	private async System.Threading.Tasks.Task ExecuteAsync()

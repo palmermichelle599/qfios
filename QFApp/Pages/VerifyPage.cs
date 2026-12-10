@@ -49,6 +49,8 @@ public class VerifyPage : ContentPage
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Grid _resultBox;
 	private Border _formBox;
+	// 界面记忆（窗口2）：控件 ↔ ui.window2.*（见 Services/UiState.cs、Services/UiBinder.cs）
+	private readonly UiBinder _ui;
 
 	public VerifyPage()
 	{
@@ -207,6 +209,18 @@ public class VerifyPage : ContentPage
 		_dir.SelectedIndex = 0;
 
 		_input.TextChanged += delegate { UpdateCount(); };
+
+		// 界面记忆（窗口2）：所有选项都在上面加完了，这里一次回填 + 挂「一改就记」
+		_ui = new UiBinder(2)
+			.Period(_period, "period")          // 期次(目标期)：存标签
+			.EntryBox(_terms, "terms")          // 期数
+			.Picker(_dir, "dir")                // 方向
+			.EntryBox(_left, "left")            // 左界
+			.EntryBox(_right, "right")          // 右界
+			.EntryBox(_paramA, "paramA")        // 参数A
+			.EntryBox(_paramB, "paramB")        // 参数B
+			.Picker(_func, "func");             // 功能选择
+		_ui.Load();
 	}
 
 	private static View F(string label, View control)
@@ -285,6 +299,15 @@ public class VerifyPage : ContentPage
 			}
 		}
 		_period.SelectedIndex = _period.Items.Count - 1;
+		// 期次列表刚建好：这时候才能按「上次选的目标期标签」恢复
+		try { _ui.LoadDeferred(); } catch { }
+	}
+
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
 	}
 
 	private async System.Threading.Tasks.Task ExecuteAsync()

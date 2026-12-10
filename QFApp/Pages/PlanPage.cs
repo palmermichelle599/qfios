@@ -198,9 +198,25 @@ public class PlanPage : ContentPage
 	private bool _running;
 	private System.Threading.CancellationTokenSource _cts;
 
-	// ---------------------------------------------------------------- 设置记忆
-	// 只记「用户看得见、下次还想沿用」的选项（键统一 plan_ui_ 前缀），
-	// 不记选中的步骤索引、剪贴板这类内部状态。
+	// ---------------------------------------------------------------- 设置记忆（窗口7）
+	// 统一走 Services/UiState.cs：键 = ui.window7.xxx（通用档）/ ui.window7.plan{hash}.xxx（按方案一档）。
+	// 只记「用户看得见、下次还想沿用」的选项，不记选中的步骤索引、剪贴板这类内部状态。
+	//
+	// 【方案值 vs UI 记忆】—— 改动前先读这条：
+	//   1) 打开方案 → **方案优先**：步骤参数一律由 FillDesignFromStep 从 .fan 里读出来回填设计区；
+	//      运算页设置按「这个方案自己那一档」恢复，没有这一档就保持当前值，
+	//      绝不拿「上次的通用 UI 记忆」去盖方案里的东西；
+	//   2) 用户手改 → 记到「该方案那一档」+ 通用档；
+	//   3) 通用档（ui.window7.xxx）只服务「没打开方案 / 新建方案」的场景；
+	//   4) 回填期间（_suspendUiSave / _designBinding）一律不写记忆：方案值不会污染记忆，
+	//      点选步骤回填也不会把方案里的值写进通用档。
+	private UiBinder _ui;             // 窗口7 通用档：运算页（无方案 / 新建方案）
+	private UiBinder _designUi;       // 窗口7 通用档：设计区「新步骤」模板
+	private UiBinder _planUi;         // 当前方案自己的一档（打开方案时优先；没打开时 Off）
+	private string _planPath;         // 上一份方案的路径（判断有没有换方案）
+	private bool _suspendUiSave;      // 正在程序化回填控件：这期间不写记忆
+
+	// 老版本键（plan_ui_*）：只用于一次性迁移，不再写入
 	private const string UiPrefPrefix = "plan_ui_";
 	private const string PrefPeriod = UiPrefPrefix + "period";     // 期次（存标签文本，如 2026年342期）
 	private const string PrefRounds = UiPrefPrefix + "rounds";     // 连算N期
@@ -209,7 +225,6 @@ public class PlanPage : ContentPage
 	private const string PrefCalc = UiPrefPrefix + "calc";         // 计算方案（SelectedIndex）
 	private const string PrefTiqu = UiPrefPrefix + "tiqu";         // 结果提取/提取方式（SelectedIndex）
 	private const string PrefDetail = UiPrefPrefix + "detail";     // 详细内容勾选
-	private bool _restoringPrefs;   // 正在按 Preferences 恢复：这期间的选择变化不写回，免得把默认值盖掉
 
 	// ---------------------------------------------------------------- 步骤弹出菜单
 	// 贴在按下的那一行旁边的小菜单（页面级浮层），点空白处关闭
@@ -801,15 +816,16 @@ public class PlanPage : ContentPage
 		_opCalc.Items.Add("送数据中心");
 		_opCalc.SelectedIndex = 0;
 
-		// 上面是「没存过」时的默认值；存过就用上次的，再挂上「一改就存」的监听
+		// 上面是「没存过」时的默认值；下面先搬老键，再统一回填一次 + 挂「一改就记」
 		// 连算期数默认/上限都是 100 期（超过就夹回 100；输入时立刻纠正）
 		_opTerms.TextChanged += delegate
 		{
 			int v;
 			if (int.TryParse((_opTerms.Text ?? "").Trim(), out v) && v > 100) _opTerms.Text = "100";
 		};
-		RestoreUiPrefs();
-		HookUiPrefs();
+		MigrateLegacyPrefs();
+		BindUiPrefs();
+		_ui.Load();
 
 		LoadList();
 	}
@@ -818,8 +834,8 @@ public class PlanPage : ContentPage
 	{
 		base.OnAppearing();
 		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
-		// 重建期次列表不算「用户改设置」，这段里不写 Preferences，免得把上次选的期次盖掉
-		_restoringPrefs = true;
+		// 重建期次列表不算「用户改设置」：这段里不写记忆，免得把上次选的期次盖掉
+		_suspendUiSave = true;
 		try
 		{
 			_opPeriod.Items.Clear();
@@ -840,18 +856,14 @@ public class PlanPage : ContentPage
 				if (!string.IsNullOrEmpty(nextP) && !_opPeriod.Items.Contains(nextP)) _opPeriod.Items.Add(nextP);
 				// 默认：最后一项 = 最新开出的下一期（目标期）
 				_opPeriod.SelectedIndex = _opPeriod.Items.Count - 1;
-				// 记忆上次选的**目标期**标签；还在列表里就恢复它（不会退回基准期）
-				string saved = PrefText(PrefPeriod, "");
-				if (!string.IsNullOrEmpty(saved))
-				{
-					int at = _opPeriod.Items.IndexOf(saved);
-					if (at >= 0) _opPeriod.SelectedIndex = at;
-				}
+				// 上次选的**目标期**标签由 UiBinder.Period 恢复（见下面 finally 里的 LoadDeferred）
 			}
 		}
 		finally
 		{
-			_restoringPrefs = false;
+			_suspendUiSave = false;
+			// 期次列表刚建好：按标签恢复 —— 先通用档、再方案档（方案优先，最后写生效）
+			try { _ui.LoadDeferred(); _planUi.LoadDeferred(); } catch { }
 		}
 	}
 
@@ -872,6 +884,8 @@ public class PlanPage : ContentPage
 	protected override void OnDisappearing()
 	{
 		HideStepMenuPopup();
+		// 离开页面：把运算页/设计区的当前值全写一遍并立刻落盘（兜底，防抖队列里没写完的也不丢）
+		try { _ui.SaveNow(); _designUi.SaveNow(); _planUi.SaveNow(); } catch { }
 		base.OnDisappearing();
 	}
 
@@ -950,67 +964,121 @@ public class PlanPage : ContentPage
 		try { return Microsoft.Maui.Storage.Preferences.Get(key, def); } catch { return def; }
 	}
 
-	private static int PrefIndex(string key, int def, int count)
+	/// <summary>老版本（plan_ui_*）一次性搬到 ui.window7.*，免得升级后设置回默认。</summary>
+	private void MigrateLegacyPrefs()
 	{
-		if (count <= 0) return -1;
-		return Math.Max(0, Math.Min(PrefInt(key, def), count - 1));
-	}
-
-	private void SavePref(string key, string value)
-	{
-		if (_restoringPrefs) return;
-		try { Microsoft.Maui.Storage.Preferences.Set(key, value ?? ""); } catch { }
-	}
-
-	private void SavePref(string key, int value)
-	{
-		if (_restoringPrefs) return;
-		try { Microsoft.Maui.Storage.Preferences.Set(key, value); } catch { }
-	}
-
-	private void SavePref(string key, bool value)
-	{
-		if (_restoringPrefs) return;
-		try { Microsoft.Maui.Storage.Preferences.Set(key, value); } catch { }
-	}
-
-	/// <summary>按上次保存的选择恢复「运算/设计」页的控件；没存过就保持构造函数里的默认值。</summary>
-	private void RestoreUiPrefs()
-	{
-		_restoringPrefs = true;
+		if (UiState.Get(7, "migrated", false)) return;
 		try
 		{
-			_opTerms.Text = PrefText(PrefRounds, "100");
-			_opDir.SelectedIndex = PrefIndex(PrefDir, 0, _opDir.Items.Count);
-			_opTongwei.SelectedIndex = PrefIndex(PrefTongwei, 0, _opTongwei.Items.Count);
-			_opCalc.SelectedIndex = PrefIndex(PrefCalc, 0, _opCalc.Items.Count);
-			_dTiqu.SelectedIndex = PrefIndex(PrefTiqu, 0, _dTiqu.Items.Count);
-			_opDetail.IsChecked = PrefFlag(PrefDetail, true);
-			// 期次要等 OnAppearing 建好列表再按标签恢复
+			UiState.Set(7, "terms", PrefText(PrefRounds, "100"));
+			UiState.Set(7, "dir", PrefInt(PrefDir, _opDir.SelectedIndex));
+			UiState.Set(7, "tongwei", PrefInt(PrefTongwei, _opTongwei.SelectedIndex));
+			UiState.Set(7, "calc", PrefInt(PrefCalc, _opCalc.SelectedIndex));
+			UiState.Set(7, "designTiqu", PrefInt(PrefTiqu, _dTiqu.SelectedIndex));
+			UiState.Set(7, "detail", PrefFlag(PrefDetail, true));
+			string period = PrefText(PrefPeriod, "");
+			if (period.Length > 0) UiState.Set(7, "period", period);
+			UiState.Set(7, "migrated", true);
 		}
-		finally
+		catch
 		{
-			_restoringPrefs = false;
 		}
 	}
 
-	/// <summary>用户改哪项就记哪项（恢复阶段被 _restoringPrefs 挡住）。</summary>
-	private void HookUiPrefs()
+	/// <summary>
+	/// 哪些控件记到哪个键（窗口7）。加新控件只要在下面补一行；
+	/// 值的读写/防抖/落盘都由 UiBinder + UiState 统一负责，页面里不再直接碰 Preferences。
+	/// </summary>
+	private void BindUiPrefs()
 	{
-		_opTerms.TextChanged += delegate { SavePref(PrefRounds, _opTerms.Text ?? ""); };
-		_opDir.SelectedIndexChanged += delegate { if (_opDir.SelectedIndex >= 0) SavePref(PrefDir, _opDir.SelectedIndex); };
-		_opTongwei.SelectedIndexChanged += delegate { if (_opTongwei.SelectedIndex >= 0) SavePref(PrefTongwei, _opTongwei.SelectedIndex); };
-		_opCalc.SelectedIndexChanged += delegate { if (_opCalc.SelectedIndex >= 0) SavePref(PrefCalc, _opCalc.SelectedIndex); };
-		_dTiqu.SelectedIndexChanged += delegate { if (_dTiqu.SelectedIndex >= 0) SavePref(PrefTiqu, _dTiqu.SelectedIndex); };
-		_opDetail.CheckedChanged += delegate { SavePref(PrefDetail, _opDetail.IsChecked); };
-		// 期次：存的是**目标期标签**（如「2026年344期」），下次打开原样恢复；
-		// 恢复不到（换了开奖数据/那一期已不在列表里）才回默认的最后一项 = 最新开出的下一期。
-		_opPeriod.SelectedIndexChanged += delegate
+		// 运算页（通用档）：没打开方案 / 新建方案时用的默认值
+		_ui = new UiBinder(7);
+		// 回填期间不写记忆（重建期次列表等程序化赋值不算用户设置）
+		_ui.Suppress = delegate { return _suspendUiSave; };
+		_ui
+			.Period(_opPeriod, "period")        // 运算页：期次(目标期)，存标签
+			.EntryBox(_opTerms, "terms")        // 运算页：连算N期
+			.Picker(_opDir, "dir")              // 运算页：方向
+			.Picker(_opTongwei, "tongwei")      // 运算页：同位（原版「同名/同位」那一项）
+			.Picker(_opCalc, "calc")            // 运算页：计算方案
+			.Check(_opDetail, "detail");        // 运算页：详细内容
+
+		// 「设计」页（新步骤选择区）：只是「新建步骤」的模板。
+		// 一旦绑到方案里的某一步（_designStep >= 0），这些值就属于方案、不算 UI 记忆：
+		// 点选步骤回填（_designBinding）和之后的手改都不写 —— 方案值不会污染记忆。
+		_designUi = new UiBinder(7);
+		_designUi.Suppress = delegate { return _suspendUiSave || _designBinding || _designStep >= 0; };
+		_designUi
+			.PickerText(_dType, "designType")   // 步骤类型（按条目文字记，列表会被重建）
+			.PickerText(_dAct, "designAct")     // 步骤
+			.EntryBox(_dNum1, "designNum1")     // 数字参数1
+			.EntryBox(_dNum2, "designNum2")     // 数字参数2
+			.Picker(_dTiqu, "designTiqu")       // 结果提取
+			.Picker(_dSubmit, "designSubmit")   // 上交方式
+			.EntryBox(_dText, "designText");    // 目录/文本参数
+
+		// 当前方案自己的一档：打开方案时 Off→On 并按它恢复（见 ApplyPlanUi）
+		_planUi = new UiBinder(7).Off();
+		_planUi.Suppress = delegate { return _suspendUiSave; };
+		_planUi
+			.Period(_opPeriod, "period")
+			.EntryBox(_opTerms, "terms")
+			.Picker(_opDir, "dir")
+			.Picker(_opTongwei, "tongwei")
+			.Picker(_opCalc, "calc")
+			.Check(_opDetail, "detail");
+	}
+
+	/// <summary>
+	/// 某个方案的记忆档名：用「相对 XY 的方案路径 + 文件大小」算 FNV-1a 短哈希。
+	/// 不用文件名（不同目录下的同名 .fan 会串），也不用绝对路径（沙盒路径随安装变化）。
+	/// </summary>
+	private static string PlanScopeOf(string path)
+	{
+		if (string.IsNullOrEmpty(path)) return null;
+		string key = path;
+		try
 		{
-			if (_restoringPrefs) return;
-			int i = _opPeriod.SelectedIndex;
-			if (i >= 0 && i < _opPeriod.Items.Count) SavePref(PrefPeriod, _opPeriod.Items[i] ?? "");
-		};
+			string rel = XyDirs.ToXyRelative(path);
+			long len = -1;
+			try { len = new FileInfo(path).Length; } catch { }
+			key = (rel ?? path) + "|" + len;
+		}
+		catch
+		{
+		}
+		uint h = 2166136261u;
+		for (int i = 0; i < key.Length; i++)
+		{
+			h ^= key[i];
+			h *= 16777619u;
+		}
+		return "plan" + h.ToString("x8");
+	}
+
+	/// <summary>
+	/// 打开方案时切到「这个方案自己的一档」：有记录就按它恢复，没有就保持当前值
+	/// （绝不拿通用 UI 记忆去盖方案）。同一份方案重复点不重复套档。
+	/// </summary>
+	private void ApplyPlanUi(string path)
+	{
+		string scope = PlanScopeOf(path);
+		if (scope == null)
+		{
+			_planUi.Off();
+			_planPath = null;
+			return;
+		}
+		if (string.Equals(path, _planPath, StringComparison.Ordinal))
+		{
+			_planUi.LoadDeferred();
+			return;
+		}
+		_planPath = path;
+		_planUi.SetScope(scope);
+		_planUi.On();
+		_planUi.Load();
+		_planUi.LoadDeferred();
 	}
 
 	/// <summary>从「文件」页点某个 .fan 进来：直接载入并切到「运算」页签。</summary>
@@ -1045,6 +1113,23 @@ public class PlanPage : ContentPage
 		if (_headerBar != null) _headerBar.IsVisible = index == 0 || index == 3;
 		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
+		// 切回本页签时确保「方案流程」还在：隐藏/显示兄弟面板后 iOS 上 ScrollView 里那块
+		// 有时会被重排成 0 高（表现为只剩标题、树空白）。这里在必要时重建一次并恢复选中行。
+		if (index != 3)
+		{
+			try
+			{
+				bool empty = _flowList == null || _flowList.Children.Count == 0;
+				bool zeroHeight = _treeBlock != null && _treeBlock.Height <= 0 && _treeAllLines != null && _treeAllLines.Count > 0;
+				if (empty || zeroHeight) RenderDesignTree();
+				if (_treeSelectedLine >= 0) SetTreeSelection(_treeSelectedLine);
+				if (_flowPanelScroll != null) _flowPanelScroll.InvalidateMeasure();
+				if (_treeBlock != null) _treeBlock.InvalidateMeasure();
+			}
+			catch
+			{
+			}
+		}
 		if (index == 2) BuildInfo();
 	}
 
@@ -1370,6 +1455,7 @@ public class PlanPage : ContentPage
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		FillDesignFromStep(index);
+		HighlightFlow(index);   // 返回设置也让这一步保持高亮（与点选一致）
 		Toast("已把第 " + (index + 1) + " 步的参数带回「新步骤选择」区");
 	}
 
@@ -1708,7 +1794,25 @@ public class PlanPage : ContentPage
 	/// </summary>
 	private void RenderDesignTree()
 	{
-		if (_treeAllLines == null || _treeAllLines.Count == 0 || _treeAllColors == null || _treeAllNodes == null) return;
+		if (_treeAllLines == null || _treeAllLines.Count == 0 || _treeAllColors == null || _treeAllNodes == null)
+		{
+			// 没有可显示的行时也要给个明确说明，不能留一块空白
+			try
+			{
+				_flowList.Children.Clear();
+				_flowList.Children.Add(new Label
+				{
+					Text = _current == null ? "还没有加载方案。" : "这个方案没有步骤。",
+					FontSize = 12,
+					TextColor = SubColor,
+					Margin = new Thickness(4, 6)
+				});
+			}
+			catch
+			{
+			}
+			return;
+		}
 		int total = _treeAllLines.Count;
 		int show = Math.Min(Math.Max(1, _treeShowCount), total);
 		_treeShowCount = show;
@@ -3169,6 +3273,8 @@ public class PlanPage : ContentPage
 				_cacheScheme = _tree;
 			}
 			_currentPath = path;
+			// 方案值优先：切到「这份方案自己的一档」（见本文件顶部「方案值 vs UI 记忆」）
+			try { ApplyPlanUi(path); } catch { }
 			PerfLog("parse(FanFile+XyFanScheme)" + (cached ? "(缓存命中)" : ""), sw.ElapsedMilliseconds);
 
 			// 步骤树：照 FanganXy.cpp:1072 ShowTermTreeText / :203 ShowTermItem / :352 ShowSubTermItem 重建：
@@ -3304,6 +3410,8 @@ public class PlanPage : ContentPage
 			_treeLineNodes.Clear();
 			_treeSelectedLine = -1;
 			_flow.Text = "读取失败：" + ex.Message;
+			// 方案没读出来：不再按「上一份方案」的记忆档写东西
+			try { _planUi.Off(); _planPath = null; } catch { }
 			try { _ = DisplayAlert("读取失败", ex.Message, "好"); } catch { }
 		}
 	}

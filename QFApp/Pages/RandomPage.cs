@@ -60,6 +60,8 @@ public class RandomPage : ContentPage
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Grid _formRow;
+	// 界面记忆（窗口8）：控件 ↔ ui.window8.*（见 Services/UiState.cs、Services/UiBinder.cs）
+	private readonly UiBinder _ui;
 
 	public RandomPage()
 	{
@@ -229,6 +231,35 @@ public class RandomPage : ContentPage
 
 		foreach (string f in WindowSpecs.Of("random").Funcs) _func.Items.Add(f);
 		_func.SelectedIndex = 0;
+
+		// 界面记忆（窗口8）：所有选项都加完了，这里一次回填 + 挂「一改就记」
+		_ui = new UiBinder(8)
+			.Picker(_sort, "sort")              // 平码球序
+			.Picker(_dir, "dir")                // 计算方向
+			.Period(_period, "period")          // 期次(目标期)：存标签
+			.Radio(_direct, "formDirect")       // 公式属性：直接生成
+			.Radio(_mixed, "formMixed")         // 公式属性：混合属性
+			.Picker(_class, "class")            // 公式属性类
+			.EntryBox(_termFrom, "termFrom")    // 公式项数（从）
+			.EntryBox(_termTo, "termTo")        // 公式项数（到）
+			.Check(_zyk, "zyk")                 // 专用库
+			.Radio(_fixed, "numFixed")          // 数字项：固定值
+			.Radio(_rand, "numRand")            // 数字项：模数内变化
+			.EntryBox(_fixedVal, "fixedVal")    // 固定值
+			.Check(_exclude, "excludeSame")     // 排除相同
+			.EntryBox(_excludeN, "excludeN")    // 排除相同 N 期公式
+			.EntryBox(_kuCount, "kuCount")      // 创建 N 库
+			.EntryBox(_kuStart, "kuStart")      // 从第 N 库开始
+			.EntryBox(_perKu, "perKu")          // 每库 N 条公式
+			.Check(_only, "only")               // 只选择
+			.EntryBox(_onlyTerms, "onlyTerms")  // 只选择 N 期
+			.EntryBox(_hitFrom, "hitFrom")      // 命中（从）
+			.EntryBox(_hitTo, "hitTo")          // 命中（到）
+			.Picker(_type, "type")              // 公式类型
+			.EntryBox(_left, "left")            // 左界
+			.EntryBox(_right, "right")          // 右界
+			.Picker(_func, "func");             // 功能选择
+		_ui.Load();
 	}
 
 	private static View F(string label, View control)
@@ -304,6 +335,15 @@ public class RandomPage : ContentPage
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
+		// 期次列表刚建好：这时候才能按「上次选的目标期标签」恢复
+		try { _ui.LoadDeferred(); } catch { }
+	}
+
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
 	}
 
 	private string BuildTokens()

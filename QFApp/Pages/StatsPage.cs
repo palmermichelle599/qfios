@@ -49,6 +49,8 @@ public class StatsPage : ContentPage
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Border _pickPanel;
 	private Border _formPanel;
+	// 界面记忆（窗口4）：控件 ↔ ui.window4.*（见 Services/UiState.cs、Services/UiBinder.cs）
+	private readonly UiBinder _ui;
 
 	public StatsPage()
 	{
@@ -191,6 +193,19 @@ public class StatsPage : ContentPage
 		for (int ci = 0; ci < MxyEngine.ClassNames.Length; ci++)
 			_class.Items.Add(MxyEngine.ClassNames[ci] + "公式[模" + MxyEngine.ClassMods[ci].ToString("00") + "]");
 		_class.SelectedIndex = 0;
+
+		// 界面记忆（窗口4）：所有选项都加完了，这里一次回填 + 挂「一改就记」
+		_ui = new UiBinder(4)
+			.Picker(_dir, "dir")                // 计算方向
+			.Period(_period, "period")          // 期次(目标期)：存标签
+			.Check(_force, "force")             // 强制号码
+			.Check(_split, "split")             // 分属性显示
+			.Check(_maCi, "maCi")               // 显示码次
+			.Picker(_class, "class")            // 公式属性类
+			.Picker(_func, "func")              // 功能选择
+			.EntryBox(_paramA, "paramA")        // 参数A
+			.EntryBox(_paramB, "paramB");       // 参数B
+		_ui.Load();
 	}
 
 	/// <summary>
@@ -385,6 +400,15 @@ public class StatsPage : ContentPage
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
+		// 期次列表刚建好：这时候才能按「上次选的目标期标签」恢复
+		try { _ui.LoadDeferred(); } catch { }
+	}
+
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
 	}
 
 	private async System.Threading.Tasks.Task ExecuteAsync()

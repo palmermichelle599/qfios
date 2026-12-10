@@ -21,7 +21,33 @@ public class AboutPage : ContentPage
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 12, Padding = new Thickness(16, 16, 16, 28) };
 
-		root.Children.Add(new Label { Text = Theme.AppTitle, FontSize = 22, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		// 标题（隐藏入口）：长按 0.7 秒 → 「清除所有界面记忆」。
+		// 用 Button 而不是 Label，是因为 MAUI 没有内置的长按手势；Button 的
+		// Pressed/Released 事件能拿到真实按压时长，外观按标题样式摆（透明底、无边距）。
+		Button titleBtn = new Button
+		{
+			Text = Theme.AppTitle,
+			FontSize = 22,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = TitleColor,
+			BackgroundColor = Colors.Transparent,
+			BorderWidth = 0,
+			Padding = new Thickness(0),
+			HeightRequest = 36,
+			HorizontalOptions = LayoutOptions.Start,
+			VerticalOptions = LayoutOptions.Center
+		};
+		DateTime pressAt = DateTime.MinValue;
+		titleBtn.Pressed += delegate { pressAt = DateTime.Now; };
+		titleBtn.Released += async delegate
+		{
+			if (pressAt == DateTime.MinValue) return;
+			double held = (DateTime.Now - pressAt).TotalMilliseconds;
+			pressAt = DateTime.MinValue;
+			if (held < 700) return;          // 普通点按不算：隐藏入口只认长按
+			await ShowUiMemoryResetAsync();
+		};
+		root.Children.Add(titleBtn);
 		root.Children.Add(new Label { Text = "版本 " + Theme.BuildStamp, FontSize = 12, TextColor = SubColor });
 
 		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n当前模式：" + AppMode.Text + "（首页可切换在线/离线；离线只用本地缓存和包内数据）"));
@@ -112,6 +138,44 @@ public class AboutPage : ContentPage
 		root.Children.Add(Card("功能", "窗口1–9 全部功能已移植：公式查询/验证/批量/统计/综合/分组/方案/随机/脚本，\n共 74 个原版功能（注册名 98 个）。"));
 
 		Content = new ScrollView { Content = root };
+	}
+
+	/// <summary>
+	/// 隐藏入口（长按「关于」页标题 0.7 秒）：「清除所有界面记忆」。
+	/// 界面记忆只影响控件默认值 —— 不动任何计算逻辑、不改 .fan 方案文件、
+	/// 也不碰 AI Key / 彩种 / 主题这些业务设置。
+	/// </summary>
+	private async System.Threading.Tasks.Task ShowUiMemoryResetAsync()
+	{
+		string pick = await DisplayActionSheetAsync("界面记忆 · 隐藏入口", "取消", null, "清除所有界面记忆", "清除某一个窗口");
+		if (pick == "清除所有界面记忆")
+		{
+			int total = 0;
+			try { total = UiState.CountAll(); } catch { }
+			bool ok = await DisplayAlertAsync("清除所有界面记忆",
+				"将清掉 9 个窗口共 " + total + " 项界面设置（只影响控件默认值，不动计算逻辑、方案文件、AI Key/彩种）。\n\n继续？",
+				"清除", "取消");
+			if (!ok) return;
+			try { UiState.ClearAll(); } catch { }
+			await DisplayAlertAsync("已清除", "所有窗口的界面设置已回到默认值；再切换到各窗口看到的就是默认值。", "好");
+			return;
+		}
+		if (pick == "清除某一个窗口")
+		{
+			string[] wins = new string[9];
+			for (int i = 0; i < 9; i++)
+			{
+				int c = 0;
+				try { c = UiState.KeysOf(i + 1).Count; } catch { }
+				wins[i] = "窗口" + (i + 1) + "（" + WindowNav.NameOf(i) + "，" + c + " 项）";
+			}
+			string w = await DisplayActionSheetAsync("清除哪个窗口的界面记忆", "取消", null, wins);
+			if (string.IsNullOrEmpty(w) || w == "取消") return;
+			int idx = Array.IndexOf(wins, w);
+			if (idx < 0) return;
+			try { UiState.ClearWindow(idx + 1); } catch { }
+			await DisplayAlertAsync("已清除", "窗口" + (idx + 1) + " 的界面设置已回到默认值。", "好");
+		}
 	}
 
 	private static Border Card(string title, string body)

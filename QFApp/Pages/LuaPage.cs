@@ -42,6 +42,8 @@ public class LuaPage : ContentPage
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
 	private Grid _headRow;
+	// 界面记忆（窗口9）：控件 ↔ ui.window9.*（见 Services/UiState.cs、Services/UiBinder.cs）
+	private readonly UiBinder _ui;
 
 	public LuaPage()
 	{
@@ -149,6 +151,19 @@ public class LuaPage : ContentPage
 
 		_script.TextChanged += delegate { UpdateLines(); };
 		UpdateLines();
+
+		// 界面记忆（窗口9）：脚本正文 + 功能选择都记（下次打开还是上次写的那份脚本）
+		_ui = new UiBinder(9)
+			.EditorBox(_script, "script")
+			.Picker(_func, "func");
+		_ui.Load();
+	}
+
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
 	}
 
 	private void UpdateLines()

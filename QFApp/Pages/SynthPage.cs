@@ -42,6 +42,8 @@ public class SynthPage : ContentPage
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	private readonly ProgressBar _pbar = new ProgressBar { Progress = 0, IsVisible = false, HeightRequest = 4 };
 	private readonly Label _hint = new Label { FontSize = 11, TextColor = SubColor };
+	// 界面记忆（窗口5）：控件 ↔ ui.window5.*（见 Services/UiState.cs、Services/UiBinder.cs）
+	private readonly UiBinder _ui;
 
 	public SynthPage()
 	{
@@ -172,6 +174,19 @@ public class SynthPage : ContentPage
 
 		_input.TextChanged += delegate { UpdateLines(); };
 		UpdateLines();
+
+		// 界面记忆（窗口5）：所有选项都加完了，这里一次回填 + 挂「一改就记」
+		_ui = new UiBinder(5)
+			.Picker(_dir, "dir")                // 方向
+			.Period(_period, "period")          // 期次(目标期)：存标签
+			.Check(_maCi, "maCi")               // 显码次
+			.Check(_detail, "detail")           // 详细信息
+			.Check(_force, "force")             // 强制号码
+			.EntryBox(_groups, "groups")        // 需要组数
+			.EntryBox(_paramA, "paramA")        // 参数A
+			.EntryBox(_paramB, "paramB")        // 参数B
+			.Picker(_func, "func");             // 功能选择
+		_ui.Load();
 	}
 
 	private void UpdateLines()
@@ -275,6 +290,15 @@ public class SynthPage : ContentPage
 			}
 			_period.SelectedIndex = _period.Items.Count - 1;
 		}
+		// 期次列表刚建好：这时候才能按「上次选的目标期标签」恢复
+		try { _ui.LoadDeferred(); } catch { }
+	}
+
+	/// <summary>离开页面：把当前控件值全写一遍并立刻落盘。</summary>
+	protected override void OnDisappearing()
+	{
+		try { _ui.SaveNow(); } catch { }
+		base.OnDisappearing();
 	}
 
 	private async System.Threading.Tasks.Task ExecuteAsync()
