@@ -249,7 +249,7 @@ public static class FormulaLibrary
 			{
 				for (int i = 0; i < XyClassTables.Count; i++)
 				{
-					if (XyClassTables.Mods[i] == mod) return XyClassValue.NameOf(i);
+					if (XyClassValue.ModOf(i) == mod) return XyClassValue.NameOf(i);
 				}
 			}
 		}

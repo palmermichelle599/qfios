@@ -189,16 +189,17 @@ internal static class XyFanText
 		return v;
 	}
 
+	/// <summary>类的模数（内置 25 类 + 自定属性 368 条都支持）；不合法回 49。</summary>
 	public static int ModOf(int cls)
 	{
-		if (cls < 0 || cls >= XyClassTables.Count) return 49;
-		int m = XyClassTables.Mods[cls];
+		int m = XyClassValue.IsValid(cls) ? XyClassValue.ModOf(cls) : 0;
 		return m > 0 ? m : 49;
 	}
 
+	/// <summary>类下标是否合法：源码 g_nTypeCountXiazhu = 内置 25 类 + 自定属性.sh5 的条数。</summary>
 	public static bool ValidClass(int cls)
 	{
-		return cls >= 0 && cls < XyClassTables.Count;
+		return XyClassValue.IsValid(cls);
 	}
 
 	/// <summary>一个「无效数据」：m_nfield[54] = -1（源码 ZeroMemory + 置 -1）。</summary>
@@ -1636,7 +1637,7 @@ internal static class XyFanStepExec
 	{
 		XyZhu z = XyFanText.Empty();
 		if (string.IsNullOrEmpty(text) || !XyFanText.ValidClass(cls)) return z;
-		int mod = XyClassTables.Mods[cls];
+		int mod = XyClassValue.ModOf(cls);
 		if (mod <= 0) return z;
 		foreach (string raw in text.Replace("\r", "").Split('\n'))
 		{
@@ -2354,7 +2355,7 @@ internal static class XyFanStepExec
 			case 21: if (v >= 0 && v <= 22) sv.F[2] = v; break;                      // 设置公式级别类型
 			case 22: if (v == 0 || v == 1) sv.F[18] = v; break;                      // 设置无连中开关
 			case 23: if (XyFanText.ValidClass(v)) sv.F[3] = v; break;                // 设置公式属性
-			case 24: sv.F[3] = XyFanText.Clamp((int)sv.F[3] + v, 0, XyClassTables.Count - 1); break; // 加减公式属性
+			case 24: sv.F[3] = XyFanText.Clamp((int)sv.F[3] + v, 0, XyClassValue.TotalCount - 1); break; // 加减公式属性
 			case 25: if (v == 0 || v == 1) sv.F[17] = v; break;                      // 设置显码数
 			case 26: if (v == 0 || v == 1) sv.F[19] = v; break;                      // 设置强制使用参数
 			case 27: if (v == 0 || v == 1) sv.F[4] = v; break;                       // 设置排除相同
@@ -2863,7 +2864,7 @@ internal static class XyFanStepExec
 			case 7:   // 加减公式属性
 			{
 				XyZhu sv = Settings(run, step);
-				sv.F[4] = XyFanText.Clamp((int)sv.F[4] + step.WorkHelp1, 0, XyClassTables.Count - 1);
+				sv.F[4] = XyFanText.Clamp((int)sv.F[4] + step.WorkHelp1, 0, XyClassValue.TotalCount - 1);
 				sv.F[1] = run.State.Dir;
 				sv.F[10] = run.State.Pos;
 				run.State.WinSet[4] = sv;

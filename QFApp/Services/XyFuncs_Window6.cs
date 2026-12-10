@@ -982,7 +982,7 @@ internal sealed class Xy6FenzuEngine
 		int cls = -1;
 		if (f != null && !string.IsNullOrEmpty(f.Tag)) cls = XyClassValue.IndexOf(f.Tag);
 		if (cls < 0) cls = Ctx.ClassIdx;
-		if (cls < 0 || cls >= XyClassTables.Names.Length) cls = 0;
+		if (cls < 0 || cls >= XyClassValue.TotalCount) cls = 0;
 		return cls;
 	}
 
@@ -1007,7 +1007,7 @@ internal sealed class Xy6FenzuEngine
 				FormulaParser.Formula f = group[fi];
 				if (f == null || f.Terms == null || f.Terms.Length == 0) continue;
 				int cls = ClassOf(f);
-				int mod = XyClassTables.Mods[cls];
+				int mod = XyClassValue.ModOf(cls);
 				if (mod <= 0) continue;
 				int prevP = 0;
 				int rowIdx = PosBase + t;
@@ -1065,7 +1065,7 @@ internal sealed class Xy6FenzuEngine
 			if (usedCount == 1)
 			{
 				rec.Cls = only;
-				rec.Mod = XyClassTables.Mods[only];
+				rec.Mod = XyClassValue.ModOf(only);
 				if (typeCount[only] != null) Array.Copy(typeCount[only], rec.Count, 50);
 			}
 			else if (usedCount > 1)
@@ -1077,7 +1077,7 @@ internal sealed class Xy6FenzuEngine
 				for (int c = 0; c < 25; c++)
 				{
 					if (!typeUsed[c] || typeCount[c] == null) continue;
-					int m2 = XyClassTables.Mods[c];
+					int m2 = XyClassValue.ModOf(c);
 					for (int n = 1; n <= 49; n++)
 					{
 						int v = XyClassValue.Of(c, n, row.Year);
@@ -2077,7 +2077,7 @@ public sealed class Xy6WenbenTongwei : IXyFunc
 			return sb.ToString();
 		}
 		int cls = ctx.ClassIdx;
-		if (cls < 0 || cls >= XyClassTables.Names.Length) cls = 0;
+		if (cls < 0 || cls >= XyClassValue.TotalCount) cls = 0;
 		int mod = XyClassValue.ModOf(cls);
 		if (mod <= 0) mod = 49;
 		int year = ctx.Year;

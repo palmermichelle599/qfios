@@ -782,8 +782,8 @@ public static class MxyEngine
             throw new InvalidOperationException("XyClassTables 类数不符：" + XyClassTables.Count);
         for (int c = 0; c < AttrClasses.Length; c++)
         {
-            if (!string.Equals(XyClassTables.Names[c], AttrClasses[c].Name, StringComparison.Ordinal)
-                || XyClassTables.Mods[c] != AttrClasses[c].Mod)
+            if (!string.Equals(XyClassValue.NameOf(c), AttrClasses[c].Name, StringComparison.Ordinal)
+                || XyClassValue.ModOf(c) != AttrClasses[c].Mod)
             {
                 throw new InvalidOperationException("XyClassTables 与 206 属性类别表不一致：第 " + c + " 类");
             }

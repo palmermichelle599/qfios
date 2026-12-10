@@ -305,7 +305,7 @@ public sealed class Xy5XuanjuanFenzu : IXyFunc
 	{
 		StringBuilder sb = new StringBuilder();
 		int cls = ctx.ClassIdx;
-		if (cls < 0 || cls >= XyClassTables.Names.Length) cls = 0;
+		if (cls < 0 || cls >= XyClassValue.TotalCount) cls = 0;
 		int mod = XyClassValue.ModOf(cls);
 		if (mod <= 0) mod = 49;
 		int year = ctx.Year;

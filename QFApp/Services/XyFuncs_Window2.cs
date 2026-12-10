@@ -187,7 +187,7 @@ internal static class XyW2Engine
 		// 源码：if(gongshit.m_nType <0 || >=count || nPosScroll < nTotalTerms) return;
 		if (endIndex < totalTerms) { st.Note = "期次不足：验证 " + totalTerms + " 期，但基准期只有第 " + (endIndex + 1) + " 期"; return st; }
 
-		int mog = XyClassTables.Mods[cls];
+		int mog = XyClassValue.ModOf(cls);
 		int[] items = f.Terms == null ? new int[0] : f.Terms;
 		int number = f.Const;
 		bool sizeOrder = f.SizeOrder;
@@ -913,8 +913,8 @@ internal static class XyW2Pick
 	{
 		List<int> list = new List<int>();
 		if (f == null || rows == null || end < 0 || end >= rows.Count) return list;
-		if (cls < 0 || cls >= XyClassTables.Count) return list;
-		int mog = XyClassTables.Mods[cls];
+		if (cls < 0 || cls >= XyClassValue.TotalCount) return list;
+		int mog = XyClassValue.ModOf(cls);
 		if (mog <= 0) return list;
 		XyVerify.Row row = rows[end];
 		if (row == null) return list;

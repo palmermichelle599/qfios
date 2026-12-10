@@ -102,7 +102,7 @@ internal sealed class XyDcPeriod
 	/// <summary>公式类合法（原版 nTypeGongshi >= 0 && < g_nTypeCountXiazhu）。</summary>
 	public bool IsValid
 	{
-		get { return ClassIdx >= 0 && ClassIdx < XyClassTables.Count; }
+		get { return XyClassValue.IsValid(ClassIdx); }
 	}
 
 	/// <summary>该类模数（m_NewShuxingDickDA1Xy[类].m_nTotal）；类无效按 49。</summary>
@@ -111,7 +111,7 @@ internal sealed class XyDcPeriod
 		get
 		{
 			int c = ClassIdx;
-			return (c >= 0 && c < XyClassTables.Count) ? XyClassTables.Mods[c] : 49;
+			return XyClassValue.IsValid(c) ? XyClassValue.ModOf(c) : 49;
 		}
 	}
 
@@ -682,7 +682,7 @@ internal sealed class XyDataCenter
 		{
 			sb.Append("（").Append(QiOf(first));
 			if (_rows.Count > 1) sb.Append(" … ").Append(QiOf(last));
-			sb.Append("，").Append(XyClassTables.Names[first.ClassIdx]);
+			sb.Append("，").Append(XyClassValue.NameOf(first.ClassIdx));
 			sb.Append("，").Append(XyW2Engine.DirName(first.Dir)).Append("方向）");
 		}
 		sb.Append('\n');

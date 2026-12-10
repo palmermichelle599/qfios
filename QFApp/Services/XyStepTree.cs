@@ -246,8 +246,8 @@ internal static class XyStepTree
 			case 22: t += ".设置无连中 " + SetOrNot(s.WorkHelp1); break;
 			case 23:
 				t += ".设置公式属性 ";
-				if (s.WorkHelp1 >= 0 && s.WorkHelp1 < XyClassTables.Names.Length)
-					t += XyClassTables.Names[s.WorkHelp1] + " ";
+				if (XyClassValue.IsValid(s.WorkHelp1))
+					t += XyClassValue.NameOf(s.WorkHelp1) + " ";
 				break;
 			case 24: t += ".加减公式属性 " + s.WorkHelp1 + "位 "; break;
 			case 25: t += ".设置显码数 " + SetOrNot(s.WorkHelp1); break;

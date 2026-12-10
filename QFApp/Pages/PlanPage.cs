@@ -1411,6 +1411,10 @@ public class PlanPage : ContentPage
 		Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
 		Array.Sort(files, StringComparer.OrdinalIgnoreCase);
 
+		// 当前正在编辑的方案（按文件名匹配，换目录也认得出）→ 列表里整行高亮
+		string curName = "";
+		try { curName = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""); } catch { }
+
 		foreach (string d in dirs)
 		{
 			string name = System.IO.Path.GetFileName(d);
@@ -1430,7 +1434,11 @@ public class PlanPage : ContentPage
 			string name = System.IO.Path.GetFileNameWithoutExtension(f);
 			long kb = 0;
 			try { kb = new FileInfo(f).Length / 1024; } catch { }
-			Grid row = Row("▮", name, kb > 0 ? kb + " KB" : "", Color.FromArgb("#2E9E7B"), delegate { LoadPlan(path); });
+			bool selected = curName.Length > 0 && string.Equals(name, curName, StringComparison.OrdinalIgnoreCase);
+			// 选中：浅蓝底 + 左 3pt 蓝竖条 + 名字加粗（▮ 也从绿变蓝）；未选中保持原来的白底 + 绿 ▮
+			Color accent = selected ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#2E9E7B");
+			Grid row = Row("▮", name, kb > 0 ? kb + " KB" : "", accent,
+				delegate { LoadPlan(path); }, selected ? Color.FromArgb("#2F6BFF") : null, selected);
 			_list.Children.Add(row);
 			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
@@ -1451,24 +1459,39 @@ public class PlanPage : ContentPage
 		}
 	}
 
-	private Grid Row(string icon, string name, string size, Color iconColor, Action onTap)
+	/// <summary>
+	/// 方案/目录列表的一行。
+	/// barColor 非空时最左边画 3pt 竖条（方案文件：未选绿、选中蓝）；
+	/// selected=true 时整行半透明主色底（浅色模式看是浅蓝，深色模式也分辨得出）+ 名字加粗。
+	/// </summary>
+	private Grid Row(string icon, string name, string size, Color iconColor, Action onTap, Color barColor = null, bool selected = false)
 	{
 		Grid row = new Grid
 		{
-			Padding = new Thickness(12, 10),
+			Padding = new Thickness(0, 10, 12, 10),
+			ColumnSpacing = 8,
+			BackgroundColor = selected ? Color.FromArgb("#332F6BFF") : Colors.White,
 			ColumnDefinitions =
 			{
-				new ColumnDefinition { Width = 28 },
-				new ColumnDefinition { Width = GridLength.Star },
-				new ColumnDefinition { Width = GridLength.Auto }
+				new ColumnDefinition { Width = 3 },                // 0：左侧竖条（选中蓝 / 未选绿 / 目录透明）
+				new ColumnDefinition { Width = 24 },               // 1：图标（📁 / ▮）
+				new ColumnDefinition { Width = GridLength.Star },  // 2：名字
+				new ColumnDefinition { Width = GridLength.Auto }   // 3：大小
 			}
 		};
-		row.Add(new Label { Text = icon, FontSize = 14, TextColor = iconColor, VerticalOptions = LayoutOptions.Center }, 0, 0);
-		row.Add(new Label { Text = name, FontSize = 13, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation }, 1, 0);
-		if (!string.IsNullOrEmpty(size))
+		row.Add(new BoxView { Color = barColor ?? Colors.Transparent, VerticalOptions = LayoutOptions.Fill }, 0, 0);
+		row.Add(new Label { Text = icon, FontSize = 14, TextColor = iconColor, VerticalOptions = LayoutOptions.Center, HorizontalTextAlignment = TextAlignment.Center }, 1, 0);
+		row.Add(new Label
 		{
-			row.Add(new Label { Text = size, FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 2, 0);
-		}
+			Text = name,
+			FontSize = 13,
+			TextColor = TitleColor,
+			FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None,
+			VerticalOptions = LayoutOptions.Center,
+			LineBreakMode = LineBreakMode.TailTruncation
+		}, 2, 0);
+		if (!string.IsNullOrEmpty(size))
+			row.Add(new Label { Text = size, FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 3, 0);
 		if (onTap != null)
 		{
 			TapGestureRecognizer tap = new TapGestureRecognizer();
@@ -2517,6 +2540,15 @@ public class PlanPage : ContentPage
 					TextColor = SubColor,
 					Margin = new Thickness(2, 0, 2, 4)
 				});
+			}
+			// 列表里把当前方案整行高亮（打开/保存/改结构后都刷新；返回本页时也按 _currentPath 认得出）。
+			// 排到下一帧再重建：现在可能正在列表行自己的点击回调里，不能当场把那一行拆掉。
+			try
+			{
+				if (Dispatcher != null) Dispatcher.Dispatch(delegate { LoadList(); });
+			}
+			catch
+			{
 			}
 		}
 		catch (Exception ex)

@@ -707,7 +707,7 @@ internal sealed class XyFanRun
 		}
 		if (dt == st)
 		{
-			int mod = XyClassTables.Mods[st];
+			int mod = XyClassValue.ModOf(st);
 			long added = 0;
 			for (int i = 1; i <= mod && i < 55; i++) { dst.F[i] += src.F[i]; added += src.F[i]; }
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
@@ -720,8 +720,8 @@ internal sealed class XyFanRun
 			return;
 		}
 		// 跨类：两边都折算成号码
-		int modD = XyClassTables.Mods[dt];
-		int modS = XyClassTables.Mods[st];
+		int modD = XyClassValue.ModOf(dt);
+		int modS = XyClassValue.ModOf(st);
 		long[] buf = new long[55];
 		for (int n = 1; n <= 49; n++)
 		{
@@ -753,10 +753,10 @@ internal static class XyFanTiqu
 		int type = (int)src.F[XyZhu.FieldType];
 		int dir = (int)src.F[XyZhu.FieldDir];
 		int pos = (int)src.F[XyZhu.FieldPos];
-		if (mode < 1 || mode > 13 || type < 0 || type >= XyClassTables.Count) return null;
+		if (mode < 1 || mode > 13 || type < 0 || type >= XyClassValue.TotalCount) return null;
 		if (dir < 0 || dir > 8) return null;
 
-		int mog = XyClassTables.Mods[type];
+		int mog = XyClassValue.ModOf(type);
 		long[] a = src.F;
 		XyZhu dst = new XyZhu();
 		dst.F[XyZhu.FieldType] = type;
@@ -991,14 +991,14 @@ internal static class XyFanTiqu
 	public static long[] Kaichu(List<XyVerify.Row> rows, int pos, int type, int dir)
 	{
 		long[] marks = new long[55];
-		if (rows == null || type < 0 || type >= XyClassTables.Count) return marks;
+		if (rows == null || type < 0 || type >= XyClassValue.TotalCount) return marks;
 		if (pos < 0 || pos + 1 >= rows.Count) return marks;
 		int d = dir < 0 || dir > 8 ? 6 : dir;
 		int low, high;
 		if (d < 7) { low = high = d; }
 		else if (d == 8) { low = 0; high = 6; }
 		else { low = 0; high = 5; }
-		int mog = XyClassTables.Mods[type];
+		int mog = XyClassValue.ModOf(type);
 		XyVerify.Row nxt = rows[pos + 1];
 		for (int f = low; f <= high; f++)
 		{
@@ -1034,8 +1034,8 @@ internal static class XyFanTiqu
 		if (z == null) return "";
 		int type = (int)z.F[XyZhu.FieldType];
 		int dir = (int)z.F[XyZhu.FieldDir];
-		if (type < 0 || type >= XyClassTables.Count) return "";
-		int mog = XyClassTables.Mods[type];
+		if (type < 0 || type >= XyClassValue.TotalCount) return "";
+		int mog = XyClassValue.ModOf(type);
 
 		long total = 0;
 		List<long> order = new List<long>();
@@ -1077,9 +1077,9 @@ internal static class XyFanTiqu
 		top = -1;
 		if (z == null || rows == null) return false;
 		int type = (int)z.F[XyZhu.FieldType];
-		if (type < 0 || type >= XyClassTables.Count) return false;
+		if (type < 0 || type >= XyClassValue.TotalCount) return false;
 		if (pos < 0 || pos + 1 >= rows.Count) return false;
-		int mog = XyClassTables.Mods[type];
+		int mog = XyClassValue.ModOf(type);
 		int d = dir < 0 || dir > 8 ? 6 : dir;
 		int low, high;
 		if (d < 7) { low = high = d; }
@@ -1426,7 +1426,10 @@ internal static class XyFanganOps
 		StringBuilder mid = new StringBuilder();
 		StringBuilder gaps = new StringBuilder();
 		StringBuilder notes = new StringBuilder();
-		int okPeriods = 0;
+		int okPeriods = 0;         // 跑完并且有可提取输出
+		int emptyPeriods = 0;      // 跑完、但没有可提取输出（不提取数据 / 结果为空）——不算失败
+		int failPeriods = 0;       // 真失败：计算出错 / 抛异常 / 方案结果写盘失败
+		List<string> periodBlocks = new List<string>();   // 每期的输出块，最后按「目标期在前」倒序贴出
 
 		XyProgress.Begin();
 		try
@@ -1434,44 +1437,86 @@ internal static class XyFanganOps
 		for (int pos = start; pos <= end && pos < (rows == null ? 0 : rows.Count); pos++)
 		{
 			run.Gaps.Clear();
-			XyZhu z = run.Run(pos, dir);
+			StringBuilder pblk = new StringBuilder();          // 这一期的输出块（最后统一倒序贴）
 			string cur = PredictPeriodText(rows, pos);
 			// 源码 FanganComputer 的文本：方案名 + 期次 + 结果
-			sb.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append(' ');
+			pblk.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append(' ');
+			XyZhu z = null;
+			bool threw = false;
+			try
+			{
+				z = run.Run(pos, dir);
+			}
+			catch (OperationCanceledException)
+			{
+				throw;   // 「停止」按钮：整次计算照旧中断
+			}
+			catch (Exception ex)
+			{
+				threw = true;
+				failPeriods++;
+				pblk.Append("计算结果出错!\n    ").Append(ex.Message).Append('\n');
+				gaps.Append("第 ").Append(cur).Append(" 期计算抛异常：").Append(ex.Message).Append('\n');
+			}
 			CollectGaps(gaps, run.Gaps);
 			for (int i = 0; i < run.Notes.Count; i++)
 			{
 				if (notes.ToString().IndexOf(run.Notes[i], StringComparison.Ordinal) < 0)
 					notes.Append(run.Notes[i]).Append('\n');
 			}
+			if (threw)
+			{
+				pblk.Append('\n');
+				periodBlocks.Add(pblk.ToString());
+				continue;
+			}
 			if (z == null)
 			{
-				sb.Append("计算结果出错!\n");
-				for (int i = 0; i < run.Gaps.Count; i++) sb.Append("    ").Append(run.Gaps[i]).Append('\n');
-				sb.Append('\n');
+				failPeriods++;
+				pblk.Append("计算结果出错!\n");
+				for (int i = 0; i < run.Gaps.Count; i++) pblk.Append("    ").Append(run.Gaps[i]).Append('\n');
+				pblk.Append('\n');
+				periodBlocks.Add(pblk.ToString());
 				continue;
 			}
 			if (z.F[XyZhu.FieldType] < 0)
 			{
-				// 源码：m_root->m_bResultMake < 1 → 「计算完毕(不提取数据)」
-				sb.Append("计算完毕(不提取数据)\n");
-				for (int i = 0; i < run.Gaps.Count; i++) sb.Append("    ").Append(run.Gaps[i]).Append('\n');
-				sb.Append('\n');
+				// 步骤链已经跑完，只是没有可提取的输出：
+				//   源码 m_root->m_bResultMake < 1 → 「计算完毕(不提取数据)」；
+				//   提取方式有效但没东西可提取 → 「计算完毕(结果为空)」。
+				// 这两种都算「无结果」，不是失败（成功口径 = 跑完且没出错）。
+				int rootMake = (run.Scheme != null && run.Scheme.Root != null) ? run.Scheme.Root.ResultMake : 0;
+				emptyPeriods++;
+				pblk.Append(rootMake < 1 ? "计算完毕(不提取数据)" : "计算完毕(结果为空)").Append('\n');
+				for (int i = 0; i < run.Gaps.Count; i++) pblk.Append("    ").Append(run.Gaps[i]).Append('\n');
+				pblk.Append('\n');
+				periodBlocks.Add(pblk.ToString());
 				continue;
 			}
-			okPeriods++;
 			int type = (int)z.F[XyZhu.FieldType];
-			sb.Append(XyClassValue.NameOf(type)).Append(' ').Append(XyW2Engine.DirName((int)z.F[XyZhu.FieldDir]))
+			pblk.Append(XyClassValue.NameOf(type)).Append(' ').Append(XyW2Engine.DirName((int)z.F[XyZhu.FieldDir]))
 			  .Append(" 计算结果\n");
-			sb.Append(XyFanTiqu.ShowTongji(z, rows, pos, true, false)).Append('\n');
+			pblk.Append(XyFanTiqu.ShowTongji(z, rows, pos, true, false)).Append('\n');
 
 			// 写「方案结果」（BaocunFanganResult 48393），方案后期处理类靠它取前 N 期
+			bool saveFail = false;
+			string saveErr = "";
 			if (run.SaveResults)
 			{
-				StringBuilder blk = new StringBuilder();
-				blk.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append('\n');
-				blk.Append(XyFanTiqu.ShowTongji(z, rows, pos, true, false));
-				XyFanResult.Save(path, pos, blk.ToString());
+				StringBuilder sblk = new StringBuilder();
+				sblk.Append("方案： ").Append(Path.GetFileNameWithoutExtension(path)).Append(' ').Append(cur).Append('\n');
+				sblk.Append(XyFanTiqu.ShowTongji(z, rows, pos, true, false));
+				try
+				{
+					XyFanResult.Save(path, pos, sblk.ToString());
+				}
+				catch (Exception ex)
+				{
+					saveFail = true;
+					saveErr = ex.Message;
+					pblk.Append("方案结果写盘失败：").Append(saveErr).Append('\n');
+					gaps.Append("第 ").Append(cur).Append(" 期方案结果写盘失败：").Append(saveErr).Append('\n');
+				}
 			}
 
 			long top;
@@ -1485,6 +1530,9 @@ internal static class XyFanganOps
 				if (top > maxFenXi) maxFenXi = top;
 				last = cur;
 			}
+			if (saveFail) failPeriods++;
+			else okPeriods++;
+			periodBlocks.Add(pblk.ToString());
 		}
 		}
 		finally
@@ -1493,6 +1541,10 @@ internal static class XyFanganOps
 			// End 必须放 finally，否则 depth 永远 >0，下一次 Begin 清不掉计数
 			XyProgress.End();
 		}
+
+		// 每期结果按「目标期在前」贴出（目标期 = 最后算的那一期）：只倒序显示，计算顺序仍是升序，
+		// 「方案结果」写盘和方案后期处理取前 N 期的先后依赖不受影响。
+		for (int i = periodBlocks.Count - 1; i >= 0; i--) sb.Append(periodBlocks[i]);
 
 		sb.Append('\n');
 		if (maxFenXi >= 0)
@@ -1508,8 +1560,21 @@ internal static class XyFanganOps
 				  .Append("期开出0次, 出特率为:").Append(p.ToString("0.00")).Append("%\n");
 			}
 		}
-		sb.Append("本期范围内成功计算 ").Append(okPeriods).Append(" 期，失败 ")
-		  .Append(Math.Max(0, end - start + 1 - okPeriods)).Append(" 期。\n");
+		// 成功口径 = 步骤链跑完且没出错；「无结果」（不提取数据 / 结果为空）也算成功，单独报个数；
+		// 只有计算出错、抛异常、方案结果写盘失败才算失败。
+		if (emptyPeriods > 0)
+		{
+			sb.Append("本期范围内成功 ").Append(okPeriods + emptyPeriods).Append(" 期（其中无结果 ")
+			  .Append(emptyPeriods).Append(" 期：不提取数据/结果为空），失败 ").Append(failPeriods).Append(" 期。\n");
+		}
+		else
+		{
+			sb.Append("本期范围内成功计算 ").Append(okPeriods).Append(" 期，失败 ").Append(failPeriods).Append(" 期。\n");
+		}
+		if (failPeriods > 0)
+		{
+			sb.Append("失败 ").Append(failPeriods).Append(" 期＝步骤计算出错/异常/方案结果写盘失败，原因见下面「执行失败的步骤」。\n");
+		}
 		if (run.SaveResults)
 		{
 			sb.Append("方案结果：").Append(XyFanResult.FileOf(path)).Append('\n');
@@ -1594,7 +1659,7 @@ internal static class XyFanganOps
 		List<int> attrs = new List<int>();
 		for (int i = 0; i < XyClassTables.Count; i++)
 		{
-			int mod = XyClassTables.Mods[i];
+			int mod = XyClassValue.ModOf(i);
 			if ((mod == 10 || mod == 12) && XyClassTables.Ganzhi[i] < 1) attrs.Add(i);
 		}
 		if (attrs.Count == 0)
@@ -1622,7 +1687,7 @@ internal static class XyFanganOps
 			for (int k = 0; k < attrs.Count; k++)
 			{
 				int cls = attrs[k];
-				int mod = XyClassTables.Mods[cls];
+				int mod = XyClassValue.ModOf(cls);
 				string sub = Path.Combine(baseDir, (k + 1).ToString("000") + XyClassValue.NameOf(cls));
 				Directory.CreateDirectory(sub);
 				totalDir++;
@@ -1759,7 +1824,7 @@ internal static class XyFanganOps
 				{
 					tiquCount++;
 					int type = (int)t.F[XyZhu.FieldType];
-					int mod = XyClassTables.Mods[type];
+					int mod = XyClassValue.ModOf(type);
 					for (int i = 1; i <= mod && i < 55; i++) parent.F[i] += t.F[i];
 					parent.F[XyZhu.FieldType] = t.F[XyZhu.FieldType];
 				}
@@ -1827,7 +1892,7 @@ internal static class XyFanganOps
 			if (outZhu == null || outZhu.F[XyZhu.FieldType] < 0) continue;
 			ok++;
 			int type = (int)outZhu.F[XyZhu.FieldType];
-			int mod = XyClassTables.Mods[type];
+			int mod = XyClassValue.ModOf(type);
 			StringBuilder vals = new StringBuilder();
 			int cnt = 0;
 			for (int i = 1; i <= mod && i < 55; i++)
@@ -1848,7 +1913,7 @@ internal static class XyFanganOps
 		{
 			sb.Append("\n各位置被提取到的期数：\n");
 			int type = 0;
-			int mod = XyClassTables.Mods[type];
+			int mod = XyClassValue.ModOf(type);
 			for (int i = 1; i <= mod; i++)
 			{
 				if (sum.F[i] == 0) continue;
