@@ -44,6 +44,11 @@ public class PlanPage : ContentPage
 	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[4];
+	// 当前页签（0 管理 / 1 设计 / 2 信息 / 3 运算）：iOS 右滑要按它决定「切页签」还是「pop 回主页」
+	private int _curTab;
+#if IOS
+	private UIKit.UIScreenEdgePanGestureRecognizer _iosEdgeBack;
+#endif
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
 	private readonly Picker _dType = new Picker { Title = "步骤类型" };
@@ -593,6 +598,8 @@ public class PlanPage : ContentPage
 	protected override async void OnAppearing()
 	{
 		base.OnAppearing();
+		// 从别的页面回来：按当前页签恢复右滑手势的归属（运算页拦 pop、其它页签正常 pop）
+		UpdateIosBackGesture(_curTab);
 		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 		// 重建期次列表不算「用户改设置」，这段里不写 Preferences，免得把上次选的期次盖掉
 		_restoringPrefs = true;
@@ -648,6 +655,8 @@ public class PlanPage : ContentPage
 	protected override void OnDisappearing()
 	{
 		HideStepMenuPopup();
+		// 离开本页（push 别的页 / pop 回主页）：把系统右滑手势恢复，别把后面页面的返回也拦掉
+		UpdateIosBackGesture(-1);
 		base.OnDisappearing();
 	}
 
@@ -805,6 +814,7 @@ public class PlanPage : ContentPage
 
 	private void SwitchTab(int index)
 	{
+		_curTab = index;
 		HideStepMenuPopup();
 		for (int i = 0; i < _tabs.Length; i++)
 		{
@@ -816,7 +826,58 @@ public class PlanPage : ContentPage
 		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
 		if (index == 2) BuildInfo();
+		UpdateIosBackGesture(index);
 	}
+
+	/// <summary>
+	/// iOS 右滑返回的归属：
+	///   方案设计(PlanPage) 的「管理/设计/信息/运算」是同一个页面的四个页签，
+	///   在「运算」页签右滑不该把整页 pop 回主页——先拦掉系统手势，改成切回「设计」页签；
+	///   其它页签右滑仍交给系统正常 pop（这才是回主页）。
+	/// </summary>
+	private void UpdateIosBackGesture(int tab)
+	{
+#if IOS
+		try
+		{
+			UIKit.UIViewController vc = Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController();
+			UIKit.UINavigationController nc = vc != null ? vc.NavigationController : null;
+			if (nc != null && nc.InteractivePopGestureRecognizer != null)
+				nc.InteractivePopGestureRecognizer.Enabled = tab != 3;   // 运算页：禁止系统右滑 pop
+			if (tab != 3 || vc == null)
+			{
+				if (_iosEdgeBack != null && _iosEdgeBack.View != null)
+					_iosEdgeBack.View.RemoveGestureRecognizer(_iosEdgeBack);
+				return;
+			}
+			if (_iosEdgeBack == null)
+			{
+				_iosEdgeBack = new UIKit.UIScreenEdgePanGestureRecognizer(OnIosEdgeBack);
+				_iosEdgeBack.Edges = UIKit.UIRectEdge.Left;
+			}
+			if (_iosEdgeBack.View != vc.View) vc.View.AddGestureRecognizer(_iosEdgeBack);
+		}
+		catch
+		{
+		}
+#endif
+	}
+
+#if IOS
+	/// <summary>运算页里的右滑：滑够了先回本页「管理」页签（方案设计/方案列表），不是 pop 回主页。</summary>
+	private void OnIosEdgeBack(UIKit.UIScreenEdgePanGestureRecognizer gr)
+	{
+		try
+		{
+			if (gr == null || gr.State != UIKit.UIGestureRecognizerState.Ended) return;
+			CoreGraphics.CGPoint t = gr.TranslationInView(gr.View);
+			if (t.X > 60) SwitchTab(0);
+		}
+		catch
+		{
+		}
+	}
+#endif
 
 	/// <summary>
 	/// 设计页：照原版「步骤类型 / 步骤 / 数字参数1·2 / 文本参数（结果提取·上交方式）/ 添子步骤」。
