@@ -40,10 +40,15 @@ public class Zodiac345Page : ContentPage
 	private readonly Label _headLabel = new() { Text = "🐲 三/四/五肖统计", FontSize = 18, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center };
 	private readonly Editor _out = new() { IsReadOnly = true, FontSize = 11, FontFamily = "Menlo", BackgroundColor = Colors.White, HeightRequest = 420 };
 	private readonly Picker _kind = new() { Title = "肖数" };
-	/// <summary>统计类型：三/四/五肖（ar_list 全量）、一肖（多源）、七尾（多源）。</summary>
+	/// <summary>统计类型：三/四/五肖（ar_list 全量）、一肖（多源）、七尾（多源），以及抓取源里自定义的任意类型。</summary>
 	private readonly Picker _mode = new() { Title = "统计类型" };
+	/// <summary>类型下拉的取值（和 Items 一一对应；空串 = 三/四/五肖）。</summary>
+	private readonly List<string> _modeKinds = new() { "", "一肖", "七尾" };
+	private bool _rebuildingModes;
 	/// <summary>「来源」按钮：展开/收起多选；多源模式下才显示。</summary>
 	private readonly Button _srcBtn = new() { Text = "来源：", FontSize = 11, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+	/// <summary>「⚙ 抓取源」：打开管理页（新增/编辑/测试/AI 配规则）。</summary>
+	private readonly Button _srcMgrBtn = new() { Text = "⚙ 抓取源", FontSize = 11, CornerRadius = 8, HeightRequest = 32, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B") };
 	private readonly VerticalStackLayout _srcPanel = new() { Spacing = 2, IsVisible = false };
 	private readonly List<(ScrapeRule rule, CheckBox box)> _srcChecks = new();
 	private Grid _delRow;
@@ -122,9 +127,15 @@ public class Zodiac345Page : ContentPage
 		modeRow.Add(_mode, 1, 0);
 		root.Children.Add(modeRow);
 
-		// 多源模式：来源多选（勾选要合并统计的站点/专栏）
+		// 多源模式：来源多选（勾选要合并统计的站点/专栏）+ 抓取源管理入口
 		_srcBtn.Clicked += delegate { _srcPanel.IsVisible = !_srcPanel.IsVisible; };
-		root.Children.Add(_srcBtn);
+		_srcMgrBtn.Clicked += async delegate { await OpenSourceManagerAsync(); };
+		Grid srcRow = new() { ColumnSpacing = 6 };
+		srcRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		srcRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		srcRow.Add(_srcBtn, 0, 0);
+		srcRow.Add(_srcMgrBtn, 1, 0);
+		root.Children.Add(srcRow);
 		root.Children.Add(_srcPanel);
 
 		root.Children.Add(_url);
@@ -202,14 +213,85 @@ public class Zodiac345Page : ContentPage
 		root.Children.Add(_out);
 		Content = new ScrollView { Content = root };
 
-		_mode.SelectedIndexChanged += delegate { ApplyMode(); };
+		_mode.SelectedIndexChanged += delegate { if (!_rebuildingModes) ApplyMode(); };
 		ApplyMode();
 	}
 
-	/// <summary>当前类型：0=三/四/五肖，1=一肖（多源），2=七尾（多源）。</summary>
-	private string CurrentKind => _mode.SelectedIndex == 1 ? "一肖" : (_mode.SelectedIndex == 2 ? "七尾" : "");
+	/// <summary>当前类型：空 = 三/四/五肖；其它 = 抓取源里定义的 Kind（一肖 / 七尾 / 自定义）。</summary>
+	private string CurrentKind
+	{
+		get
+		{
+			int i = _mode.SelectedIndex;
+			return i >= 0 && i < _modeKinds.Count ? _modeKinds[i] : "";
+		}
+	}
 
-	private bool IsMultiMode => _mode.SelectedIndex >= 1;
+	private bool IsMultiMode => CurrentKind.Length > 0;
+
+	/// <summary>
+	/// 按抓取源里现有的 Kind 重建类型下拉（内置固定 一肖/七尾，自定义类型追加在后面），
+	/// 尽量保持当前选择。抓取源管理页保存后返回这里就会刷新。
+	/// </summary>
+	private void RefreshModeList()
+	{
+		string keep = CurrentKind;
+		List<string> kinds = new() { "", "一肖", "七尾" };
+		try
+		{
+			foreach (ScrapeRule r in ScrapeRuleStore.Current)
+			{
+				if (r == null || string.IsNullOrEmpty(r.Kind)) continue;
+				if (!kinds.Contains(r.Kind)) kinds.Add(r.Kind);
+			}
+		}
+		catch
+		{
+		}
+
+		int oldIndex = _mode.SelectedIndex;
+		_rebuildingModes = true;
+		try
+		{
+			_modeKinds.Clear();
+			_modeKinds.AddRange(kinds);
+			_mode.Items.Clear();
+			foreach (string k in kinds)
+				_mode.Items.Add(k.Length == 0 ? "三/四/五肖（ar_list）" : k + "（多源）");
+			int idx = kinds.IndexOf(keep);
+			_mode.SelectedIndex = idx >= 0 ? idx : 0;
+		}
+		finally
+		{
+			_rebuildingModes = false;
+		}
+		if (_mode.SelectedIndex != oldIndex) ApplyMode();
+	}
+
+	private async Task OpenSourceManagerAsync()
+	{
+		try
+		{
+			await Navigation.PushAsync(new ScrapeSourcePage());
+		}
+		catch
+		{
+			try { await Navigation.PushModalAsync(new NavigationPage(new ScrapeSourcePage())); } catch { }
+		}
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
+		try
+		{
+			RefreshModeList();
+			if (IsMultiMode) RebuildSources();
+		}
+		catch
+		{
+		}
+	}
 
 	/// <summary>切换类型：换数据源、换来源清单、换删除行可见性，清空旧结果。</summary>
 	private void ApplyMode()
@@ -257,10 +339,16 @@ public class Zodiac345Page : ContentPage
 			Title = "一肖统计（多源）";
 			_headLabel.Text = "🎯 一肖统计（多源）";
 		}
-		else
+		else if (kind == "七尾")
 		{
 			Title = "尾数统计（七尾·多源）";
 			_headLabel.Text = "🔢 尾数统计（七尾·多源）";
+		}
+		else
+		{
+			// 自定义类型：标题跟 Kind 走，结果按 (?<value>) 抓到的文本分组计数
+			Title = kind + "统计（多源）";
+			_headLabel.Text = "📊 " + kind + "统计（多源）";
 		}
 		_status.Text = "来源：" + SourceScraper.RulesOf(kind).Count + " 个（可多选）";
 		_status.TextColor = Color.FromArgb("#8A97A5");

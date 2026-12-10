@@ -3,18 +3,23 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace QFApp.Services;
 
-/// <summary>一条统计值：某来源、某期、取值（一肖=单个生肖；七尾=「0,2,3,5,6,8,9」）。</summary>
+/// <summary>一条统计值：某来源、某期、取值（生肖 / 尾数 / 任意文字，由规则的正则命名组决定）。</summary>
 public sealed class StatRow
 {
 	public string Source { get; set; } = "";
 	public int Period { get; set; }
+	/// <summary>取值：内置一肖=单个生肖；七尾="0,2,3,5,6,8,9"；自定义=正则 (?&lt;value&gt;) 抓到的文本。</summary>
 	public string Value { get; set; } = "";
+	/// <summary>页面上这条值的标题/人名（列表源=列表标题，单页=来源名），测试模式显示「标题→值」用。</summary>
+	public string Title { get; set; } = "";
 }
 
 /// <summary>一条解析失败：来源 / 期号 / 标题 / 地址 / 原因。</summary>
@@ -79,14 +84,15 @@ public sealed class MultiStatResult
 }
 
 /// <summary>
-/// 多来源统计（一肖 / 七尾）：按 ScrapeRule 里每条来源规则抓页面，宽进严出地解析，
+/// 多来源统计（一肖 / 七尾 / 任意自定义类型）：按 ScrapeRule 里每条来源规则抓页面，宽进严出地解析，
 /// 只保留用户指定期号（留空时用各源最新一期），并把「按源计数 / 失败清单」一起返回。
 ///
 /// 规则怎么驱动：
-///   - ListPattern 非空 → 先抓列表页，再逐条抓详情（如 am1x 的 ①肖中特专栏列表）；
+///   - ListPattern 非空 → 先抓列表页，再逐条抓详情（命名组 url/title/period，兼容老的第 1/2 组写法）；
 ///   - ListPattern 为空 → Url 本身就是一个内容页（七尾那批 ar_content / 论坛帖）；
-///   - ContentPattern 可选，先切出正文；ItemPattern 用命名组 period/zodiac 或 period/tails；
-///   - Marker 用来判断「有标记但没解析出合法值」的失败，避免把标题/导航算成失败。
+///   - ContentPattern 可选，先切出正文；ItemPattern 用命名组 value（任意文本），内置一肖/七尾用 zodiac/tails；
+///   - Marker 用来判断「有标记但没解析出合法值」的失败，避免把标题/导航算成失败；
+///   - Headers / Cookies / Encoding / UseWebView / RetryCount 控制请求方式。
 /// </summary>
 public static class SourceScraper
 {
@@ -101,26 +107,131 @@ public static class SourceScraper
 
 	private static HttpClient CreateClient()
 	{
-		HttpClient c = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+		// 关掉自动跳转：手动跟随并在每一跳校验地址，避免被跳到内网/本机；
+		// UA/Accept 每请求单独加（支持规则里的自定义请求头覆盖）。
+		HttpClientHandler handler = new HttpClientHandler
+		{
+			AllowAutoRedirect = false,
+			AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+		};
+		return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+	}
+
+	/// <summary>默认 iPhone Safari UA（规则里写了 User-Agent 就用规则的）。</summary>
+	private const string DefaultUserAgent =
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+	/// <summary>本地回归测试开关：设 QFAPP_ALLOW_LOCAL_FETCH=1 才允许抓 127.0.0.1 等内网地址。</summary>
+	private static bool AllowLocalFetch
+	{
+		get
+		{
+			try { return Environment.GetEnvironmentVariable("QFAPP_ALLOW_LOCAL_FETCH") == "1"; }
+			catch { return false; }
+		}
+	}
+
+	/// <summary>
+	/// 只允许 http/https，并拒绝本机/内网地址（127.*、10.*、192.168.*、172.16-31.*、169.254.*、::1、fc00::/7 等）。
+	/// 域名会做一次 DNS 解析，防止域名指到内网；解析失败就交给 HttpClient 去报错。
+	/// </summary>
+	public static bool IsAllowedUrl(string url, out string reason)
+	{
+		reason = "";
+		Uri uri;
+		if (string.IsNullOrWhiteSpace(url)) { reason = "地址为空"; return false; }
+		if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) { reason = "网址格式不对"; return false; }
+		if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+		{
+			reason = "只支持 http/https 网址（不能是 " + uri.Scheme + ":）";
+			return false;
+		}
+		string host = uri.DnsSafeHost;
+		if (string.IsNullOrEmpty(host)) { reason = "网址里没有域名"; return false; }
+		if (AllowLocalFetch) return true;
+		if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+			|| host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+			|| host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+		{
+			reason = "不能抓取本机/内网地址（" + host + "）";
+			return false;
+		}
+		IPAddress ip;
+		if (IPAddress.TryParse(host, out ip) && IsBlockedAddress(ip))
+		{
+			reason = "不能抓取本机/内网地址（" + host + "）";
+			return false;
+		}
+		return true;
+	}
+
+	private static bool IsBlockedAddress(IPAddress ip)
+	{
+		if (ip == null || AllowLocalFetch) return false;
 		try
 		{
-			c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
-				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1");
-			c.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
-			c.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml");
+			if (IPAddress.IsLoopback(ip)) return true;
+			if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+			{
+				if (ip.IsIPv4MappedToIPv6) return IsBlockedAddress(ip.MapToIPv4());
+				byte[] b6 = ip.GetAddressBytes();
+				if ((b6[0] & 0xFE) == 0xFC) return true;                 // fc00::/7
+				if (b6[0] == 0xFE && (b6[1] & 0xC0) == 0x80) return true; // fe80::/10
+				return false;
+			}
+			if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+			byte[] b = ip.GetAddressBytes();
+			if (b[0] == 0 || b[0] == 10 || b[0] == 127) return true;
+			if (b[0] == 169 && b[1] == 254) return true;
+			if (b[0] == 192 && b[1] == 168) return true;
+			if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+			if (b[0] >= 224) return true;                                // 组播/保留
 		}
 		catch
 		{
 		}
-		return c;
+		return false;
 	}
 
-	/// <summary>所有可用于多源统计的规则（Kind 非空）。</summary>
+	private static async Task EnsureAllowedHostAsync(Uri uri, CancellationToken ct)
+	{
+		if (AllowLocalFetch) return;
+		string host = uri.DnsSafeHost;
+		IPAddress ip;
+		if (IPAddress.TryParse(host, out ip))
+		{
+			if (IsBlockedAddress(ip)) throw new Exception("不允许抓取本机/内网地址（" + host + "）");
+			return;
+		}
+		IPAddress[] addrs;
+		try
+		{
+			addrs = await Dns.GetHostAddressesAsync(host, ct);
+		}
+		catch (OperationCanceledException)
+		{
+			throw;
+		}
+		catch
+		{
+			return;   // DNS 解析不了：让 HttpClient 去报具体错误
+		}
+		if (addrs == null) return;
+		foreach (IPAddress a in addrs)
+		{
+			if (IsBlockedAddress(a))
+				throw new Exception("不允许抓取内网地址（" + host + " → " + a + "）");
+		}
+	}
+
+	/// <summary>所有可用于多源统计的规则（Kind 非空）。统一从 ScrapeRuleStore.Current 取，保存后立即生效。</summary>
 	public static List<ScrapeRule> AllRules()
 	{
 		try
 		{
-			return ScrapeRule.Load().Where(r => r != null && !string.IsNullOrEmpty(r.Kind)).ToList();
+			return ScrapeRuleStore.Current
+				.Where(r => r != null && !string.IsNullOrEmpty(r.Kind))
+				.ToList();
 		}
 		catch
 		{
@@ -131,6 +242,27 @@ public static class SourceScraper
 	public static List<ScrapeRule> RulesOf(string kind)
 	{
 		return AllRules().Where(r => r.Kind == kind).ToList();
+	}
+
+	/// <summary>当前所有类型（按来源列表出现顺序去重），统计页的类型下拉用。</summary>
+	public static List<string> Kinds()
+	{
+		List<string> list = new List<string>();
+		foreach (ScrapeRule r in AllRules())
+		{
+			if (!string.IsNullOrEmpty(r.Kind) && !list.Contains(r.Kind)) list.Add(r.Kind);
+		}
+		return list;
+	}
+
+	/// <summary>
+	/// 测试一条规则（管理页「测试这条规则」）：抓一遍、解析，返回结果但不保存、不过滤期号。
+	/// period 只是给调用方提示；调用方自己按 period 过滤显示即可。
+	/// </summary>
+	public static async Task<SourceResult> TestAsync(ScrapeRule rule, IProgress<string> progress, CancellationToken ct)
+	{
+		if (rule == null) return new SourceResult { Error = "规则为空。" };
+		return await ScrapeSourceAsync(rule, progress, ct);
 	}
 
 	/// <summary>抓取并合并。period &lt;= 0 表示「各源最新一期」。</summary>
@@ -256,8 +388,8 @@ public static class SourceScraper
 			else
 			{
 				progress?.Report("  " + sr.Name + "：抓内容页…");
-				string html = await GetAsync(rule.Url, ct, "内容页");
-				ParsePage(rule, sr, html, rule.Url, sr.Name);
+				string html = await GetAsync(rule.Url, ct, "内容页", rule);
+				ParsePage(rule, sr, html, rule.Url, sr.Name, null);
 				sr.EntryCount = 1;
 			}
 		}
@@ -282,7 +414,7 @@ public static class SourceScraper
 
 	private static async Task ScrapeListAsync(ScrapeRule rule, SourceResult sr, IProgress<string> progress, CancellationToken ct)
 	{
-		string listHtml = await GetAsync(rule.Url, ct, "列表页");
+		string listHtml = await GetAsync(rule.Url, ct, "列表页", rule);
 		Regex listRe = BuildRegex(rule.ListPattern, null);
 		if (listRe == null)
 		{
@@ -292,15 +424,31 @@ public static class SourceScraper
 		List<ListItem> items = new List<ListItem>();
 		foreach (Match m in listRe.Matches(listHtml ?? ""))
 		{
-			string href = m.Groups.Count > 1 ? m.Groups[1].Value : "";
+			// 优先命名组 url/title/period（万能规则写法）；兼容老规则「第 1 组链接、第 2 组标题」
+			string href = GroupOf(m, "url");
+			if (href.Length == 0 && m.Groups.Count > 1) href = m.Groups[1].Value;
 			if (string.IsNullOrEmpty(href)) continue;
+
 			string full = href;
 			try { full = new Uri(new Uri(rule.Url), WebUtility.HtmlDecode(href)).ToString(); }
 			catch { }
-			string title = m.Groups.Count > 2 ? CleanText(m.Groups[2].Value) : "";
+
+			string title = GroupOf(m, "title");
+			if (title.Length == 0 && m.Groups.Count > 2) title = m.Groups[2].Value;
+			title = CleanText(title);
+
 			int period = 0;
-			Match pm = PeriodRe.Match(title);
-			if (pm.Success) int.TryParse(pm.Groups[1].Value, out period);
+			string periodText = GroupOf(m, "period");
+			if (periodText.Length > 0)
+			{
+				Match ppm = Regex.Match(periodText, @"\d{1,4}");
+				if (ppm.Success) int.TryParse(ppm.Value, out period);
+			}
+			if (period <= 0)
+			{
+				Match pm = PeriodRe.Match(title);
+				if (pm.Success) int.TryParse(pm.Groups[1].Value, out period);
+			}
 			items.Add(new ListItem { Url = full, Title = title, Period = period });
 		}
 		if (items.Count == 0)
@@ -329,7 +477,7 @@ public static class SourceScraper
 					string html;
 					try
 					{
-						html = await GetAsync(it.Url, ct, "详情页");
+						html = await GetAsync(it.Url, ct, "详情页", rule);
 					}
 					catch (OperationCanceledException)
 					{
@@ -350,7 +498,7 @@ public static class SourceScraper
 						};
 						return;
 					}
-					ParsePage(rule, one, html, it.Url, name);
+					ParsePage(rule, one, html, it.Url, name, it.Title);
 					if (one.Rows.Count > 0) slots[idx] = one.Rows;
 					if (one.Fails.Count > 0) fails[idx] = one.Fails;
 					if (one.MarkerSeen) sr.MarkerSeen = true;
@@ -379,7 +527,8 @@ public static class SourceScraper
 			{
 				foreach (StatRow r in slots[i])
 				{
-					string key = r.Source + "|" + r.Period;
+					// 自定义 value 源同一期可以有多个值，按 Source|期|值 去重
+					string key = r.Source + "|" + r.Period + "|" + r.Value;
 					if (seen.Add(key)) sr.Rows.Add(r);
 				}
 			}
@@ -390,7 +539,11 @@ public static class SourceScraper
 
 	// ---------------- 页面解析 ----------------
 
-	private static void ParsePage(ScrapeRule rule, SourceResult sr, string html, string url, string sourceName)
+	/// <summary>
+	/// 解析一页：正文正则按行匹配，取命名组 value（万能）/ zodiac（一肖）/ tails（七尾）。
+	/// 同一个源的一肖/七尾每期只留一条；自定义 value 源同一期可以有多个不同值（按值分组计数）。
+	/// </summary>
+	private static void ParsePage(ScrapeRule rule, SourceResult sr, string html, string url, string sourceName, string title)
 	{
 		string content = html ?? "";
 		if (!string.IsNullOrEmpty(rule.ContentPattern))
@@ -409,16 +562,41 @@ public static class SourceScraper
 		}
 
 		Regex itemRe = BuildRegex(rule.ItemPattern, null);
-		if (itemRe == null) return;
+		if (itemRe == null)
+		{
+			sr.Error = "正文正则无效（ItemPattern）";
+			return;
+		}
 
-		bool tail = rule.Kind == "七尾";
+		string[] groupNames = itemRe.GetGroupNames();
+		bool hasValue = groupNames.Contains("value");
+		bool hasZodiac = groupNames.Contains("zodiac");
+		bool hasTails = groupNames.Contains("tails");
+		string valueGroup = hasValue ? "value" : (hasTails ? "tails" : (hasZodiac ? "zodiac" : ""));
+		if (valueGroup.Length == 0)
+		{
+			sr.Error = "正文正则里没有取值命名组（要有 (?<value>...)）";
+			return;
+		}
+
+		// 内置语义：一肖/七尾按老口径归一化（种类少、能校验），其它类型按抓到的文本原样统计
+		bool zodiacMode = valueGroup == "zodiac" || (valueGroup == "value" && rule.Kind == "一肖");
+		bool tailMode = valueGroup == "tails" || (valueGroup == "value" && rule.Kind == "七尾");
+		bool singlePerPeriod = valueGroup != "value" || zodiacMode || tailMode;
+
 		string marker = rule.Marker;
-		if (string.IsNullOrEmpty(marker)) marker = tail ? "七尾" : "①肖";
-		string[] markers = marker.Split('|');
+		if (string.IsNullOrEmpty(marker))
+		{
+			if (tailMode) marker = "七尾";
+			else if (zodiacMode) marker = "①肖";
+		}
+		string[] markers = (marker ?? "").Split('|');
+		string rowTitle = string.IsNullOrEmpty(title) ? sourceName : title;
 
 		string text = ToText(content);
 		HashSet<int> markerPeriods = new HashSet<int>();
 		HashSet<int> resolvedPeriods = new HashSet<int>();
+		HashSet<string> rowKeys = new HashSet<string>();
 		HashSet<string> failKeys = new HashSet<string>();
 		int lastPeriod = 0;
 
@@ -446,36 +624,46 @@ public static class SourceScraper
 
 			Match m = itemRe.Match(line);
 			if (!m.Success) continue;
+			sr.MarkerSeen = true;
 
 			int period = eff;
 			Group pg = m.Groups["period"];
 			if (pg != null && pg.Success && int.TryParse(pg.Value, out int gp) && gp > 0) period = gp;
 			if (period <= 0) continue;
 
-			Group vg = m.Groups[tail ? "tails" : "zodiac"];
+			Group vg = m.Groups[valueGroup];
 			string rawValue = vg != null && vg.Success ? vg.Value : "";
 			string value = "";
 			string reason = "";
-			if (tail)
+			if (tailMode)
 			{
 				value = NormalizeTails(rawValue, out reason);
 				if (value.Length == 0 && reason.Length == 0) continue;   // 不是尾数行（例如标题）
 			}
-			else
+			else if (zodiacMode)
 			{
 				value = NormalizeZodiac(rawValue);
-				if (value.Length == 0) reason = "「" + marker + "」后面没有合法生肖（读到：" + Shorten(rawValue) + "）";
+				if (value.Length == 0)
+					reason = "「" + marker + "」后面没有合法生肖（读到：" + Shorten(rawValue) + "）";
+			}
+			else
+			{
+				value = NormalizeGeneric(rawValue, out reason);
+				if (value.Length == 0 && reason.Length == 0) continue;
 			}
 
 			if (value.Length > 0)
 			{
-				if (!resolvedPeriods.Contains(period) && !sr.Rows.Any(x => x.Source == sourceName && x.Period == period))
+				bool exists = singlePerPeriod
+					? resolvedPeriods.Contains(period) || sr.Rows.Any(x => x.Source == sourceName && x.Period == period)
+					: !rowKeys.Add(sourceName + "|" + period + "|" + value);
+				if (!exists)
 				{
-					sr.Rows.Add(new StatRow { Source = sourceName, Period = period, Value = value });
+					sr.Rows.Add(new StatRow { Source = sourceName, Title = rowTitle, Period = period, Value = value });
 					resolvedPeriods.Add(period);
 				}
 			}
-			else
+			else if (reason.Length > 0)
 			{
 				string key = sourceName + "|" + period + "|" + reason;
 				if (failKeys.Add(key))
@@ -484,7 +672,7 @@ public static class SourceScraper
 					{
 						Source = sourceName,
 						Period = period,
-						Title = sourceName + " 第 " + period + " 期",
+						Title = rowTitle + " 第 " + period + " 期",
 						Url = url,
 						Reason = reason
 					});
@@ -497,18 +685,38 @@ public static class SourceScraper
 		{
 			if (resolvedPeriods.Contains(p)) continue;
 			if (sr.Fails.Any(x => x.Source == sourceName && x.Period == p)) continue;
-			string reason = tail
-				? "有「" + marker + "」标记，但没解析出正好 7 个尾数"
-				: "有「" + marker + "」标记，但没解析出合法生肖";
+			string reason;
+			if (tailMode) reason = "有「" + marker + "」标记，但没解析出正好 7 个尾数";
+			else if (zodiacMode) reason = "有「" + marker + "」标记，但没解析出合法生肖";
+			else reason = "有「" + marker + "」标记，但没解析出合法取值";
 			sr.Fails.Add(new StatFail
 			{
 				Source = sourceName,
 				Period = p,
-				Title = sourceName + " 第 " + p + " 期",
+				Title = rowTitle + " 第 " + p + " 期",
 				Url = url,
 				Reason = reason
 			});
 		}
+	}
+
+	/// <summary>万能取值：任意文本，压掉多余空白；过长只截断显示（防止正则失手抓整页）。</summary>
+	private static string NormalizeGeneric(string raw, out string reason)
+	{
+		reason = "";
+		if (string.IsNullOrEmpty(raw))
+		{
+			reason = "正则匹配到了，但 (?<value>) 是空的";
+			return "";
+		}
+		string v = Regex.Replace(raw, @"\s+", " ").Trim();
+		if (v.Length == 0)
+		{
+			reason = "正则匹配到了，但 (?<value>) 是空的";
+			return "";
+		}
+		if (v.Length > 200) v = v.Substring(0, 200);
+		return v;
 	}
 
 	private static string NormalizeZodiac(string raw)
@@ -580,39 +788,180 @@ public static class SourceScraper
 		return string.IsNullOrEmpty(rule.SourceName) ? rule.Name : rule.SourceName;
 	}
 
-	private static async Task<string> GetAsync(string url, CancellationToken ct, string what)
+	/// <summary>取命名组（不存在/没匹配返回空串），兼容老规则的编号分组写法。</summary>
+	private static string GroupOf(Match m, string name)
+	{
+		try
+		{
+			Group g = m.Groups[name];
+			return g != null && g.Success ? g.Value : "";
+		}
+		catch
+		{
+			return "";
+		}
+	}
+
+	/// <summary>抓一页 HTML（GBK/UTF-8 自动判；AI 配规则、测试都用这一条通道）。</summary>
+	public static Task<string> FetchPageAsync(string url, CancellationToken ct)
+	{
+		return GetAsync(url, ct, "页面", null);
+	}
+
+	private static async Task<string> GetAsync(string url, CancellationToken ct, string what, ScrapeRule rule)
 	{
 		// 每次请求前过一个「暂停/中断」检查点（多源抓取的暂停就是停在这里，继续后接着抓）
 		XyProgress.Checkpoint();
 		if (string.IsNullOrEmpty(url)) throw new Exception("地址为空");
+		string reason;
+		if (!IsAllowedUrl(url, out reason)) throw new Exception(reason);
+
+		// 可选：先用内置浏览器打开（能拿到 JS 渲染后的 DOM，部分反爬站也只认浏览器）；
+		// 失败就自动退回普通网络请求，不把用户卡死。
+		if (rule != null && rule.UseWebView)
+		{
+			string rendered = await ScrapeWebView.FetchHtmlAsync(url, TimeSpan.FromSeconds(30));
+			if (!string.IsNullOrEmpty(rendered)) return rendered;
+		}
+
+		int extra = rule != null ? Math.Max(0, Math.Min(3, rule.RetryCount)) : 1;
+		int attempts = 1 + extra;
 		Exception last = null;
-		for (int attempt = 0; attempt < 2; attempt++)
+		for (int attempt = 0; attempt < attempts; attempt++)
 		{
 			if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
 			try
 			{
-				using HttpResponseMessage resp = await Http.GetAsync(url, ct);
-				if (resp.IsSuccessStatusCode)
-				{
-					byte[] raw = await resp.Content.ReadAsByteArrayAsync(ct);
-					return XyFanText.DecodeText(raw);
-				}
-				last = new Exception("HTTP " + (int)resp.StatusCode + " " + (resp.ReasonPhrase ?? ""));
-				if ((int)resp.StatusCode < 500) break;
+				return await GetOnceAsync(url, ct, rule);
 			}
-			catch (OperationCanceledException oce)
+			catch (OperationCanceledException oce) when (!ct.IsCancellationRequested)
 			{
-				if (ct.IsCancellationRequested) throw;
 				// HttpClient 的 25 秒超时也是 OperationCanceledException，这里当成超时重试
 				last = new TimeoutException("请求超时（" + Http.Timeout.TotalSeconds.ToString("0") + " 秒）", oce);
+			}
+			catch (OperationCanceledException)
+			{
+				throw;
 			}
 			catch (Exception ex)
 			{
 				last = ex;
+				// HTTP 4xx 不是临时问题，不重试
+				string msg = ex.Message ?? "";
+				if (msg.StartsWith("HTTP 4", StringComparison.Ordinal)) break;
 			}
 			await Task.Delay(700, ct);
 		}
 		throw new Exception((what ?? "页面") + " 打不开：" + Describe(last));
+	}
+
+	private static async Task<string> GetOnceAsync(string url, CancellationToken ct, ScrapeRule rule)
+	{
+		string current = url;
+		for (int hop = 0; hop < 6; hop++)
+		{
+			Uri uri;
+			string reason;
+			if (!IsAllowedUrl(current, out reason)) throw new Exception(reason);
+			if (!Uri.TryCreate(current, UriKind.Absolute, out uri)) throw new Exception("网址格式不对");
+			await EnsureAllowedHostAsync(uri, ct);
+
+			using HttpRequestMessage req = BuildRequest(current, rule);
+			using HttpResponseMessage resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+			int code = (int)resp.StatusCode;
+			if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
+			{
+				Uri loc = resp.Headers.Location;
+				if (loc == null) throw new Exception("HTTP " + code + " 但没有跳转地址");
+				string next = loc.IsAbsoluteUri ? loc.ToString() : new Uri(uri, loc).ToString();
+				if (!IsAllowedUrl(next, out reason)) throw new Exception("跳转到了不允许的地址：" + reason);
+				current = next;
+				continue;
+			}
+			if (!resp.IsSuccessStatusCode)
+				throw new Exception("HTTP " + code + " " + (resp.ReasonPhrase ?? ""));
+			byte[] raw = await resp.Content.ReadAsByteArrayAsync(ct);
+			return DecodeHtml(raw, rule != null ? rule.Encoding : "");
+		}
+		throw new Exception("跳转次数过多");
+	}
+
+	private static HttpRequestMessage BuildRequest(string url, ScrapeRule rule)
+	{
+		HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url);
+		req.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
+		req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+		string ua = DefaultUserAgent;
+		if (rule != null && !string.IsNullOrWhiteSpace(rule.Headers))
+		{
+			foreach (string raw in rule.Headers.Replace("\r", "").Split('\n'))
+			{
+				string line = (raw ?? "").Trim();
+				if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+				int i = line.IndexOf(':');
+				if (i <= 0) continue;
+				string name = line.Substring(0, i).Trim();
+				string val = line.Substring(i + 1).Trim();
+				if (name.Length == 0) continue;
+				if (string.Equals(name, "User-Agent", StringComparison.OrdinalIgnoreCase)) { ua = val; continue; }
+				try { req.Headers.TryAddWithoutValidation(name, val); } catch { }
+			}
+		}
+		req.Headers.TryAddWithoutValidation("User-Agent", ua);
+		if (rule != null && !string.IsNullOrWhiteSpace(rule.Cookies))
+		{
+			string ck = rule.Cookies.Trim();
+			if (ck.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase)) ck = ck.Substring(7).Trim();
+			try { req.Headers.TryAddWithoutValidation("Cookie", ck); } catch { }
+		}
+		return req;
+	}
+
+	private static string DecodeHtml(byte[] raw, string encoding)
+	{
+		if (raw == null || raw.Length == 0) return "";
+		string enc = (encoding ?? "").Trim().ToLowerInvariant();
+		if (enc.Length == 0 || enc == "auto" || enc == "自动") return XyFanText.DecodeText(raw);
+		try
+		{
+			if (enc == "utf-8" || enc == "utf8") return Encoding.UTF8.GetString(raw);
+			if (enc == "gbk" || enc == "gb2312") return XyFanText.Gbk(raw);
+			if (enc == "gb18030")
+			{
+				EnsureCodePages();
+				try { return Encoding.GetEncoding(18030).GetString(raw); }
+				catch { return XyFanText.Gbk(raw); }
+			}
+			EnsureCodePages();
+			return Encoding.GetEncoding(enc).GetString(raw);
+		}
+		catch
+		{
+			return XyFanText.DecodeText(raw);
+		}
+	}
+
+	private static bool _codePagesReady;
+
+	private static void EnsureCodePages()
+	{
+		if (_codePagesReady) return;
+		_codePagesReady = true;
+		try
+		{
+			Type t = Type.GetType("System.Text.CodePagesEncodingProvider, System.Text.Encoding.CodePages", false);
+			if (t == null) return;
+			System.Reflection.PropertyInfo pi = t.GetProperty("Instance",
+				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+			if (pi == null) return;
+			object inst = pi.GetValue(null, null);
+			System.Reflection.MethodInfo m = typeof(Encoding).GetMethod("RegisterProvider",
+				new Type[] { typeof(EncodingProvider) });
+			if (m != null && inst != null) m.Invoke(null, new object[] { inst });
+		}
+		catch
+		{
+		}
 	}
 
 	private static string Describe(Exception ex)
@@ -695,7 +1044,7 @@ public static class SourceStatsFormat
 				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", ts.Select(t => t + "尾")) + ",(" + ts.Count + "码)");
 			}
 		}
-		else
+		else if (r.Kind == "一肖")
 		{
 			Dictionary<string, int> zc = new Dictionary<string, int>();
 			foreach (char c in Zodiac) zc[c.ToString()] = 0;
@@ -713,6 +1062,26 @@ public static class SourceStatsFormat
 				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", zs) + ",(" + zs.Count + "码)");
 			}
 		}
+		else
+		{
+			// 万能取值：不假设是生肖/尾数，直接按 (?<value>) 抓到的文本分组计数
+			Dictionary<string, int> vc = new Dictionary<string, int>(StringComparer.Ordinal);
+			foreach (StatRow row in rows)
+			{
+				string v = row.Value ?? "";
+				if (v.Length == 0) continue;
+				if (!vc.ContainsKey(v)) vc[v] = 0;
+				vc[v]++;
+			}
+			lines.Add("取值 " + total + " 条，" + vc.Count + " 种");
+			foreach (var g in vc.GroupBy(x => x.Value)
+				.OrderByDescending(g2 => g2.Key)
+				.ThenBy(g2 => g2.First().Key, StringComparer.Ordinal))
+			{
+				List<string> vs = g.Select(x => x.Key).ToList();
+				lines.Add("〖" + g.Key + "次〗:" + string.Join(",", vs) + ",(" + vs.Count + "个)");
+			}
+		}
 
 		// 一行来源汇总：有数据 / 没有这一期 / 打不开（只在这行点名，不再逐条列明细）
 		int ok = r.Sources.Count(s => s.Rows.Any(x => x.Period == period));
@@ -725,7 +1094,12 @@ public static class SourceStatsFormat
 			parts.Add(noData.Count + " 个没有第 " + period + " 期（" + JoinNames(noData.Select(x => ShortName(x.Name))) + "）");
 		if (broken.Count > 0)
 			parts.Add(broken.Count + " 个打不开（" + JoinNames(broken.Select(x => ShortName(x.Name))) + "）");
-		lines.Add((r.Kind == "七尾" ? "尾数源" : "生肖源") + " " + r.Sources.Count + " 个：" + string.Join("，", parts));
+		string sourceLabel;
+		if (r.Kind == "七尾") sourceLabel = "尾数源";
+		else if (r.Kind == "一肖") sourceLabel = "生肖源";
+		else if (string.IsNullOrEmpty(r.Kind)) sourceLabel = "来源";
+		else sourceLabel = r.Kind + "源";
+		lines.Add(sourceLabel + " " + r.Sources.Count + " 个：" + string.Join("，", parts));
 
 		// 真正解析失败（页面有内容但认不出）才点名字，最多 3 个
 		List<StatFail> fails = new List<StatFail>();

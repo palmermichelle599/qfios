@@ -9,18 +9,24 @@ namespace QFApp.Services;
 
 /// <summary>
 /// 抓取规则（脚本化）：一条规则描述「抓哪个站、怎么找链接、怎么取条目、遇到什么停、怎么统计」。
-/// 存在 App 数据目录 scrape_rules.json，可增删改，不用改代码。
+/// 内置规则在代码里；用户覆盖/新增存在 XY\抓取源.json（见 ScrapeRuleStore），可增删改，不用改代码。
 ///
-/// 多源统计（一肖 / 七尾）用的字段：
-///   Kind            = "一肖" 或 "七尾"；空 = 旧规则，不进多源统计的「来源」列表。
-///   ListPattern     第 1 组 href、第 2 组标题；空 = Url 本身就是一个内容页（不再点详情）。
-///   ItemPattern     该源的取值正则（按行匹配）：一肖用命名组 zodiac，七尾用命名组 tails，
-///                   可选命名组 period（行内没有期号时用上一行的期号）。
+/// 多源统计用的字段（类型 Kind 可以是任意文本，不再限定一肖/七尾）：
+///   Kind            = 自由文本（"一肖" / "七尾" / "自定义-文字"）；空 = 旧规则，不进多源统计的「来源」列表。
+///   ListPattern     列表页取条目链接：推荐命名组 url/title/period；兼容老写法「第 1 组 href、第 2 组标题」。
+///                   空 = Url 本身就是一个内容页（不再点详情）。
+///   ItemPattern     该源的取值正则（按行匹配）：万能写法用命名组 value（任意号码/文字/一串数字），
+///                   内置一肖用 zodiac、七尾用 tails；可选命名组 period（行内没有期号时用上一行的期号）。
 ///   ContentPattern  可选：先从 HTML 里切出正文（第 1 组），避免标题/导航里的字被误判。
 ///   Marker          「有标记但解析失败」判定用的关键词，多个用 | 分隔；空则按 Kind 给默认值。
 /// </summary>
 public sealed class ScrapeRule
 {
+	/// <summary>
+	/// 稳定 Id：内置规则写在代码里（如 am1x），用户自建规则由 ScrapeRuleStore 生成（c-xxxx）。
+	/// XY\抓取源.json 靠它匹配「同一条源」；老存档（scrape_rules.json）里没有 Id 的按 Name 匹配。
+	/// </summary>
+	public string Id { get; set; } = "";
 	public string Name { get; set; } = "";
 	public string Url { get; set; } = "";
 	/// <summary>列表页里链接的正则（第 1 组是 href，第 2 组可选是标题）</summary>
@@ -50,7 +56,14 @@ public sealed class ScrapeRule
 	public string Url2 { get; set; } = "";
 	public string StopKeyword2 { get; set; } = "";
 
-	/// <summary>多源统计类型："一肖" / "七尾"；空 = 不进多源来源列表。</summary>
+	/// <summary>
+	/// 是否启用（只在 XY\抓取源.json 里持久化；不写进老存档 scrape_rules.json）。
+	/// 内置源「删除」= Enabled=false，可再次启用；禁用后不进统计页的来源列表。
+	/// </summary>
+	[JsonIgnore]
+	public bool Enabled { get; set; } = true;
+
+	/// <summary>多源统计类型：自由文本（如 "一肖" / "七尾" / "自定义-文字"）；空 = 不进多源来源列表。</summary>
 	public string Kind { get; set; } = "";
 	/// <summary>可选：先从 HTML 里切出正文（第 1 组）；不填就用整页。</summary>
 	public string ContentPattern { get; set; } = "";
@@ -58,12 +71,30 @@ public sealed class ScrapeRule
 	public string SourceName { get; set; } = "";
 	/// <summary>「有标记但解析失败」的关键词，多个用 | 分隔。</summary>
 	public string Marker { get; set; } = "";
+	/// <summary>自定义请求头：一行一个「Name: Value」（如 Referer: …）；留空用默认 iPhone UA。</summary>
+	public string Headers { get; set; } = "";
+	/// <summary>Cookie 字符串（如 a=1; b=2）；留空不发 Cookie。</summary>
+	public string Cookies { get; set; } = "";
+	/// <summary>网页编码："自动"（默认，GBK/UTF-8 智能判）/ "utf-8" / "gbk" / "gb18030"。</summary>
+	public string Encoding { get; set; } = "";
+	/// <summary>true = 先用内置浏览器（WebView）打开并取渲染后的 HTML，失败再退回普通请求。</summary>
+	public bool UseWebView { get; set; }
+	/// <summary>失败后的额外重试次数（0~3，默认 1 次）。</summary>
+	public int RetryCount { get; set; } = 1;
+	/// <summary>备注：AI 生成时记下「生成时间 + 用户描述」，以后抓不到可以判断是不是页面改版了。</summary>
+	public string Notes { get; set; } = "";
 
 	[JsonIgnore]
 	public bool StatsZodiac => !string.IsNullOrEmpty(Universe);
 
 	[JsonIgnore]
 	public bool IsMultiSource => !string.IsNullOrEmpty(Kind);
+
+	/// <summary>浅拷贝（全是 string/值类型字段）；ScrapeRuleStore 合并内置与覆盖时用。</summary>
+	public ScrapeRule Clone()
+	{
+		return (ScrapeRule)MemberwiseClone();
+	}
 
 	public static string FilePath
 	{
@@ -179,6 +210,7 @@ public sealed class ScrapeRule
 		{
 			new ScrapeRule
 			{
+				Id = "48zl-4x",
 				Name = "四肖收割机（48zl）",
 				Url = "https://48zl.net/article/list.aspx?id=75",
 				ListPattern = ListPat,
@@ -193,6 +225,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "48zl-3x-retro",
 				Name = "三肖回溯（48zl）",
 				Url = "https://48zl.net/article/show.aspx?id=2147466718",
 				ListPattern = ListPat,
@@ -208,6 +241,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "48zl-5x-retro",
 				Name = "五肖回溯（48zl）",
 				Url = "https://48zl.net/article/show.aspx?id=2147466718",
 				ListPattern = ListPat,
@@ -223,6 +257,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "48kj-8x",
 				Name = "八肖收割机（48kj）",
 				Url = "https://48kj.vip/list.aspx?id=77",
 				ListPattern = ListPat,
@@ -237,6 +272,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "48zl-9x",
 				Name = "九肖（48zl）",
 				Url = "https://48zl.net/article/list.aspx?id=77",
 				ListPattern = ListPat,
@@ -251,6 +287,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "48zl-139266-9x",
 				Name = "双站九肖（48zl + 139266）",
 				Url = "https://48zl.net/article/list.aspx?id=77",
 				StopKeyword = "唯唯诺诺",
@@ -267,6 +304,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "5705755-4x",
 				Name = "四肖全自动（5705755）",
 				Url = "https://aa.5705755.com/Article/ar_list/id/75/p/2.html",
 				ListNext = "https://aa.5705755.com/Article/ar_list/id/75/p/{0}.html",
@@ -288,6 +326,7 @@ public sealed class ScrapeRule
 				// 详情页里一行一个历史期（343期:『专栏①肖』【兔】开 ?? 准），取该期那一行即可。
 				// 统计在「三/四/五/一肖统计」页里选「一肖（多源）」，用 Services/SourceScraper.cs 跑；
 				// Url / ListPattern / ContentPattern 都在规则里，页面不写死地址。
+				Id = "am1x",
 				Name = "一肖（澳门 am1x ①肖中特）",
 				Kind = "一肖",
 				Url = "https://aa.5705755.com/Article/am1x",
@@ -309,6 +348,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 343期 (7尾) : 【6尾,9尾,1尾,3尾,0尾,7尾,4尾】开 ?? 准
+				Id = "am923-7w",
 				Name = "七尾（澳门 923 西门庆）",
 				Kind = "七尾",
 				Url = "https://aa.5705755.com/Article/ar_content/id/923/tid/70.html",
@@ -324,6 +364,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 343期 『 王中王』七尾 : 【2尾,7尾,8尾,4尾,0尾,3尾,5尾】开 ?? 准
+				Id = "am822-7w",
 				Name = "七尾（澳门 822 王中王）",
 				Kind = "七尾",
 				Url = "https://aa.5705755.com/Article/ar_content/id/822/tid/58.html",
@@ -339,6 +380,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 343期 〖刘伯温〗七尾中特 : 【3尾,4尾,1尾,5尾,0尾,7尾,6尾】开 ?? 准
+				Id = "am647-7w",
 				Name = "七尾（澳门 647 刘伯温）",
 				Kind = "七尾",
 				Url = "https://aa.5705755.com/Article/ar_content/id/647/tid/43.html",
@@ -354,6 +396,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 343期 赛玛会七尾 : 【5尾,3尾,1尾,4尾,0尾,8尾,7尾】开 ?? 准
+				Id = "am588-7w",
 				Name = "七尾（澳门 588 赛玛会）",
 				Kind = "七尾",
 				Url = "https://aa.5705755.com/Article/ar_content/id/588/tid/39.html",
@@ -369,6 +412,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 343期 必中特码尾数 : 【1尾,6尾,4尾,7尾,5尾,2尾,0尾】开 ?? 准
+				Id = "am447-7w",
 				Name = "七尾（澳门 447 十虎）",
 				Kind = "七尾",
 				Url = "https://aa.5705755.com/Article/ar_content/id/447/tid/30.html",
@@ -384,6 +428,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 343期 赛玛会提供:《必中尾数》 : 【0尾,8尾,5尾,1尾,7尾,6尾,4尾】开 ?? 准
+				Id = "am232-7w",
 				Name = "七尾（澳门 232 赛玛会必中尾）",
 				Kind = "七尾",
 				Url = "https://aa.5705755.com/Article/ar_content/id/232/tid/2.html",
@@ -402,6 +447,7 @@ public sealed class ScrapeRule
 				// 343期七尾中特【1.5.6.4.2.0.7】开:？00准（尾数用点分隔，无「尾」字）
 				// 本机 curl/.NET 的 TLS 握手被源站拒绝（SEC_E_ILLEGAL_MESSAGE），内容用 web_fetch 核对过；
 				// iOS 的 NSUrlSession 走系统网络栈，真机上应能打开，规则按网页实际文本写。
+				Id = "193b-7w",
 				Name = "七尾（193b 王中王）",
 				Kind = "七尾",
 				Url = "https://b.193b.com/gsb.aspx?id=gs034",
@@ -416,6 +462,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 论坛帖：343期 赛玛会提供:《必中尾数》 : 【0尾,8尾,5尾,1尾,7尾,6尾,4尾】
+				Id = "485599-7w",
 				Name = "七尾（485599 赛玛会）",
 				Kind = "七尾",
 				Url = "https://b.485599.com/article/show/907530.html",
@@ -431,6 +478,7 @@ public sealed class ScrapeRule
 			new ScrapeRule
 			{
 				// 论坛帖：343期七尾中特【7.1.9.8.6.2.0】&开 ？00 准（点分隔）
+				Id = "646699-7w",
 				Name = "七尾（646699 刘半仙）",
 				Kind = "七尾",
 				Url = "https://b.646699.com/gao.aspx?id=gao09",
@@ -445,6 +493,7 @@ public sealed class ScrapeRule
 			},
 			new ScrapeRule
 			{
+				Id = "multi-tails",
 				Name = "尾数连抓（多站）",
 				Url = "",
 				ListPattern = "",

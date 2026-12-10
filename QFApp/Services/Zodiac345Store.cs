@@ -21,7 +21,8 @@ public static class Zodiac345Store
 	}
 
 	/// <summary>
-	/// 按类型分目录：3-5肖 → XY\三肖统计\，一肖 → XY\一肖统计\，七尾 → XY\尾数统计\。
+	/// 按类型分目录：3-5肖 → XY\三肖统计\，一肖 → XY\一肖统计\，七尾 → XY\尾数统计\；
+	/// 其它自定义类型（抓取源里填的任意 Kind）→ XY\自定义统计\{类型}\。
 	/// kind 支持「三四五」「3-5」「一肖」「七尾」「尾数」。
 	/// </summary>
 	public static string DirOf(string kind)
@@ -30,9 +31,34 @@ public static class Zodiac345Store
 		string sub = "三肖统计";
 		if (kind == "一肖") sub = "一肖统计";
 		else if (kind == "七尾" || kind == "尾数") sub = "尾数统计";
+		else if (!string.IsNullOrEmpty(kind)
+			&& kind != "三肖" && kind != "四肖" && kind != "五肖"
+			&& kind != "三四五" && kind != "3-5" && kind != "3-5肖")
+		{
+			string custom = Path.Combine(XyDirs.Root, "自定义统计", SafeDirName(kind));
+			try { Directory.CreateDirectory(custom); } catch { }
+			return custom;
+		}
 		string d = Path.Combine(XyDirs.Root, sub);
 		try { Directory.CreateDirectory(d); } catch { }
 		return d;
+	}
+
+	/// <summary>自定义类型做目录名：去掉路径非法字符，空串兜底成「自定义」。</summary>
+	private static string SafeDirName(string kind)
+	{
+		string s = (kind ?? "").Trim();
+		try
+		{
+			foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+		}
+		catch
+		{
+		}
+		s = s.Replace('/', '_').Replace('\\', '_').Trim();
+		if (s.Length == 0) s = "自定义";
+		if (s.Length > 40) s = s.Substring(0, 40);
+		return s;
 	}
 
 	/// <summary>存一份统计结果。文件名用「日期_期号」，同一期重复保存会覆盖。</summary>
