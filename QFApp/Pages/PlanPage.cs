@@ -100,6 +100,10 @@ public class PlanPage : ContentPage
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
 	private readonly CheckBox _opDetail = new CheckBox { IsChecked = true };
 	private Button _execBtn;
+	// 「更多功能」下拉的最近一次状态（成功/失败/进行中，明确反馈，不让人点了没反应）
+	private Label _moreStatus;
+	// 更多功能里「目录连算/新目录连算」用的提取方式（0 = 不提取，1..13 同 XyFanNames.ResultMakeName）
+	private int _moreTiquMode;
 	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
@@ -414,6 +418,9 @@ public class PlanPage : ContentPage
 				return;
 			}
 			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
+			// 「计算方案」下拉里的「目录连算」和「更多功能」里的那一项是同一件事，
+			// 统一走 RunMoreAsync：只有那条路会按源码口径把结果写进 XY\方案连算（61058/61069）。
+			if (f == "目录连算") { _ = RunMoreAsync("目录连算"); return; }
 			_ = RunAsync(f, _opTerms.Text);
 		};
 		op3.Add(exec, 1, 0);
@@ -421,6 +428,36 @@ public class PlanPage : ContentPage
 		clear.Clicked += delegate { _result.Text = ""; };
 		op3.Add(clear, 2, 0);
 		_ops.Children.Add(op3);
+
+		// 「更多功能」：照逍遥窗口7 的「功能」下拉（Dth742.rc:2117-2135 的 IDC_XIAOYAO7_COMBO8，
+		// 12 项 = 计算方案 + 下面这 11 项）补的方案级功能。不排一长串按钮，全部收进一个下拉菜单，
+		// 点「更多功能 ▾」在页面底部弹出（见 ShowMoreMenu），每项跑完都有弹框 + 结果区 + 状态行的反馈。
+		Grid opMore = new Grid { ColumnSpacing = 6 };
+		opMore.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		opMore.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		Button moreBtn = new Button
+		{
+			Text = "更多功能 ▾",
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor,
+			CornerRadius = 10,
+			HeightRequest = 34,
+			WidthRequest = 104,
+			FontSize = 12,
+			VerticalOptions = LayoutOptions.Center
+		};
+		moreBtn.Clicked += delegate { ShowMoreMenu(); };
+		opMore.Add(moreBtn, 0, 0);
+		_moreStatus = new Label
+		{
+			Text = "方案级功能：删除部分结果 / 目录连算 / 连算结果 / 同位 / 提取 / 合并…",
+			FontSize = 11,
+			TextColor = SubColor,
+			VerticalOptions = LayoutOptions.Center,
+			LineBreakMode = LineBreakMode.TailTruncation
+		};
+		opMore.Add(_moreStatus, 1, 0);
+		_ops.Children.Add(opMore);
 
 		HorizontalStackLayout shareRow = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End };
 		Button copyRes = new Button
@@ -3038,6 +3075,357 @@ public class PlanPage : ContentPage
 		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + DrawStore.StaleSuffix() + "\n") + ResultFormat.Tidy(outp));
 	}
 
+
+	// ---------------------------------------------------------------- 更多功能（方案级，逍遥窗口7 功能下拉）
+	/// <summary>
+	/// 「更多功能」菜单项 —— 顺序照 Dth742.rc:2117-2135 的 IDC_XIAOYAO7_COMBO8（GBK 解出来 12 项，
+	/// 第 0 项「计算方案」已经在「计算方案」下拉里，这里只列另外 11 项）。
+	/// 分发关系见 XiaoYaoDlg.cpp:5446-5528 / g_FanganComputerFun 238-357。
+	/// </summary>
+	private static readonly string[] MoreFuncs =
+	{
+		"删除方案部分结果", "目录连算", "新目录连算", "连算结果", "目录方案同位",
+		"目录方案提取", "合并方案结果", "目录自动", "幸运方案变化", "方案自动", "固定方案扩展"
+	};
+
+	/// <summary>页面底部弹出「更多功能」菜单（复用步骤菜单那套浮层，点空白处关闭）。</summary>
+	private void ShowMoreMenu()
+	{
+		if (_menuLayer == null || _menuCard == null || _menuList == null) return;
+		_menuList.Children.Clear();
+		_menuList.Children.Add(new Label
+		{
+			Text = "更多功能（逍遥窗口7「功能」下拉）",
+			FontSize = 11,
+			TextColor = SubColor,
+			Padding = new Thickness(12, 6, 12, 4)
+		});
+		foreach (string item in MoreFuncs)
+		{
+			string captured = item;
+			Grid row = new Grid { HeightRequest = 34, BackgroundColor = Colors.Transparent, Padding = new Thickness(12, 0, 12, 0) };
+			row.Add(new Label
+			{
+				Text = item,
+				FontSize = 13,
+				TextColor = TitleColor,
+				VerticalOptions = LayoutOptions.Center,
+				VerticalTextAlignment = TextAlignment.Center
+			});
+			TapGestureRecognizer tap = new TapGestureRecognizer();
+			tap.Tapped += delegate { HideStepMenuPopup(); _ = RunMoreAsync(captured); };
+			row.GestureRecognizers.Add(tap);
+			_menuList.Children.Add(row);
+		}
+		double menuH = MoreFuncs.Length * 34 + 46;
+		double viewH = _menuLayer.Height > 0 ? _menuLayer.Height : (Height > 0 ? Height : 640);
+		double viewW = _menuLayer.Width > 0 ? _menuLayer.Width : (Width > 0 ? Width : 420);
+		double w = Math.Min(320, Math.Max(220, viewW - 32));
+		double y = viewH - menuH - 16;
+		if (y < 8) y = 8;
+		AbsoluteLayout.SetLayoutBounds(_menuCard, new Rect(16, y, w, menuH));
+		_menuLayer.IsVisible = true;
+	}
+
+	/// <summary>「更多功能」里每项的落点目录：当前加载的方案所在目录（在 方案组 下），否则 XY\方案组。</summary>
+	private string OpPlanDir()
+	{
+		try
+		{
+			string cur = _currentPath;
+			if (!string.IsNullOrEmpty(cur))
+			{
+				string d = Path.GetDirectoryName(cur);
+				if (!string.IsNullOrEmpty(d) && d.StartsWith(XyDirs.PlanDir, StringComparison.OrdinalIgnoreCase)) return d;
+			}
+		}
+		catch
+		{
+		}
+		XyDirs.Ensure();
+		return XyDirs.PlanDir;
+	}
+
+	/// <summary>连算期数（1..100，和「连算N期」输入框同口径）。</summary>
+	private int OpTerms()
+	{
+		int t;
+		if (!int.TryParse((_opTerms.Text ?? "").Trim(), out t) || t < 1) t = 1;
+		if (t > 100) t = 100;
+		return t;
+	}
+
+	/// <summary>按 DrawStore 建引擎用的开奖行 + 基准行（和 RunAsync 里那段同一套换算）。</summary>
+	private void BuildOpRows(out List<XyVerify.Row> rows, out int baseRow)
+	{
+		List<Draw> src = DrawStore.Rows;
+		rows = new List<XyVerify.Row>(src.Count);
+		foreach (Draw d in src)
+		{
+			int y;
+			int.TryParse(d.Date.Substring(0, 4), out y);
+			int mo, dy;
+			int.TryParse(d.Date.Length >= 7 ? d.Date.Substring(5, 2) : "", out mo);
+			int.TryParse(d.Date.Length >= 10 ? d.Date.Substring(8, 2) : "", out dy);
+			rows.Add(new XyVerify.Row
+			{
+				Year = y,
+				Month = mo > 0 ? mo : 1,
+				Day = dy > 0 ? dy : 1,
+				Period = d.Period,
+				Balls = d.Balls
+			});
+		}
+		baseRow = SelectedOpBaseRow(src.Count);
+		if (baseRow < 0) baseRow = Math.Max(0, src.Count - 1);
+	}
+
+	private void SetMoreStatus(string msg)
+	{
+		try
+		{
+			if (_moreStatus != null) _moreStatus.Text = msg ?? "";
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>把一次方案级功能的结果落到界面上：结果区 + 状态行 + 弹框（成功/失败都很明确）。</summary>
+	private async System.Threading.Tasks.Task ShowOpResultAsync(string name, PlanOpResult r)
+	{
+		if (r == null) r = PlanOpResult.Fail(name, "没有返回结果");
+		try
+		{
+			if (_emptyHint != null) _emptyHint.IsVisible = false;
+			ResultPanel.Set(_result, r.Text ?? "");
+		}
+		catch
+		{
+			_result.Text = r.Text ?? "";
+		}
+		string where = "";
+		try
+		{
+			if (!string.IsNullOrEmpty(r.Path)) where = "\n\n位置：" + XyDirs.ToXyRelative(r.Path);
+		}
+		catch
+		{
+		}
+		SetMoreStatus(name + "：" + (r.Ok ? "成功" : "失败") + " · " + (r.Summary ?? ""));
+		await DisplayAlert(name + (r.Ok ? " · 成功" : " · 失败"), (r.Summary ?? "") + where, "好");
+	}
+
+	/// <summary>「更多功能」分发：每项都保证有明确反馈（弹框 + 结果区 + 状态行）。</summary>
+	private async System.Threading.Tasks.Task RunMoreAsync(string name)
+	{
+		if (_running)
+		{
+			await DisplayAlert("正在计算", "先等当前计算结束，或点「执行」按钮上出现的「停止」。", "好");
+			return;
+		}
+		SetMoreStatus(name + "：进行中…");
+		if (_busy != null)
+		{
+			_busy.IsVisible = true;
+			_busy.IsRunning = true;
+		}
+		bool cardUsed = false;
+		try
+		{
+			string planDir = OpPlanDir();
+			int terms = OpTerms();
+			List<XyVerify.Row> rows;
+			int baseRow;
+			BuildOpRows(out rows, out baseRow);
+			int posTo = XyFal.OfBase(baseRow);          // 目标期位置（源码 m_anXy7Second[30]）
+			int posFrom = posTo - terms + 1;            // 源码 nQiciMin = [30] - [31] + 1
+			int dir = _opDir.SelectedIndex <= 0 ? 6 : _opDir.SelectedIndex - 1;
+			int year = (rows.Count > 0 && posTo - 1 >= 0 && posTo - 1 < rows.Count) ? rows[posTo - 1].Year : DateTime.Now.Year;
+
+			PlanOpResult r = null;
+			switch (name)
+			{
+				// ---- a. 合并方案结果（BaseData.cpp:54077）：选一个来源目录，把里面的同名结果文件合进来
+				case "合并方案结果":
+				{
+					string src = await PlanPathPickerPage.PickAsync(this, true, XyDirs.ToXyRelative(XyDirs.Root));
+					if (string.IsNullOrEmpty(src))
+					{
+						SetMoreStatus(name + "：已取消（没选来源目录）");
+						return;
+					}
+					string from = src;
+					r = await System.Threading.Tasks.Task.Run(delegate
+					{
+						return PlanMoreFuncs.MergeResults(planDir, from, posFrom, posTo);
+					});
+					break;
+				}
+
+				// ---- b. 删除方案部分结果（BaseData.cpp:44355）
+				case "删除方案部分结果":
+				{
+					int pt = posTo, tm = terms;
+					r = await System.Threading.Tasks.Task.Run(delegate
+					{
+						return PlanMoreFuncs.DeletePartialResults(pt, tm);
+					});
+					break;
+				}
+
+				// ---- c. 目录连算 / 新目录连算（BaseData.cpp:60931 / 61102）
+				// 连算本身交给已注册功能「目录连算」（XyFuncs_Window7.cs:1595，Extract 方式取 ctx.ParamA），
+				// 本页只负责：给目录、给期数、给提取方式，再把正文按源码口径落盘。
+				case "目录连算":
+				case "新目录连算":
+				{
+					if (name == "新目录连算")
+					{
+						// 源码 61115-61117 的第一步：删掉旧的 目录连算.txt
+						PlanMoreFuncs.ClearLianshuanText();
+					}
+					List<string> modes = new List<string>();
+					modes.Add("不提取");
+					for (int i = 1; i <= 13; i++) modes.Add(XyFanNames.ResultMakeName(i));
+					string pick = await Pickers.Choose(this, name + " · 提取方式", modes, Math.Max(0, Math.Min(modes.Count - 1, _moreTiquMode)));
+					if (string.IsNullOrEmpty(pick))
+					{
+						SetMoreStatus(name + "：已取消（没选提取方式）");
+						return;
+					}
+					_moreTiquMode = modes.IndexOf(pick);
+					int pa = _moreTiquMode;
+					XyFuncContext ctx = new XyFuncContext
+					{
+						Input = planDir,
+						Rows = rows,
+						EndIndex = baseRow,
+						Terms = terms,
+						Dir = dir,
+						ParamA = pa,
+						ParamB = 0,
+						ParamAText = System.IO.Path.GetFileNameWithoutExtension(planDir.TrimEnd(Path.DirectorySeparatorChar))
+					};
+					if (_calcCard != null)
+					{
+						_calcCard.Start(name, Math.Max(1, terms * Math.Max(1, ListFansCount(planDir))));
+						cardUsed = true;
+					}
+					string outp = await XyFuncRegistry.RunOffThreadAsync("目录连算", ctx, 0);
+					if (_calcCard != null && cardUsed) _calcCard.Finish(name + "完成");
+					r = PlanMoreFuncs.SaveLianshuan(PlanMoreFuncs.DirRelName(planDir), outp, posFrom, posTo);
+					r.Title = name;
+					if (name == "新目录连算")
+					{
+						// 源码 61140 的总结口径（原版是空实现，这里把实际期数写清楚）
+						r.Summary = "新目录连算：" + r.Summary;
+					}
+					break;
+				}
+
+				// ---- d. 连算结果（XiaoYaoDlg.cpp:296-317，只读不计算）
+				case "连算结果":
+				{
+					string rel = PlanMoreFuncs.DirRelName(planDir);
+					r = PlanMoreFuncs.LianshuanResult(rel, 5);
+					break;
+				}
+
+				// ---- e. 目录方案同位（BaseData.cpp:44489，模式 = m_anXy7Second[33]）
+				case "目录方案同位":
+				{
+					int mode = _opTongwei.SelectedIndex < 0 ? 0 : _opTongwei.SelectedIndex;
+					string pd = planDir;
+					// 引擎的 LoadPeriods/XyFal 口径：posEnd 是「基准行下标」，块号 = 基准行 + 1
+					int pt = baseRow, tm = terms, d = dir, y = year;
+					List<XyVerify.Row> rr = rows;
+					if (_calcCard != null)
+					{
+						_calcCard.Start(name, Math.Max(1, ListFansCount(planDir)));
+						cardUsed = true;
+					}
+					r = await System.Threading.Tasks.Task.Run(delegate
+					{
+						return PlanMoreFuncs.MuluTongwei(pd, rr, pt, tm, d, mode, y);
+					});
+					if (_calcCard != null && cardUsed) _calcCard.Finish(name + "完成");
+					break;
+				}
+
+				// ---- f. 目录方案提取（BaseData.cpp:45873，提取方式 = TiquModeSelectLianshuan）
+				case "目录方案提取":
+				{
+					List<string> modes = new List<string>();
+					for (int i = 1; i <= 13; i++) modes.Add(XyFanNames.ResultMakeName(i));
+					string pick = await Pickers.Choose(this, "目录方案提取 · 提取方式", modes,
+						Math.Max(0, Math.Min(modes.Count - 1, _moreTiquMode - 1)));
+					if (string.IsNullOrEmpty(pick))
+					{
+						SetMoreStatus(name + "：已取消（没选提取方式）");
+						return;
+					}
+					int mode = modes.IndexOf(pick) + 1;
+					string pd = planDir;
+					int pt = baseRow, d = dir, y = year;
+					List<XyVerify.Row> rr = rows;
+					if (_calcCard != null)
+					{
+						_calcCard.Start(name, Math.Max(1, ListFansCount(planDir)));
+						cardUsed = true;
+					}
+					r = await System.Threading.Tasks.Task.Run(delegate
+					{
+						return PlanMoreFuncs.MuluTiqu(pd, rr, pt, d, mode, y);
+					});
+					if (_calcCard != null && cardUsed) _calcCard.Finish(name + "完成");
+					break;
+				}
+
+				// ---- g. 生成类（目录自动 / 幸运方案变化 / 方案自动 / 固定方案扩展）：需要 .fan 写回，未做
+				default:
+				{
+					await DisplayAlert(name + " · 未实现", PlanMoreFuncs.NotDoneReason(name), "好");
+					SetMoreStatus(name + "：未实现（" + PlanMoreFuncs.NotDoneReason(name) + "）");
+					_result.Text = "[" + name + "] 未实现。\n" + PlanMoreFuncs.NotDoneReason(name) + "\n";
+					return;
+				}
+			}
+			await ShowOpResultAsync(name, r);
+		}
+		catch (Exception ex)
+		{
+			SetMoreStatus(name + "：失败 · " + ex.Message);
+			try
+			{
+				await DisplayAlert(name + " · 失败", ex.Message, "好");
+			}
+			catch
+			{
+			}
+		}
+		finally
+		{
+			if (_busy != null)
+			{
+				_busy.IsRunning = false;
+				_busy.IsVisible = false;
+			}
+		}
+	}
+
+	/// <summary>目录下 .fan 个数（算进度用，出错按 1）。</summary>
+	private static int ListFansCount(string dir)
+	{
+		try
+		{
+			return PlanMoreFuncs.ListFans(dir).Count;
+		}
+		catch
+		{
+			return 1;
+		}
+	}
 
 	// ---------------------------------------------------------------- 步骤弹出菜单（行旁小菜单）
 	/// <summary>菜单项顺序照逍遥原版截图；「查看查询参数表」保留在最后（原 ⋮ 菜单里的功能不丢）。</summary>
