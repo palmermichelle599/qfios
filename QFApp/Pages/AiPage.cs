@@ -39,6 +39,17 @@ public class AiPage : ContentPage
 	/// <summary>页面顶部的红条：初始化/刷新出错时显示一行原因，而不是让整个进程崩掉。</summary>
 	private Label _errBar;
 
+	/// <summary>对话区的滚动容器（新消息进来要滚到最底部）。</summary>
+	private ScrollView _chatScroll;
+	/// <summary>顶部控制区的滚动容器（控制项多时可内部滚动，不抢对话区的高度）。</summary>
+	private ScrollView _headerScroll;
+	/// <summary>对话区当前是否在（接近）底部：允许自动上拉；用户上翻看历史时置 false，不抢。</summary>
+	private bool _autoScroll = true;
+	/// <summary>一次「滚到最新」正在排队/执行中，用来合并连续多次触发（恢复 80 条历史时会连发很多次）。</summary>
+	private bool _scrollPending;
+	/// <summary>是否已经显示过一次（区分「首次进入」和「切页签回来」）。</summary>
+	private bool _firstShown;
+
 	/// <summary>本地模型入口「本次构建时已经提示过风险」，避免构造后紧接着的 OnAppearing 又弹一遍。</summary>
 	private bool _localWarnedOnBuild;
 
@@ -451,10 +462,35 @@ public class AiPage : ContentPage
 			Stroke = Color.FromArgb("#E8ECF1"),
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
-			Padding = new Thickness(10)
+			Padding = new Thickness(10),
+			// 左右留白和标题区 / 底部输入栏保持一致（都是 12），不再一边宽一边窄
+			Margin = new Thickness(12, 0, 12, 0)
 		};
-		logBox.Content = new ScrollView { Content = _log, HeightRequest = 300 };
-		root.Children.Add(logBox);
+		// 对话区不再写死高度、也不再套在外层 ScrollView 里
+		//（ScrollView 套 ScrollView 正是「停在中间、顶部那条被切一半」的根因），
+		// 改由下面 body 的 * 行撑满剩余空间，并自带滚动 + 自动贴底。
+		_chatScroll = new ScrollView { Content = _log };
+		_chatScroll.Scrolled += delegate
+		{
+			try
+			{
+				// 程序自己滚的时候不更新，否则动画中途会被误判成「用户在往上翻」
+				if (_scrollPending) return;
+				_autoScroll = ChatAtBottom();
+			}
+			catch
+			{
+			}
+		};
+		logBox.Content = _chatScroll;
+		// 内容高度一变（新增气泡 / 回复变长 / 首次测量完成）就自动贴底
+		try
+		{
+			_log.SizeChanged += delegate { ScrollToLatest(true, false); };
+		}
+		catch
+		{
+		}
 
 		// 输入框 + 右侧「➤ 发送」按钮：同一行、同一高度（VerticalOptions=Fill 撑满这一行，
 		// 行高由左边输入框的 76 决定），所以按钮上下边和输入框完全平齐、文字居中，
@@ -523,10 +559,38 @@ public class AiPage : ContentPage
 		sendRow.Add(_busy, 2, 0);
 		root.Children.Add(sendRow);
 
+		// 顶部控制区（标题 / 模型 / 设置 / 附件按钮）：控制项多时可在自己内部滚动，
+		// 高度最多占屏幕的一部分，剩下的高度全部留给对话区。
+		_headerScroll = new ScrollView { Content = root };
+		_headerScroll.HeightRequest = HeaderMaxHeight();
+		try
+		{
+			root.SizeChanged += delegate
+			{
+				try
+				{
+					double want = root.Height;
+					if (want > 0) _headerScroll.HeightRequest = Math.Min(want, HeaderMaxHeight());
+				}
+				catch
+				{
+				}
+			};
+		}
+		catch
+		{
+		}
+
+		Grid body = new Grid { RowSpacing = 0 };
+		body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                        // 顶部控制区（按其高度）
+		body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });   // 对话区：占满剩余
+		body.Add(_headerScroll, 0, 0);
+		body.Add(logBox, 0, 1);
+
 		Grid page = new Grid { RowSpacing = 0 };
-		page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });
+		page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 		page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-		page.Add(new ScrollView { Content = root }, 0, 0);
+		page.Add(body, 0, 0);
 		page.Add(bottomBar, 0, 1);   // 参数是 (列, 行)：写成 (1,0) 会跑到右边那一列去
 		Content = page;
 
@@ -537,6 +601,7 @@ public class AiPage : ContentPage
 			this.Loaded += delegate
 			{
 				try { App.LogNote("AI页 Loaded（界面渲染完成）"); } catch { }
+				try { ScrollToLatest(false, false); } catch { }
 			};
 		}
 		catch
@@ -690,6 +755,132 @@ public class AiPage : ContentPage
 		return new ScrollView { Content = box };
 	}
 
+	// ---------------- 对话区自动滚到最新 ----------------
+
+	/// <summary>
+	/// 对话区当前是否在（接近）底部。只有在这里才允许自动上拉；
+	/// 用户手动往上翻看历史时它为 false，新消息进来不会把页面拽回底部。
+	/// </summary>
+	private bool ChatAtBottom()
+	{
+		try
+		{
+			if (_chatScroll == null) return true;
+			double contentH = ContentHeightOfChat();
+			double viewH = _chatScroll.Height;
+			if (contentH <= 0 || viewH <= 0) return true;   // 还没布局完，按「可以自动滚」处理
+			return _chatScroll.ScrollY + viewH >= contentH - 28;
+		}
+		catch
+		{
+			return true;
+		}
+	}
+
+	/// <summary>对话内容的总高度：优先用 ScrollView.ContentSize，布局刚变时用 _log.Height 兜底。</summary>
+	private double ContentHeightOfChat()
+	{
+		try
+		{
+			double h = _chatScroll != null ? _chatScroll.ContentSize.Height : 0;
+			double logH = _log != null ? _log.Height : 0;
+			if (logH > h) h = logH;
+			return h;
+		}
+		catch
+		{
+			return 0;
+		}
+	}
+
+	/// <summary>顶部控制区最多多高：小屏上也不能把对话区挤没（留 ~六成给对话）。</summary>
+	private static double HeaderMaxHeight()
+	{
+		try
+		{
+			DisplayInfo info = DeviceDisplay.MainDisplayInfo;
+			double h = info.Height / (info.Density > 0 ? info.Density : 1);
+			if (h < 400) h = 400;
+			double cap = h * 0.38;
+			if (cap < 170) cap = 170;
+			if (cap > 300) cap = 300;
+			return cap;
+		}
+		catch
+		{
+			return 240;
+		}
+	}
+
+	/// <summary>
+	/// 滚到最新一条。触发点见 OnAppearing / _log.SizeChanged / AddBubble / 键盘弹出。
+	/// 关键点：不在这一帧直接滚——布局还没完成时 ContentSize 是 0，滚了也到不了底；
+	/// 所以推到下一帧、延时后再滚，并在末尾补一次（多行文本/图片测量完高度会变）。
+	/// force=true 忽略「用户正在上翻」的限制（首次进页面用）。
+	/// </summary>
+	private void ScrollToLatest(bool animated, bool force)
+	{
+		if (!force && !_autoScroll) return;
+		if (_scrollPending) return;
+		_scrollPending = true;
+		try
+		{
+			var disp = Dispatcher;
+			if (disp == null)
+			{
+				_scrollPending = false;
+				return;
+			}
+			disp.Dispatch(async delegate
+			{
+				try
+				{
+					await Task.Delay(40);                       // 让这一帧的测量/布局落定
+					await ScrollToLatestCoreAsync(animated, force);
+					await Task.Delay(180);                      // 文本自动增高往往晚一帧
+					await ScrollToLatestCoreAsync(false, force); // 末尾补一次，保证真的在底部
+				}
+				catch (Exception ex)
+				{
+					LogSoft(ex, "滚动到最新");
+				}
+				finally
+				{
+					_scrollPending = false;
+					// 按「滚完之后实际停在哪」重算一次：真到底了就允许继续自动跟随；
+					// 若用户在这期间抢着往上拖，就记成 false，之后不再抢他的位置。
+					try { _autoScroll = ChatAtBottom(); } catch { }
+				}
+			});
+		}
+		catch (Exception ex)
+		{
+			_scrollPending = false;
+			LogSoft(ex, "滚动到最新(派发)");
+		}
+	}
+
+	/// <summary>真正执行滚动的部分（多次调用无害：已经在底部就跳过）。</summary>
+	private async Task ScrollToLatestCoreAsync(bool animated, bool force)
+	{
+		try
+		{
+			if (_chatScroll == null) return;
+			if (!force && !_autoScroll) return;   // 用户上翻看历史了，不要抢
+			double contentH = ContentHeightOfChat();
+			double viewH = _chatScroll.Height;
+			if (contentH <= 0 || viewH <= 0) return;
+			double target = Math.Max(0, contentH - viewH);
+			if (target <= 0) return;
+			if (Math.Abs(_chatScroll.ScrollY - target) < 6) return;   // 已经在底部，不重复滚
+			await _chatScroll.ScrollToAsync(0, target, animated);
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "滚动到最新(执行)");
+		}
+	}
+
 	private string _lastReply = "";
 
 	private static Button Btn(string text, bool primary, EventHandler click)
@@ -765,6 +956,7 @@ public class AiPage : ContentPage
 		}
 		_log.Children.Add(b);
 		AddHistory(role, text);
+		ScrollToLatest(true, false);   // 新消息进来：贴底（用户正在上翻时不抢）
 	}
 
 	/// <summary>聊天记录文件（闪退/重开都能恢复）。</summary>
@@ -1948,6 +2140,7 @@ public class AiPage : ContentPage
 			};
 			b.Content = ed;
 			_log.Children.Add(b);
+			ScrollToLatest(true, false);   // 「生成中…」气泡也要贴底
 			return ed;
 		}
 		catch (Exception ex)
@@ -2222,6 +2415,25 @@ public class AiPage : ContentPage
 				LogSoft(ex, "OnAppearing 复位本地模型");
 			}
 		}
+		// 进页面默认显示最新一条消息：首次进入强制贴底（不受「用户上翻」限制），
+		// 之后切页签回来则按当前是否在底部决定，不打断正在看的历史。
+		try
+		{
+			if (!_firstShown)
+			{
+				_firstShown = true;
+				_autoScroll = true;
+				ScrollToLatest(false, true);
+			}
+			else
+			{
+				ScrollToLatest(false, false);
+			}
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "OnAppearing 滚动到最新");
+		}
 		try { App.LogNote("AI页 OnAppearing 完成"); } catch { }
 #if IOS
 		// iOS 键盘是浮层：不自己抬，输入栏就会被压在键盘底下（发送键看不见）。
@@ -2285,6 +2497,8 @@ public class AiPage : ContentPage
 #endif
 				double lift = keyboardHeight > 0 ? Math.Max(0, keyboardHeight - safe - 6) : 0;
 				_bottomBar.Margin = new Thickness(0, 0, 0, lift);
+				// 键盘顶起来、对话区变矮：在底部的话跟着滚到最新，别让最后一条被挡住
+				ScrollToLatest(false, false);
 			});
 		}
 		catch
