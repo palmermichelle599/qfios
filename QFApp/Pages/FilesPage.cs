@@ -121,6 +121,26 @@ public class FilesPage : ContentPage
 		Content = root;
 	}
 
+	/// <summary>离开文件页时把系统右滑恢复：否则从文件页 Push 进来的页面（如方案设计）
+	/// 会继承「pop 手势被禁用」的状态，右滑返回全部失效。</summary>
+	protected override void OnDisappearing()
+	{
+		base.OnDisappearing();
+#if IOS
+		try
+		{
+			if (Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController() is UIKit.UINavigationController nc
+				&& nc.InteractivePopGestureRecognizer != null)
+			{
+				nc.InteractivePopGestureRecognizer.Enabled = true;
+			}
+		}
+		catch (Exception)
+		{
+		}
+#endif
+	}
+
 	protected override void OnAppearing()
 	{
 		base.OnAppearing();

@@ -43,12 +43,10 @@ public class PlanPage : ContentPage
 	private readonly VerticalStackLayout _ops = new VerticalStackLayout { Spacing = 8 };
 	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
-	private readonly Button[] _tabs = new Button[4];
+	private readonly Button[] _tabs = new Button[3];
+	private Grid _tabBar;
 	// 当前页签（0 管理 / 1 设计 / 2 信息 / 3 运算）：iOS 右滑要按它决定「切页签」还是「pop 回主页」
 	private int _curTab;
-#if IOS
-	private UIKit.UIScreenEdgePanGestureRecognizer _iosEdgeBack;
-#endif
 	private readonly VerticalStackLayout _infoPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 	private readonly VerticalStackLayout _design = new VerticalStackLayout { Spacing = 8, IsVisible = false };
 	private readonly Picker _dType = new Picker { Title = "步骤类型" };
@@ -181,6 +179,11 @@ public class PlanPage : ContentPage
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
 	private readonly CheckBox _opDetail = new CheckBox { IsChecked = true };
 	private Button _execBtn;
+	// 固定页头里的「▶ 开始 / ⏹ 停止」按钮（管理/运算页签显示，设计/信息隐藏）
+	private Button _runBtn;
+	private Grid _headerBar;
+	// 页头里的「▶ 运算」入口：把运算区作为独立页 PlanRunPage 打开
+	private Button _opsEntryBtn;
 	// 「更多功能」下拉的最近一次状态（成功/失败/进行中，明确反馈，不让人点了没反应）
 	private Label _moreStatus;
 	// 更多功能里「目录连算/新目录连算」用的提取方式（0 = 不提取，1..13 同 XyFanNames.ResultMakeName）
@@ -259,6 +262,7 @@ public class PlanPage : ContentPage
 		try { XyProgress.RequestCancel(); } catch { }
 		_running = false;
 		if (_execBtn != null) _execBtn.Text = "执行";
+		UpdateRunButton();
 		_busy.IsRunning = false;
 		_busy.IsVisible = false;
 		_progress.IsVisible = false;
@@ -273,6 +277,74 @@ public class PlanPage : ContentPage
 			_result.Text = "已停止。";
 		}
 		EndProgress();
+	}
+
+	/// <summary>「▶ 运算」：把运算区作为独立页打开（PlanRunPage），导航栈变成 主页 → 管理 → 运算，
+	/// 右滑一次回管理页、再右滑回主页，全走系统手势，不需要任何自定义手势代码。</summary>
+	private async System.Threading.Tasks.Task OpenRunPageAsync()
+	{
+		try
+		{
+			if (string.IsNullOrEmpty(_currentPath))
+			{
+				Toast("先在列表里点一个方案");
+				return;
+			}
+			await Navigation.PushAsync(new PlanRunPage(_currentPath));
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("打开方案运算失败", ex.Message, "好");
+		}
+	}
+
+	/// <summary>给 PlanRunPage 用：只显示运算区（收起页签、帮助卡、「▶ 运算」入口和顶部流程面板）。</summary>
+	protected void EnterRunMode(string path)
+	{
+		if (!string.IsNullOrEmpty(path)) LoadPlan(path);
+		if (_tabBar != null) _tabBar.IsVisible = false;
+		if (_opsEntryBtn != null) _opsEntryBtn.IsVisible = false;
+		SwitchTab(3);
+		UpdateRunButton();
+	}
+
+	/// <summary>
+	/// 页头「▶ 开始 / ⏹ 停止」：空闲 → 按「计算方案」下拉启动计算；计算中 → 走 StopRun 取消
+	/// （XyProgress.RequestCancel，结果区显示「已中断：已算 N/M」）。
+	/// </summary>
+	private void ToggleRun()
+	{
+		if (_running)
+		{
+			StopRun();
+			return;
+		}
+		string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
+		// 「目录连算」和「更多功能」里那一项是同一件事：走 RunMoreAsync 才按源码写 XY\方案连算
+		if (f == "目录连算") { _ = RunMoreAsync("目录连算"); return; }
+		_ = RunAsync(f, _opTerms.Text);
+	}
+
+	/// <summary>刷新页头按钮状态：计算中红「⏹ 停止」，空闲蓝「▶ 开始」（位置不变）。</summary>
+	private void UpdateRunButton()
+	{
+		try
+		{
+			if (_runBtn == null) return;
+			if (_running)
+			{
+				_runBtn.Text = "⏹ 停止";
+				_runBtn.BackgroundColor = Color.FromArgb("#E5484D");
+			}
+			else
+			{
+				_runBtn.Text = "▶ 开始";
+				_runBtn.BackgroundColor = Color.FromArgb("#2F6BFF");
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>状态栏「开始时间(HH:mm:ss), 正进行N次计算...」——400ms 刷新，不阻塞 UI。</summary>
@@ -360,7 +432,8 @@ public class PlanPage : ContentPage
 
 		// 页签：方案运算已并进「设计」页，和桌面版一样设计/运行同一个窗口
 		Grid tabBar = new Grid { ColumnSpacing = 0 };
-		string[] tabNames = { "管理", "设计", "信息", "运算" };
+		// 「运算」从页签改成独立页（PlanRunPage）：右滑返回就是回本页，符合系统手势
+		string[] tabNames = { "管理", "设计", "信息" };
 		for (int i = 0; i < tabNames.Length; i++)
 		{
 			tabBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -378,15 +451,20 @@ public class PlanPage : ContentPage
 			_tabs[i] = b;
 			tabBar.Add(b, i, 0);
 		}
+		_tabBar = tabBar;
 		root.Children.Add(tabBar);
 
-		// 管理：面包屑 + 图标
+		// 管理：面包屑 + 图标 + 右侧「▶ 开始/⏹ 停止」（固定在页头，不随页面滚动）
 		Grid crumbBar = new Grid
 		{
+			Padding = new Thickness(12, 6, 12, 4),
+			BackgroundColor = PageColor,
 			ColumnDefinitions =
 			{
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto },
 				new ColumnDefinition { Width = GridLength.Auto }
@@ -405,7 +483,35 @@ public class PlanPage : ContentPage
 		Button refresh = new Button { Text = "⟳", FontSize = 14, WidthRequest = 40, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
 		refresh.Clicked += delegate { LoadList(); };
 		crumbBar.Add(refresh, 4, 0);
-		root.Children.Add(crumbBar);
+		// 「▶ 运算」：进独立页 PlanRunPage（原来它是第 4 个页签，右滑会直接把整页弹回主页）
+		_opsEntryBtn = new Button
+		{
+			Text = "▶ 运算",
+			FontSize = 13,
+			HeightRequest = 32,
+			WidthRequest = 88,
+			Padding = new Thickness(0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = Color.FromArgb("#1E4FD8")
+		};
+		_opsEntryBtn.Clicked += delegate { _ = OpenRunPageAsync(); };
+		crumbBar.Add(_opsEntryBtn, 5, 0);
+		// 开始/停止：空闲蓝「▶ 开始」，计算中红「⏹ 停止」，位置固定、计算中也能点
+		_runBtn = new Button
+		{
+			Text = "▶ 开始",
+			FontSize = 13,
+			HeightRequest = 32,
+			WidthRequest = 88,
+			Padding = new Thickness(0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#2F6BFF"),
+			TextColor = Colors.White
+		};
+		_runBtn.Clicked += delegate { ToggleRun(); };
+		crumbBar.Add(_runBtn, 6, 0);
+		_headerBar = crumbBar;
 
 		// 方案列表
 		Border listBox = new Border
@@ -515,6 +621,7 @@ public class PlanPage : ContentPage
 		op3.Add(detail, 0, 0);
 		Button exec = new Button { Text = "执行", BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, CornerRadius = 10, HeightRequest = 38, WidthRequest = 90, VerticalOptions = LayoutOptions.Center };
 		_execBtn = exec;
+		exec.IsVisible = false;   // 执行入口统一到页头「▶ 开始 / ⏹ 停止」，运算页不再放第二个「执行」
 		exec.Clicked += delegate
 		{
 			if (_running)
@@ -640,10 +747,21 @@ public class PlanPage : ContentPage
 		// （MAUI 的 FlyoutBase.ContextFlyout 只在 Mac Catalyst/Windows 生效，iOS 不会弹，
 		//   所以这里自己做一个同样形态的小菜单，iOS/Android 都能用。）
 		_pageScroll = new ScrollView { Content = root };
-		Grid pageHost = new Grid();
-		pageHost.Add(_pageScroll);
+		// 固定头部（不随页面滚动）：方案组面包屑那一行 + 右侧「▶ 开始 / ⏹ 停止」，
+		// 计算中按钮留在原位可点，不会被结果区/进度条顶走。
+		Grid pageHost = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition { Height = GridLength.Auto },
+				new RowDefinition { Height = GridLength.Star }
+			}
+		};
+		pageHost.Add(crumbBar, 0, 0);
+		pageHost.Add(_pageScroll, 0, 1);
 		// 保存成功的灰字提示：贴在页面底部（不随内容滚动），1.8 秒后自己消失；菜单浮层在它上面
 		pageHost.Add(_toast);
+		Grid.SetRowSpan(_toast, 2);
 		_menuLayer = new AbsoluteLayout { IsVisible = false };
 		BoxView scrim = new BoxView { Color = Color.FromArgb("#22000000") };
 		AbsoluteLayout.SetLayoutBounds(scrim, new Rect(0, 0, 1, 1));
@@ -663,6 +781,7 @@ public class PlanPage : ContentPage
 			Content = _menuList
 		};
 		_menuLayer.Children.Add(_menuCard);
+		Grid.SetRowSpan(_menuLayer, 2);
 		pageHost.Add(_menuLayer);
 		Content = WindowNav.Pin(this, 6, pageHost);
 
@@ -698,8 +817,6 @@ public class PlanPage : ContentPage
 	protected override async void OnAppearing()
 	{
 		base.OnAppearing();
-		// 从别的页面回来：按当前页签恢复右滑手势的归属（运算页拦 pop、其它页签正常 pop）
-		UpdateIosBackGesture(_curTab);
 		if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
 		// 重建期次列表不算「用户改设置」，这段里不写 Preferences，免得把上次选的期次盖掉
 		_restoringPrefs = true;
@@ -755,8 +872,6 @@ public class PlanPage : ContentPage
 	protected override void OnDisappearing()
 	{
 		HideStepMenuPopup();
-		// 离开本页（push 别的页 / pop 回主页）：把系统右滑手势恢复，别把后面页面的返回也拦掉
-		UpdateIosBackGesture(-1);
 		base.OnDisappearing();
 	}
 
@@ -926,61 +1041,13 @@ public class PlanPage : ContentPage
 		// 运算页自己有「方案流程」块：把顶部的流程面板和帮助卡收起来，控制区（期次/连算/执行）才在首屏
 		if (_flowPanelBox != null) _flowPanelBox.IsVisible = index != 3;
 		if (_planHelp != null) _planHelp.IsVisible = index != 3;
+		// 页头（方案组这一行 + 开始/停止）只在「管理」「运算」页签显示，设计与信息页收起来
+		if (_headerBar != null) _headerBar.IsVisible = index == 0 || index == 3;
 		if (_listBox != null) _listBox.IsVisible = index == 0;
 		if (_infoPanel != null) _infoPanel.IsVisible = index == 2;
 		if (index == 2) BuildInfo();
-		UpdateIosBackGesture(index);
 	}
 
-	/// <summary>
-	/// iOS 右滑返回的归属：
-	///   方案设计(PlanPage) 的「管理/设计/信息/运算」是同一个页面的四个页签，
-	///   在「运算」页签右滑不该把整页 pop 回主页——先拦掉系统手势，改成切回「设计」页签；
-	///   其它页签右滑仍交给系统正常 pop（这才是回主页）。
-	/// </summary>
-	private void UpdateIosBackGesture(int tab)
-	{
-#if IOS
-		try
-		{
-			UIKit.UIViewController vc = Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController();
-			UIKit.UINavigationController nc = vc != null ? vc.NavigationController : null;
-			if (nc != null && nc.InteractivePopGestureRecognizer != null)
-				nc.InteractivePopGestureRecognizer.Enabled = tab != 3;   // 运算页：禁止系统右滑 pop
-			if (tab != 3 || vc == null)
-			{
-				if (_iosEdgeBack != null && _iosEdgeBack.View != null)
-					_iosEdgeBack.View.RemoveGestureRecognizer(_iosEdgeBack);
-				return;
-			}
-			if (_iosEdgeBack == null)
-			{
-				_iosEdgeBack = new UIKit.UIScreenEdgePanGestureRecognizer(OnIosEdgeBack);
-				_iosEdgeBack.Edges = UIKit.UIRectEdge.Left;
-			}
-			if (_iosEdgeBack.View != vc.View) vc.View.AddGestureRecognizer(_iosEdgeBack);
-		}
-		catch
-		{
-		}
-#endif
-	}
-
-#if IOS
-	/// <summary>运算页里的右滑：滑够了先回本页「管理」页签（方案设计/方案列表），不是 pop 回主页。</summary>
-	private void OnIosEdgeBack(UIKit.UIScreenEdgePanGestureRecognizer gr)
-	{
-		try
-		{
-			if (gr == null || gr.State != UIKit.UIGestureRecognizerState.Ended) return;
-			CoreGraphics.CGPoint t = gr.TranslationInView(gr.View);
-			if (t.X > 60) SwitchTab(0);
-		}
-		catch
-		{
-		}
-	}
-#endif
 
 	/// <summary>
 	/// 设计页：照原版「步骤类型 / 步骤 / 数字参数1·2 / 文本参数（结果提取·上交方式）/ 添子步骤」。
@@ -3247,6 +3314,7 @@ public class PlanPage : ContentPage
 		_running = true;
 		_cts = new System.Threading.CancellationTokenSource();
 		if (_execBtn != null) _execBtn.Text = "停止";
+		UpdateRunButton();
 		_busy.IsVisible = true;
 		_busy.IsRunning = true;
 		_progress.IsVisible = true;
@@ -3337,6 +3405,7 @@ public class PlanPage : ContentPage
 			}
 			_running = false;
 			if (_execBtn != null) _execBtn.Text = "执行";
+			UpdateRunButton();
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
