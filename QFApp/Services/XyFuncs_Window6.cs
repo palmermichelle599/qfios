@@ -1778,7 +1778,8 @@ public class Xy6MuluFenzuTiqu : IXyFunc
 		}
 		else
 		{
-			dir = Path.Combine(Xy56.DataRoot, "文件分组");
+			// 和「文件分组」写盘同一处（Documents\XY\文件分组），否则写完默认读不到
+			dir = XyDirs.FileGroupDir;
 			dirFrom = "默认目录（方案没有给 目录=）";
 		}
 
@@ -1899,7 +1900,7 @@ public sealed class Xy6MuluQuyuFenzuTiqu : Xy6MuluFenzuTiqu
 
 /// <summary>
 /// 文件分组 —— MakeXy6FileFenzu 45014。
-/// 把公式文本按「组数」均分或按「每组条数」分配，写到 App 数据目录 Xy\文件分组\F00001.txt…。
+/// 把公式文本按「组数」均分或按「每组条数」分配，写到 App 的 Documents\XY\文件分组\F00001.txt…。
 /// 参数A=组数，参数B=每组条数（&gt;0 表示按组内条数分配），参数A 里写「随机」则随机分配。
 /// </summary>
 public sealed class Xy6WenjianFenzu : IXyFunc
@@ -1953,10 +1954,18 @@ public sealed class Xy6WenjianFenzu : IXyFunc
 			return sb.ToString();
 		}
 
-		string dir = Xy56.EnsureDir(Path.Combine(Xy56.DataRoot, "文件分组"));
-		if (dir == null)
+		// 写盘目录统一走 App 的 Documents\XY\文件分组（XyDirs.FileGroupDir），
+		// 不再用 %LOCALAPPDATA%：后者和用户在 XY\文件分组 里看到的不是一处。
+		string dir = XyDirs.FileGroupDir;
+		try
 		{
-			sb.AppendLine("无法创建数据目录：" + Path.Combine(Xy56.DataRoot, "文件分组"));
+			dir = Path.GetFullPath(dir);
+			Directory.CreateDirectory(dir);
+		}
+		catch (Exception ex)
+		{
+			// 建不了目录就是这一步失败：把路径、异常类型和消息原样交给上层
+			sb.AppendLine("写文件失败：" + dir + " " + ex.GetType().Name + " " + ex.Message);
 			return sb.ToString();
 		}
 
@@ -2018,13 +2027,18 @@ public sealed class Xy6WenjianFenzu : IXyFunc
 				File.WriteAllText(file, body.ToString());
 				valid++;
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
+				// 写盘失败必须向上返回失败：以前 catch{} 吞掉异常，结果报「分出0个文件」还退 0
+				sb.AppendLine("写文件失败：" + file + " " + ex.GetType().Name + " " + ex.Message);
+				sb.AppendLine("目录：" + dir);
+				return sb.ToString();
 			}
 		}
 
 		sb.AppendLine(string.Format("共{0}行,{1}分出{2}个文件,每个{3}行",
 			total, suiji ? "随机" : "", valid, perGroup));
+		sb.AppendLine("写出 " + valid + " 个文件到 " + dir);
 		sb.AppendLine("目录：" + dir);
 		return sb.ToString();
 	}
