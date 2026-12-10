@@ -80,6 +80,42 @@ public class PlanPage : ContentPage
 	private Label _opTreeInfo;
 	private readonly List<XyStepTree.Node> _opTreeLines = new List<XyStepTree.Node>();
 	private int _opTreeSelLine = -1;
+	// ---------------- 性能：解析缓存 / 树分页 / 列表选中刷新 / 打点 ----------------
+	// 同一个 .fan（路径+大小+mtime 都没变）重复打开时不再重新解析；
+	private string _cachePath;
+	private long _cacheLen;
+	private DateTime _cacheTime;
+	private FanFile _cacheFan;
+	private XyFanScheme _cacheScheme;
+	// 大方案（几百上千步）一次只渲染前 N 行，点「显示更多」再往下加，避免 UILabel 排版上万字符
+	private const int TreePageSize = 200;
+	private int _treeShowCount = TreePageSize;
+	private List<string> _treeAllLines;
+	private List<Color> _treeAllColors;
+	private List<XyStepTree.Node> _treeAllNodes;
+	private Label _treeNote;
+	private Button _treeMoreBtn;
+	// 方案列表的行（点列表项只切选中态，不重建整个列表）
+	private readonly List<string> _planRowPaths = new List<string>();
+	private readonly List<Grid> _planRowGrids = new List<Grid>();
+	private readonly List<BoxView> _planRowBars = new List<BoxView>();
+	private readonly List<Label> _planRowIcons = new List<Label>();
+	private readonly List<Label> _planRowNames = new List<Label>();
+
+	private static bool PerfOn
+	{
+		get
+		{
+			try { return Environment.GetEnvironmentVariable("QFAPP_PERF") == "1"; }
+			catch { return false; }
+		}
+	}
+
+	private static void PerfLog(string tag, long ms)
+	{
+		if (!PerfOn) return;
+		try { System.Diagnostics.Debug.WriteLine("[PERF] " + tag + ": " + ms + " ms"); } catch { }
+	}
 	// 每次 LoadPlan 时算一遍的逐步校验结果（流程表、信息页、详细设置共用）
 	private List<StepCheckResult> _stepChecks = new List<StepCheckResult>();
 	// 当前方案的步骤树（填动作名模板里的 %d/%s 时取 m_nWorkHelp1/2 和文本参数）
@@ -1495,7 +1531,147 @@ public class PlanPage : ContentPage
 			+ "\n结果提取：" + MakeName(rm) + " · 上交：" + (rs > 0 ? "暂存器" + rs : "父步骤");
 	}
 
-	/// <summary>载入方案后刷新运算页的流程块：文本和设计页同源（BuildTreeLines），行号→节点同表。</summary>
+	/// <summary>点列表项只切选中态：不重建列表（真实机 186KB 方案点一下卡十几秒，主要就是这里在重建列表）。</summary>
+	private void RefreshListSelection()
+	{
+		try
+		{
+			string curName = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? "");
+			for (int i = 0; i < _planRowPaths.Count; i++)
+			{
+				bool selected = curName.Length > 0
+					&& string.Equals(System.IO.Path.GetFileNameWithoutExtension(_planRowPaths[i]), curName, StringComparison.OrdinalIgnoreCase);
+				if (i < _planRowGrids.Count) _planRowGrids[i].BackgroundColor = selected ? Color.FromArgb("#332F6BFF") : Colors.White;
+				if (i < _planRowBars.Count) _planRowBars[i].Color = selected ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#2E9E7B");
+				if (i < _planRowIcons.Count) _planRowIcons[i].TextColor = selected ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#2E9E7B");
+				if (i < _planRowNames.Count) _planRowNames[i].FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None;
+			}
+			PerfLog("RefreshListSelection", 0);
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>当前分页要显示的行 / 节点（行号表必须和显示的行一一对应，点选才不走位）。</summary>
+	private List<string> ShownLines()
+	{
+		if (_treeAllLines == null) return new List<string>();
+		int show = Math.Min(Math.Max(1, _treeShowCount), _treeAllLines.Count);
+		return _treeAllLines.GetRange(0, show);
+	}
+
+	private List<XyStepTree.Node> ShownNodes()
+	{
+		if (_treeAllNodes == null) return new List<XyStepTree.Node>();
+		int show = Math.Min(Math.Max(1, _treeShowCount), _treeAllNodes.Count);
+		return _treeAllNodes.GetRange(0, show);
+	}
+
+	/// <summary>
+	/// 设计页树块渲染：只渲染前 _treeShowCount 行（默认 200），下面一个「显示更多」按钮。
+	/// 大方案一次性排版上千行会卡十几秒；分页后每次只排版 200 行。
+	/// </summary>
+	private void RenderDesignTree()
+	{
+		if (_treeAllLines == null || _treeAllLines.Count == 0 || _treeAllColors == null || _treeAllNodes == null) return;
+		int total = _treeAllLines.Count;
+		int show = Math.Min(Math.Max(1, _treeShowCount), total);
+		_treeShowCount = show;
+		List<string> lines = _treeAllLines.GetRange(0, show);
+		List<Color> colors = _treeAllColors.GetRange(0, show);
+		_treeLineNodes.Clear();
+		_treeLineNodes.AddRange(_treeAllNodes.GetRange(0, show));
+
+		FormattedString fstr = new FormattedString();
+		for (int i = 0; i < show; i++)
+		{
+			fstr.Spans.Add(new Span
+			{
+				Text = lines[i] + (i + 1 < show ? "\n" : ""),
+				TextColor = colors[i],
+				FontAttributes = i == 0 ? FontAttributes.Bold : FontAttributes.None
+			});
+		}
+		_treeSelBar = new BoxView
+		{
+			Color = Color.FromArgb("#332F6BFF"),
+			HorizontalOptions = LayoutOptions.Fill,
+			VerticalOptions = LayoutOptions.Start,
+			InputTransparent = true,
+			IsVisible = false
+		};
+		_treeBlock = new Label
+		{
+			FormattedText = fstr,
+			FontFamily = MonoFont,
+			FontSize = TreeFontSize,
+			LineHeight = TreeLineHeightScale,
+			LineBreakMode = LineBreakMode.WordWrap,
+			WidthRequest = EstimateTreeWidth(lines),
+			HorizontalOptions = LayoutOptions.Start,
+			VerticalOptions = LayoutOptions.Start
+		};
+		_treeHost = new Grid { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Start };
+		_treeHost.Add(_treeSelBar);
+		_treeHost.Add(_treeBlock);
+		_treeHScroll = new ScrollView
+		{
+			Orientation = ScrollOrientation.Horizontal,
+			HorizontalOptions = LayoutOptions.Fill,
+			VerticalOptions = LayoutOptions.Start,
+			Margin = new Thickness(2, 2, 2, 0),
+			Content = _treeHost
+		};
+		TapGestureRecognizer tap = new TapGestureRecognizer();
+		tap.Tapped += delegate (object sender, TappedEventArgs e)
+		{
+			try
+			{
+				Point? pt = e.GetPosition(_treeBlock);
+				if (!pt.HasValue) return;
+				int line = TreeLineAtY(pt.Value.Y);
+				if (line >= 0) OnTreeLineTapped(line);
+			}
+			catch
+			{
+			}
+		};
+		_treeBlock.GestureRecognizers.Add(tap);
+		_treeBlock.SizeChanged += delegate { SetTreeSelection(_treeSelectedLine); };
+#if IOS
+		_treeBlock.HandlerChanged += delegate { HookTreeLongPress(); };
+		HookTreeLongPress();
+#endif
+		_flowList.Children.Clear();
+		_flowList.Children.Add(_treeHScroll);
+		if (_treeNote != null) _flowList.Children.Add(_treeNote);
+		if (total > show)
+		{
+			_treeMoreBtn = new Button
+			{
+				Text = "显示更多（已显示 " + show + " / 共 " + total + " 行）",
+				FontSize = 12,
+				HeightRequest = 34,
+				CornerRadius = 8,
+				HorizontalOptions = LayoutOptions.Start,
+				BackgroundColor = Color.FromArgb("#EEF2F6"),
+				TextColor = TitleColor
+			};
+			_treeMoreBtn.Clicked += delegate
+			{
+				_treeShowCount += TreePageSize;
+				RenderDesignTree();
+				UpdateOpTree(ShownLines(), ShownNodes());
+			};
+			_flowList.Children.Add(_treeMoreBtn);
+		}
+		else
+		{
+			_treeMoreBtn = null;
+		}
+	}
+
 	private void UpdateOpTree(List<string> lines, List<XyStepTree.Node> lineNodes)
 	{
 		try
@@ -1884,7 +2060,13 @@ public class PlanPage : ContentPage
 
 	private void LoadList()
 	{
+		System.Diagnostics.Stopwatch perfList = System.Diagnostics.Stopwatch.StartNew();
 		_list.Children.Clear();
+		_planRowPaths.Clear();
+		_planRowGrids.Clear();
+		_planRowBars.Clear();
+		_planRowIcons.Clear();
+		_planRowNames.Clear();
 		XyDirs.Ensure();
 
 		string baseDir = XyDirs.PlanDir;
@@ -1941,7 +2123,7 @@ public class PlanPage : ContentPage
 			// 选中：浅蓝底 + 左 3pt 蓝竖条 + 名字加粗（▮ 也从绿变蓝）；未选中保持原来的白底 + 绿 ▮
 			Color accent = selected ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#2E9E7B");
 			Grid row = Row("▮", name, kb > 0 ? kb + " KB" : "", accent,
-				delegate { LoadPlan(path); }, selected ? Color.FromArgb("#2F6BFF") : null, selected);
+				delegate { LoadPlan(path); }, selected ? Color.FromArgb("#2F6BFF") : null, selected, path);
 			_list.Children.Add(row);
 			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
@@ -1960,6 +2142,7 @@ public class PlanPage : ContentPage
 			empty.Children.Add(imp);
 			_list.Children.Add(empty);
 		}
+		PerfLog("LoadList x" + _planRowPaths.Count, perfList.ElapsedMilliseconds);
 	}
 
 	/// <summary>
@@ -1967,7 +2150,7 @@ public class PlanPage : ContentPage
 	/// barColor 非空时最左边画 3pt 竖条（方案文件：未选绿、选中蓝）；
 	/// selected=true 时整行半透明主色底（浅色模式看是浅蓝，深色模式也分辨得出）+ 名字加粗。
 	/// </summary>
-	private Grid Row(string icon, string name, string size, Color iconColor, Action onTap, Color barColor = null, bool selected = false)
+	private Grid Row(string icon, string name, string size, Color iconColor, Action onTap, Color barColor = null, bool selected = false, string planPath = null)
 	{
 		Grid row = new Grid
 		{
@@ -1982,9 +2165,9 @@ public class PlanPage : ContentPage
 				new ColumnDefinition { Width = GridLength.Auto }   // 3：大小
 			}
 		};
-		row.Add(new BoxView { Color = barColor ?? Colors.Transparent, VerticalOptions = LayoutOptions.Fill }, 0, 0);
-		row.Add(new Label { Text = icon, FontSize = 14, TextColor = iconColor, VerticalOptions = LayoutOptions.Center, HorizontalTextAlignment = TextAlignment.Center }, 1, 0);
-		row.Add(new Label
+		BoxView bar = new BoxView { Color = barColor ?? Colors.Transparent, VerticalOptions = LayoutOptions.Fill };
+		Label iconLabel = new Label { Text = icon, FontSize = 14, TextColor = iconColor, VerticalOptions = LayoutOptions.Center, HorizontalTextAlignment = TextAlignment.Center };
+		Label nameLabel = new Label
 		{
 			Text = name,
 			FontSize = 13,
@@ -1992,7 +2175,10 @@ public class PlanPage : ContentPage
 			FontAttributes = selected ? FontAttributes.Bold : FontAttributes.None,
 			VerticalOptions = LayoutOptions.Center,
 			LineBreakMode = LineBreakMode.TailTruncation
-		}, 2, 0);
+		};
+		row.Add(bar, 0, 0);
+		row.Add(iconLabel, 1, 0);
+		row.Add(nameLabel, 2, 0);
 		if (!string.IsNullOrEmpty(size))
 			row.Add(new Label { Text = size, FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center }, 3, 0);
 		if (onTap != null)
@@ -2000,6 +2186,15 @@ public class PlanPage : ContentPage
 			TapGestureRecognizer tap = new TapGestureRecognizer();
 			tap.Tapped += delegate { onTap(); };
 			row.GestureRecognizers.Add(tap);
+		}
+		// 方案文件行登记下来：点列表项时只改这些控件的选中态，不重建列表
+		if (!string.IsNullOrEmpty(planPath))
+		{
+			_planRowPaths.Add(planPath);
+			_planRowGrids.Add(row);
+			_planRowBars.Add(bar);
+			_planRowIcons.Add(iconLabel);
+			_planRowNames.Add(nameLabel);
 		}
 		return row;
 	}
@@ -2822,19 +3017,39 @@ public class PlanPage : ContentPage
 
 	private void LoadPlan(string path)
 	{
+		System.Diagnostics.Stopwatch perfAll = System.Diagnostics.Stopwatch.StartNew();
 		HideStepMenuPopup();
 		try
 		{
 			byte[] data = File.ReadAllBytes(path);
-			_current = FanFile.Load(data);
+			// 解析缓存：同一文件（路径+大小+mtime 不变）重复打开直接用上次的解析结果
+			System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+			FileInfo fi = new FileInfo(path);
+			bool cached = _cacheFan != null && string.Equals(_cachePath, path, StringComparison.Ordinal)
+				&& _cacheLen == data.Length && _cacheTime == fi.LastWriteTimeUtc;
+			if (cached)
+			{
+				_current = _cacheFan;
+				_tree = _cacheScheme;
+			}
+			else
+			{
+				_current = FanFile.Load(data);
+				_tree = XyFanScheme.LoadBytes(data);
+				_cachePath = path;
+				_cacheLen = data.Length;
+				_cacheTime = fi.LastWriteTimeUtc;
+				_cacheFan = _current;
+				_cacheScheme = _tree;
+			}
 			_currentPath = path;
+			PerfLog("parse(FanFile+XyFanScheme)" + (cached ? "(缓存命中)" : ""), sw.ElapsedMilliseconds);
 
 			// 步骤树：照 FanganXy.cpp:1072 ShowTermTreeText / :203 ShowTermItem / :352 ShowSubTermItem 重建：
 			//   根项「■方案名称: 文件名」是标题，根步骤 m_root 挂在它下面，
 			//   再按「左孩子 = 子步骤、右兄弟 = 同级」深度优先展开（顺序=源码 InsertItem 的顺序）。
 			List<FanFile.Step> steps = _current.Steps;
-			XyFanScheme tree = XyFanScheme.LoadBytes(data);
-			_tree = tree;
+			XyFanScheme tree = _tree;
 
 			// 1) 树结点等逐步骤校验完再建（源码 JudgeCanshuValid 会把 m_bValidStep 重算成 0/2，
 			//    显示用的 Ｘ/？ 标记跟着重算结果走，而不是 .fan 里存的旧值）
@@ -2874,6 +3089,8 @@ public class PlanPage : ContentPage
 				else if (cr.State == StepCheckState.Unchecked) gapSteps++;
 			}
 			_flowHasInvalid = badSteps > 0;
+			PerfLog("PlanStepCheck x" + steps.Count, sw.ElapsedMilliseconds);
+			sw.Restart();
 
 			// 2) 建树结点（先序 = Flat 顺序），项文本按 BaseData.cpp:38096 GetTiaojianText 拼。
 			//    Ｘ/？ 跟着重算后的有效性走（源码 JudgeCanshuValid 会把 m_bValidStep 改成 0/2，
@@ -2907,8 +3124,12 @@ public class PlanPage : ContentPage
 			List<Color> treeColors;
 			List<XyStepTree.Node> tbNodes;
 			List<string> treeLines = BuildTreeLines(nodeRows, path, badSteps, out treeColors, out tbNodes);
-			_treeLineNodes.Clear();
-			_treeLineNodes.AddRange(tbNodes);
+			PerfLog("BuildTreeLines x" + treeLines.Count, sw.ElapsedMilliseconds);
+			sw.Restart();
+			_treeAllLines = treeLines;
+			_treeAllColors = treeColors;
+			_treeAllNodes = tbNodes;
+			_treeShowCount = TreePageSize;
 			StringBuilder block = new StringBuilder();
 			for (int i = 0; i < treeLines.Count; i++)
 			{
@@ -2916,101 +3137,34 @@ public class PlanPage : ContentPage
 				block.Append(treeLines[i]);
 			}
 			_flow.Text = block.ToString();   // 纯文本版（复制提示/排错用）
-			// 运算页的「方案流程」用同一份 treeLines / 同一张行号表：两处逐字符一致
-			UpdateOpTree(treeLines, tbNodes);
-			FormattedString fstr = new FormattedString();
-			for (int i = 0; i < treeLines.Count; i++)
-			{
-				fstr.Spans.Add(new Span
-				{
-					Text = treeLines[i] + (i + 1 < treeLines.Count ? "\n" : ""),
-					TextColor = treeColors[i],
-					FontAttributes = i == 0 ? FontAttributes.Bold : FontAttributes.None
-				});
-			}
-
-			// 4) 整块渲染：所有行在同一个等宽 Label 里，外层套一个横向 ScrollView。
-			//    行高不写死：布局完成后 行高 = Label 高度 ÷ 行数（等宽 + 不自动换行 → 每行等高），
-			//    点按/长按拿到的 y ÷ 行高 = 行号，再用 _treeLineNodes[行号] 映射回步骤。
-			_treeSelBar = new BoxView
-			{
-				Color = Color.FromArgb("#332F6BFF"),   // 选中行：半透明蓝，叠在文字下面（不改文字颜色）
-				HorizontalOptions = LayoutOptions.Fill,
-				VerticalOptions = LayoutOptions.Start,
-				InputTransparent = true,
-				IsVisible = false
-			};
-			_treeBlock = new Label
-			{
-				FormattedText = fstr,
-				FontFamily = MonoFont,
-				FontSize = TreeFontSize,
-				LineHeight = TreeLineHeightScale,
-				// 不用 NoWrap：iOS 上 NoWrap 会把 UILabel.Lines 设成 1，整块只剩一行；
-				// 横向 ScrollView 给的是无限宽，WordWrap 实际不会换行。
-				LineBreakMode = LineBreakMode.WordWrap,
-				WidthRequest = EstimateTreeWidth(treeLines),   // 给足宽度，保证一行也不会被折行
-				HorizontalOptions = LayoutOptions.Start,
-				VerticalOptions = LayoutOptions.Start
-			};
-			_treeHost = new Grid { HorizontalOptions = LayoutOptions.Start, VerticalOptions = LayoutOptions.Start };
-			_treeHost.Add(_treeSelBar);   // 先加：在下层，文字压在上面
-			_treeHost.Add(_treeBlock);
-			_treeHScroll = new ScrollView
-			{
-				Orientation = ScrollOrientation.Horizontal,
-				HorizontalOptions = LayoutOptions.Fill,
-				VerticalOptions = LayoutOptions.Start,
-				Margin = new Thickness(2, 2, 2, 0),
-				Content = _treeHost
-			};
-			TapGestureRecognizer tap = new TapGestureRecognizer();
-			tap.Tapped += delegate (object sender, TappedEventArgs e)
-			{
-				try
-				{
-					Point? pt = e.GetPosition(_treeBlock);
-					if (!pt.HasValue) return;
-					int line = TreeLineAtY(pt.Value.Y);
-					if (line >= 0) OnTreeLineTapped(line);
-				}
-				catch
-				{
-				}
-			};
-			_treeBlock.GestureRecognizers.Add(tap);
-			_treeBlock.SizeChanged += delegate { SetTreeSelection(_treeSelectedLine); };   // 量到高度后把高亮条摆正
-#if IOS
-			// 长按要知道「按在哪一行」，而 Toolkit 的 LongPressCommand 不传坐标：直接给原生 UILabel 挂
-			// UILongPressGestureRecognizer，LocationInView(gr.View) → y → 行号 → 菜单。
-			_treeBlock.HandlerChanged += delegate { HookTreeLongPress(); };
-			HookTreeLongPress();
-#endif
-			_flowList.Children.Add(_treeHScroll);
-			// 原版只有「 (无效)」两个字，具体哪几步为什么不行放到下面这行小字（信息页有完整清单）
+			// 注意行小字（放在树块下面）
+			_treeNote = null;
 			if (badSteps > 0 || gapSteps > 0)
 			{
 				string noteText = "";
 				if (badSteps > 0) noteText += badSteps + " 个步骤无效";
 				if (badSteps > 0 && gapSteps > 0) noteText += "、";
 				if (gapSteps > 0) noteText += gapSteps + " 个步骤有错（规则本地判不了）";
-				_flowList.Children.Add(new Label
+				_treeNote = new Label
 				{
 					Text = "（" + noteText + "，原因见「信息」页）",
 					FontSize = 11,
 					TextColor = SubColor,
 					Margin = new Thickness(2, 0, 2, 4)
-				});
+				};
 			}
-			// 列表里把当前方案整行高亮（打开/保存/改结构后都刷新；返回本页时也按 _currentPath 认得出）。
-			// 排到下一帧再重建：现在可能正在列表行自己的点击回调里，不能当场把那一行拆掉。
+			RenderDesignTree();
+			UpdateOpTree(ShownLines(), ShownNodes());
+			// 列表只切选中态（不重建：点一下 186KB 方案时重建列表会读盘+重排所有行）
 			try
 			{
-				if (Dispatcher != null) Dispatcher.Dispatch(delegate { LoadList(); });
+				if (Dispatcher != null) Dispatcher.Dispatch(delegate { RefreshListSelection(); });
 			}
 			catch
 			{
 			}
+			PerfLog("树块渲染 x" + Math.Min(_treeShowCount, treeLines.Count) + "行", sw.ElapsedMilliseconds);
+			PerfLog("LoadPlan 合计", perfAll.ElapsedMilliseconds);
 		}
 		catch (Exception ex)
 		{
