@@ -1946,14 +1946,18 @@ internal static class XyFanStepExec
 				string text = XyFanStepExec.ParamText(run, step);
 				if (!string.IsNullOrEmpty(text))
 				{
+					// 手机上没有 D 盘：方案里可能存的是 XY/公式库/xxx 这种相对写法（界面上选目录就是这么存的），
+					// 先按「相对 XY 上一级」解析成绝对路径，再建目录 / 记到 m_strDangqianMulu。
+					string abs = XyGongshiIo.ResolvePath(text);
+					if (string.IsNullOrEmpty(abs)) abs = text;
 					try
 					{
-						if (!Directory.Exists(text)) Directory.CreateDirectory(text);
+						if (!Directory.Exists(abs)) Directory.CreateDirectory(abs);
 					}
 					catch
 					{
 					}
-					run.State.Mulu = text;
+					run.State.Mulu = abs;
 				}
 				break;
 			}
@@ -3107,16 +3111,19 @@ internal static class XyFanStepExec
 					run.Gaps.Add(Desc(step) + "：设置默认目录要参数文本（m_iPosPathfile 指向的目录名），步骤里没有");
 					return false;
 				}
+				// 相对写法（XY/公式库/xxx）按 XY 解析成绝对路径；绝对路径原样用
+				string abs = XyGongshiIo.ResolvePath(param);
+				if (string.IsNullOrEmpty(abs)) abs = param;
 				try
 				{
-					if (!Directory.Exists(param)) Directory.CreateDirectory(param);
+					if (!Directory.Exists(abs)) Directory.CreateDirectory(abs);
 				}
 				catch (Exception ex)
 				{
-					run.Gaps.Add(Desc(step) + "：建目录[" + param + "]失败 " + ex.Message);
+					run.Gaps.Add(Desc(step) + "：建目录[" + abs + "]失败 " + ex.Message);
 					return false;
 				}
-				run.State.Mulu = param;
+				run.State.Mulu = abs;
 				return true;
 			}
 			case 26:   // 设置当前循环默认名称

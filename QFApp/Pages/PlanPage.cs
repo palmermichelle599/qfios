@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+// 本页也引了 Microsoft.Maui.Controls.Shapes（RoundRectangle），那里的 Path 会和 System.IO.Path 撞名；
+// 文件里裸写 Path 一律指文件系统路径。
+using Path = System.IO.Path;
 using CommunityToolkit.Maui.Behaviors;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
@@ -894,17 +897,17 @@ public class PlanPage : ContentPage
 		Button pickDir = new Button { Text = "选择目录", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
 		pickDir.Clicked += async delegate
 		{
-			// 走 App 内的文件管理器选目录（不用 iOS 文档选择器），选完直接回填
+			// 走 App 内的文件管理器选目录（不用 iOS 文档选择器），选完回填「相对 XY」的写法
 			string dir = await Pages.FilesPage.PickFolderAsync(this, "选择步骤目录");
-			if (!string.IsNullOrEmpty(dir)) _dText.Text = dir;
+			if (!string.IsNullOrEmpty(dir)) _dText.Text = XyDirs.ToXyRelative(dir);
 		};
 		textRow.Add(pickDir, 2, 0);
 		Button pickFile = new Button { Text = "选择文件", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
 		pickFile.Clicked += async delegate
 		{
-			// 有些步骤（如公式挑选）参数是一个 txt 公式文件
+			// 有些步骤（如公式挑选）参数是一个 txt 公式文件；同样存相对 XY 的写法
 			string file = await Pages.FilesPage.PickAsync(this, "选择步骤参数文件", ".txt|.xyk|.nq|.csv");
-			if (!string.IsNullOrEmpty(file)) _dText.Text = file;
+			if (!string.IsNullOrEmpty(file)) _dText.Text = XyDirs.ToXyRelative(file);
 		};
 		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		textRow.Add(pickFile, 3, 0);
@@ -1517,9 +1520,69 @@ public class PlanPage : ContentPage
 	private static bool StepNeedsText(FanFile.Step st)
 	{
 		if (st == null) return false;
-		if (st.Sub == 7) return st.Act == 25 || st.Act == 26 || st.Act == 15 || st.Act == 16 || st.Act == 28 || st.Act == 29;
+		if (st.Sub == 7)
+		{
+			// 25/26 目录与名称；15/16/28/29 文本框 ↔ 指定文本文件；
+			// 30..35 保存/添加公式到指定文件、从指定文件替换/添加公式（源码都用 m_iPosPathfile 当路径）
+			if (st.Act >= 30 && st.Act <= 35) return true;
+			return st.Act == 25 || st.Act == 26 || st.Act == 15 || st.Act == 16 || st.Act == 28 || st.Act == 29;
+		}
 		if (st.Sub == 9) return st.Act == 2 || st.Act == 9 || st.Act == 10;
 		return false;
+	}
+
+	/// <summary>文本参数的路径类别：Dir=选目录、File=选文件、None=组合条件/名称这类长文本（不给 📁）。</summary>
+	private enum PathKind
+	{
+		None,
+		Dir,
+		File
+	}
+
+	/// <summary>
+	/// 哪一步的文本参数真是路径（照源码 m_iPosPathfile 的用途）：
+	///   窗口7 动作25「设置当前循环默认目录」→ 目录；
+	///   动作15/28（文本框内容存/加到指定文本文件）、16/29（指定文本文件替换/添加文本框）、
+	///   30..35（保存/添加公式到指定文件、从指定文件替换/添加公式）→ 文件；
+	///   动作26「设置当前循环默认名称」、窗口9 的组合条件（动作2/9/10）都是长文本，不给按钮。
+	/// </summary>
+	private static PathKind TextPathKind(FanFile.Step st)
+	{
+		if (st == null || st.Sub != 7) return PathKind.None;
+		switch (st.Act)
+		{
+			case 25: return PathKind.Dir;
+			case 15: case 16: case 28: case 29:
+			case 30: case 31: case 32: case 33:
+			case 34: case 35: return PathKind.File;
+			default: return PathKind.None;
+		}
+	}
+
+	/// <summary>
+	/// 路径输入框下面那行小字：显示**相对 XY** 的路径（没有 D:\ 这种本机盘符），
+	/// 并说明点 📁 只是回填，还要点「保存到方案」才写进 .fan。
+	/// </summary>
+	private static string PathHintText(string text, PathKind kind)
+	{
+		string what = kind == PathKind.Dir ? "目录" : "文件";
+		if (string.IsNullOrEmpty(text))
+			return "点 📁 从 App 的 XY 目录树里选" + what + "（真机没有 D 盘）；选完还要点「保存到方案」才生效。";
+		bool exists = false;
+		try
+		{
+			string abs = XyDirs.FromXyRelative(text);
+			exists = kind == PathKind.Dir ? Directory.Exists(abs) : File.Exists(abs);
+		}
+		catch
+		{
+		}
+		string tail = exists ? "（本机存在）" : "（本机还没有，运行时会建/找）";
+		string rel = XyDirs.RelInXy(text);
+		if (rel.Length > 0) return "相对 XY：" + rel.Replace('\\', '/') + tail;
+		if (text.Length > 2 && char.IsLetter(text[0]) && text[1] == ':')
+			return "这不是本机路径（" + text + "）；点 📁 从 XY 里重选。";
+		return "不在 XY 里：" + text + "；点 📁 可从 XY 里重选。";
 	}
 
 	/// <summary>窗口0/7/9 的步骤设置窗口：按动作给出字段，改完写回 h1/h2/文本参数并重载方案（流程树跟着变）。</summary>
@@ -1597,10 +1660,62 @@ public class PlanPage : ContentPage
 		{
 			if (hasTextSlot)
 			{
+				PathKind kind = TextPathKind(st);
 				textField = TextField("文本参数", oldText, "目录 / 名称 / 文件路径 / 组合条件");
-				textField.Entry = new Entry { Text = oldText ?? "", FontSize = 14 };
-				root.Children.Add(F("文本参数", textField.Entry));
-				root.Children.Add(new Label { Text = "目录 / 名称 / 文件路径 / 组合条件", FontSize = 10, TextColor = SubColor });
+				Entry textEntry = new Entry { Text = oldText ?? "", FontSize = 14 };
+				textField.Entry = textEntry;
+				if (kind == PathKind.None)
+				{
+					// 组合条件、默认名称这类长文本：没有「选一个目录/文件」的语义，不给 📁
+					root.Children.Add(F("文本参数", textEntry));
+					root.Children.Add(new Label { Text = "目录 / 名称 / 文件路径 / 组合条件", FontSize = 10, TextColor = SubColor });
+				}
+				else
+				{
+					// 路径类：文本框右侧一个 📁，点开走 App 内置的 XY 目录选择器，选完只回填，不落盘
+					Label hint = new Label
+					{
+						Text = PathHintText(textEntry.Text, kind),
+						FontSize = 10,
+						TextColor = SubColor,
+						LineBreakMode = LineBreakMode.WordWrap
+					};
+					Grid pathRow = new Grid { ColumnSpacing = 6 };
+					pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+					pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+					pathRow.Add(F(kind == PathKind.Dir ? "目录（点 📁 选）" : "文件（点 📁 选，.txt / .xyk）", textEntry), 0, 0);
+					Button browse = new Button
+					{
+						Text = "📁",
+						FontSize = 20,
+						WidthRequest = 48,
+						HeightRequest = 42,
+						Padding = new Thickness(0),
+						CornerRadius = 8,
+						VerticalOptions = LayoutOptions.End,
+						BackgroundColor = Color.FromArgb("#EEF2F6"),
+						TextColor = TitleColor
+					};
+					pathRow.Add(browse, 1, 0);
+					root.Children.Add(pathRow);
+					root.Children.Add(hint);
+					browse.Clicked += async delegate
+					{
+						try
+						{
+							string picked = await PlanPathPickerPage.PickAsync(this, kind == PathKind.Dir, textEntry.Text);
+							if (string.IsNullOrEmpty(picked)) return;   // 取消：输入框原样不动
+							// 存「相对 XY」的写法（XY/公式库/xxx）：换手机/换安装目录都不用改，也不带盘符
+							textEntry.Text = XyDirs.ToXyRelative(picked);
+							hint.Text = PathHintText(textEntry.Text, kind);
+						}
+						catch (Exception ex)
+						{
+							await DisplayAlert("选择失败", ex.Message, "好");
+						}
+					};
+					textEntry.TextChanged += delegate { hint.Text = PathHintText(textEntry.Text, kind); };
+				}
 			}
 			else
 			{
@@ -2530,5 +2645,270 @@ public class PlanPage : ContentPage
 			_ = Navigation.PushAsync(new WorkbenchPage(modes[i]));
 		};
 		return win;
+	}
+}
+
+/// <summary>
+/// 步骤「文本参数」的路径选择器（照 FormulaSavePicker / FolderPickerPage 那套）：
+/// 只浏览 App 自己的 XY 目录树（真机没有 D 盘），面包屑固定、列表可滚、＋ 新建文件夹；
+/// 目录模式点「选这个目录」返回当前目录，文件模式点 .txt / .xyk 返回文件。
+/// 返回**绝对路径**，调用方再用 XyDirs.ToXyRelative 换成「XY/…」的相对写法存进方案；取消返回空串。
+/// </summary>
+internal sealed class PlanPathPickerPage : ContentPage
+{
+	private static readonly Color PBg = Color.FromArgb("#F3F5F7");
+	private static readonly Color PText = Color.FromArgb("#1F2A36");
+	private static readonly Color PSub = Color.FromArgb("#8A97A5");
+
+	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 0 };
+	private readonly Label _crumb = new Label { FontSize = 12, TextColor = PSub, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+	private readonly System.Threading.Tasks.TaskCompletionSource<string> _tcs = new System.Threading.Tasks.TaskCompletionSource<string>();
+	private readonly bool _dirMode;
+	private string _rel = "";
+
+	private PlanPathPickerPage(bool dirMode, string startRel)
+	{
+		_dirMode = dirMode;
+		_rel = NormalizeRel(startRel);
+		Title = dirMode ? "选择目录" : "选择文件";
+		BackgroundColor = PBg;
+
+		Grid top = new Grid { Padding = new Thickness(10, 8), BackgroundColor = Colors.White, ColumnSpacing = 6 };
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		Button up = new Button { Text = "↑", FontSize = 18, WidthRequest = 42, HeightRequest = 38, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = PText };
+		up.Clicked += delegate { GoUp(); };
+		top.Add(up, 0, 0);
+		top.Add(_crumb, 1, 0);
+		Button mkdir = new Button { Text = "＋", FontSize = 20, WidthRequest = 42, HeightRequest = 38, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = PText };
+		mkdir.Clicked += async delegate { await NewFolderAsync(); };
+		top.Add(mkdir, 2, 0);
+
+		// 面包屑固定、列表独立滚动、底部按钮固定（和 FormulaSavePicker 一样用 Grid 三行）
+		Grid root = new Grid
+		{
+			RowDefinitions =
+			{
+				new RowDefinition { Height = GridLength.Auto },
+				new RowDefinition { Height = GridLength.Star },
+				new RowDefinition { Height = GridLength.Auto }
+			}
+		};
+		root.Add(top, 0, 0);
+		root.Add(new ScrollView { Content = _list }, 0, 1);
+
+		VerticalStackLayout bottom = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(10, 8), BackgroundColor = Colors.White };
+		if (_dirMode)
+		{
+			Button use = new Button
+			{
+				Text = "选这个目录",
+				FontSize = 14,
+				HeightRequest = 42,
+				CornerRadius = 10,
+				BackgroundColor = Color.FromArgb("#2F6BFF"),
+				TextColor = Colors.White
+			};
+			use.Clicked += async delegate { await FinishAsync(CurrentDir()); };
+			bottom.Children.Add(use);
+		}
+		else
+		{
+			bottom.Children.Add(new Label
+			{
+				Text = "点上面的 .txt / .xyk 文件即选中；也可以先 ＋ 新建目录、进子目录里找。",
+				FontSize = 11,
+				TextColor = PSub,
+				LineBreakMode = LineBreakMode.WordWrap
+			});
+		}
+		Button cancel = new Button
+		{
+			Text = "取消",
+			FontSize = 14,
+			HeightRequest = 40,
+			CornerRadius = 10,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = PText
+		};
+		cancel.Clicked += async delegate { await FinishAsync(""); };
+		bottom.Children.Add(cancel);
+		root.Add(bottom, 0, 2);
+		Content = root;
+		Refresh();
+	}
+
+	/// <summary>打开选择器：dirMode=true 选目录，false 选 .txt/.xyk 文件。返回绝对路径，取消返回 ""。</summary>
+	public static async System.Threading.Tasks.Task<string> PickAsync(Page host, bool dirMode, string startPath)
+	{
+		if (host == null || host.Navigation == null) return "";
+		string rel = "";
+		try
+		{
+			string abs = XyDirs.FromXyRelative(startPath ?? "");
+			rel = XyDirs.RelInXy(abs);
+			if (!dirMode && rel.Length > 0)
+			{
+				// 文件参数：从它所在目录开始浏览
+				int i = rel.LastIndexOfAny(new[] { '/', '\\' });
+				rel = i > 0 ? rel.Substring(0, i) : "";
+			}
+		}
+		catch
+		{
+		}
+		PlanPathPickerPage page = new PlanPathPickerPage(dirMode, rel);
+		await host.Navigation.PushAsync(page);
+		return await page._tcs.Task;
+	}
+
+	protected override void OnDisappearing()
+	{
+		base.OnDisappearing();
+		_tcs.TrySetResult("");   // 侧滑/返回键离开 = 取消（已经有结果的这次调用不会覆盖）
+	}
+
+	/// <summary>把「公式库/三十二个公式库」这类写法规整成分隔符统一的相对路径。</summary>
+	private static string NormalizeRel(string rel)
+	{
+		string s = (rel ?? "").Replace('\\', '/').Trim('/');
+		List<string> parts = new List<string>();
+		foreach (string p in s.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries))
+		{
+			if (p == "." || p == "..") continue;
+			parts.Add(p);
+		}
+		return string.Join(Path.DirectorySeparatorChar.ToString(), parts);
+	}
+
+	private string XyRoot
+	{
+		get
+		{
+			XyDirs.Ensure();
+			return XyDirs.Root;
+		}
+	}
+
+	private string CurrentDir()
+	{
+		return string.IsNullOrEmpty(_rel) ? XyRoot : Path.Combine(XyRoot, _rel);
+	}
+
+	private void GoUp()
+	{
+		int i = _rel.LastIndexOf(Path.DirectorySeparatorChar);
+		_rel = i > 0 ? _rel.Substring(0, i) : "";
+		Refresh();
+	}
+
+	/// <summary>在当前目录下新建文件夹（App 自带目录树，不弹系统「文件」App）。</summary>
+	private async System.Threading.Tasks.Task NewFolderAsync()
+	{
+		string at = string.IsNullOrEmpty(_rel) ? "XY" : "XY / " + _rel.Replace(Path.DirectorySeparatorChar, '/');
+		string name = await DisplayPromptAsync("新建文件夹", "在 " + at + " 下创建：", "创建", "取消", "文件夹名", maxLength: 60);
+		if (string.IsNullOrWhiteSpace(name)) return;
+		name = name.Trim();
+		foreach (char c in Path.GetInvalidFileNameChars())
+		{
+			if (name.IndexOf(c) >= 0)
+			{
+				await DisplayAlert("名称不合法", "不能包含：" + c, "好");
+				return;
+			}
+		}
+		try
+		{
+			Directory.CreateDirectory(Path.Combine(CurrentDir(), name));
+			Refresh();
+		}
+		catch (Exception ex)
+		{
+			await DisplayAlert("新建失败", ex.Message, "好");
+		}
+	}
+
+	private void Refresh()
+	{
+		_list.Children.Clear();
+		string cur = CurrentDir();
+		_crumb.Text = "XY" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(Path.DirectorySeparatorChar, '/'));
+		try
+		{
+			if (!Directory.Exists(cur)) Directory.CreateDirectory(cur);
+			List<string> dirs = new List<string>(Directory.GetDirectories(cur));
+			dirs.Sort(StringComparer.OrdinalIgnoreCase);
+			foreach (string d in dirs)
+			{
+				string name = Path.GetFileName(d);
+				string rel = _rel;
+				_list.Children.Add(Row("📁", name, "", delegate
+				{
+					_rel = string.IsNullOrEmpty(rel) ? name : Path.Combine(rel, name);
+					Refresh();
+				}));
+			}
+			if (!_dirMode)
+			{
+				List<string> files = new List<string>();
+				try { files.AddRange(Directory.GetFiles(cur, "*.txt")); } catch { }
+				try { files.AddRange(Directory.GetFiles(cur, "*.xyk")); } catch { }
+				files.Sort(StringComparer.OrdinalIgnoreCase);
+				foreach (string f in files)
+				{
+					string file = f;
+					FileInfo fi = new FileInfo(f);
+					string size = fi.Length >= 1024 ? (fi.Length / 1024.0).ToString("0.0") + " KB" : fi.Length + " B";
+					_list.Children.Add(Row("📄", Path.GetFileName(f), size, delegate { _ = FinishAsync(file); }));
+				}
+				if (dirs.Count == 0 && files.Count == 0)
+					_list.Children.Add(new Label { Text = "这个目录是空的：可以 ＋ 新建目录，或回上一级找 .txt / .xyk。", FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
+			}
+			else if (dirs.Count == 0)
+			{
+				_list.Children.Add(new Label { Text = "这个目录下还没有子目录：可以 ＋ 新建一个，或直接点「选这个目录」。", FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
+			}
+		}
+		catch (Exception ex)
+		{
+			_list.Children.Add(new Label { Text = "读取失败：" + ex.Message, FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
+		}
+	}
+
+	private async System.Threading.Tasks.Task FinishAsync(string path)
+	{
+		_tcs.TrySetResult(path ?? "");
+		try
+		{
+			if (Navigation != null) await Navigation.PopAsync();
+		}
+		catch
+		{
+		}
+	}
+
+	private View Row(string icon, string name, string size, Action onTap)
+	{
+		Grid row = new Grid { Padding = new Thickness(14, 10), BackgroundColor = Colors.White, ColumnSpacing = 10 };
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		row.Add(new Label { Text = icon, FontSize = 18, VerticalOptions = LayoutOptions.Center }, 0, 0);
+		VerticalStackLayout texts = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
+		texts.Children.Add(new Label { Text = name, FontSize = 15, TextColor = PText, LineBreakMode = LineBreakMode.MiddleTruncation });
+		if (!string.IsNullOrEmpty(size)) texts.Children.Add(new Label { Text = size, FontSize = 11, TextColor = PSub });
+		row.Add(texts, 1, 0);
+		row.Add(new Label { Text = "›", FontSize = 18, TextColor = PSub, VerticalOptions = LayoutOptions.Center }, 2, 0);
+		TapGestureRecognizer tap = new TapGestureRecognizer();
+		tap.Tapped += delegate { onTap(); };
+		row.GestureRecognizers.Add(tap);
+		Border b = new Border
+		{
+			StrokeThickness = 0,
+			StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 0 },
+			Content = row
+		};
+		return b;
 	}
 }

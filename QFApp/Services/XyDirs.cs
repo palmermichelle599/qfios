@@ -55,6 +55,74 @@ public static class XyDirs
 	public static string TempDir { get { return Path.Combine(Root, "临时公式"); } }
 	public static string ResultDir { get { return Path.Combine(Root, "方案结果"); } }
 
+	/// <summary>
+	/// 方案里存路径的写法：相对「XY 的上一级」，也就是 <c>XY/公式库/三十二个公式库</c> 这种。
+	/// 桌面版方案本来就存在装软件的同一层（XY 是它下面的子目录），相对写法换机器/换手机都不用改；
+	/// 而 iOS 的 Documents 路径带随机容器号，存绝对路径重装后就废了。
+	/// 传进来的本来就是相对写法 → 原样返回（分隔符统一成 /）。
+	/// </summary>
+	public static string ToXyRelative(string path)
+	{
+		if (string.IsNullOrEmpty(path)) return "";
+		try
+		{
+			string t = path.Trim().Trim('"');
+			if (!Path.IsPathRooted(t)) return t.Replace('\\', '/');
+			string xy = Root.TrimEnd('\\', '/');
+			string parent = Path.GetDirectoryName(xy);
+			if (string.IsNullOrEmpty(parent)) return path;
+			string root = Path.GetFullPath(parent).TrimEnd('\\', '/');
+			string full = Path.GetFullPath(t);
+			string sep = Path.DirectorySeparatorChar.ToString();
+			if (string.Equals(full.TrimEnd('\\', '/'), root, StringComparison.OrdinalIgnoreCase))
+				return Path.GetFileName(xy);
+			if (full.StartsWith(root + sep, StringComparison.OrdinalIgnoreCase))
+				return full.Substring(root.Length + 1).Replace('\\', '/');
+			return path;   // XY 之外：只能原样存（真机上一般打不开，界面上会提示）
+		}
+		catch
+		{
+			return path;
+		}
+	}
+
+	/// <summary>把 <c>XY/公式库/x</c> 这种相对写法还原成绝对路径；本来就是绝对路径就原样返回。</summary>
+	public static string FromXyRelative(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return "";
+		try
+		{
+			string t = text.Trim().Trim('"');
+			if (Path.IsPathRooted(t)) return t;
+			string xy = Root.TrimEnd('\\', '/');
+			string parent = Path.GetDirectoryName(xy);
+			if (string.IsNullOrEmpty(parent)) return t;
+			return Path.GetFullPath(Path.Combine(parent, t.Replace('/', Path.DirectorySeparatorChar)));
+		}
+		catch
+		{
+			return text;
+		}
+	}
+
+	/// <summary>路径在 XY 树里的相对位置（给选择器定起始目录）；不在 XY 里返回 ""。</summary>
+	public static string RelInXy(string path)
+	{
+		if (string.IsNullOrEmpty(path)) return "";
+		try
+		{
+			string xy = Path.GetFullPath(Root).TrimEnd('\\', '/');
+			string full = Path.GetFullPath(FromXyRelative(path));
+			string sep = Path.DirectorySeparatorChar.ToString();
+			if (string.Equals(full.TrimEnd('\\', '/'), xy, StringComparison.OrdinalIgnoreCase)) return "";
+			if (full.StartsWith(xy + sep, StringComparison.OrdinalIgnoreCase)) return full.Substring(xy.Length + 1);
+		}
+		catch
+		{
+		}
+		return "";
+	}
+
 	/// <summary>建目录 + 首次导入包内方案（幂等）。</summary>
 	public static void Ensure()
 	{

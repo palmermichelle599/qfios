@@ -106,7 +106,29 @@ internal static class XyGongshiIo
 		return p;
 	}
 
-	/// <summary>把参数里的路径解析成绝对路径（相对路径按 AppDataDirectory 算）。</summary>
+	/// <summary>
+	/// 相对路径的基准目录 = XY 的上一级。
+	/// 桌面版里 XY 就是装软件目录下的子目录，相对路径（含界面上选目录存下来的「XY/公式库/x」）
+	/// 都是相对这一级；不能用 FileSystem.AppDataDirectory——iOS 上那是 Library，而 XY 在 Documents，
+	/// 会把「XY/公式库/x」解析到 Library/XY/… 去。
+	/// </summary>
+	internal static string RelBase
+	{
+		get
+		{
+			try
+			{
+				string up = Path.GetDirectoryName(Root.TrimEnd('\\', '/'));
+				if (!string.IsNullOrEmpty(up)) return up;
+			}
+			catch
+			{
+			}
+			return AppDataRoot;
+		}
+	}
+
+	/// <summary>把参数里的路径解析成绝对路径（相对路径按 XY 的上一级算，见 RelBase）。</summary>
 	internal static string ResolvePath(string s)
 	{
 		if (string.IsNullOrEmpty(s)) return "";
@@ -123,7 +145,7 @@ internal static class XyGongshiIo
 		// 按最后几级目录名映射到 App 的 XY 根下，方案才能原样跑。
 		string mapped = MapDesktopPath(t);
 		if (mapped.Length > 0) return mapped;
-		return Path.Combine(AppDataRoot, t);
+		return Path.Combine(RelBase, t);
 	}
 
 	/// <summary>D:\a\b.txt → {XY根}\a\b.txt；同级目录存在时仍用原路径（桌面调试）。</summary>
