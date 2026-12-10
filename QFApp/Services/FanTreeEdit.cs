@@ -27,6 +27,7 @@ internal static class FanTreeEdit
 		if (data == null || data.Length < StepStart + StepSize) { error = "文件太小"; return false; }
 		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
 		if (scheme.Root == null) { error = "步骤树读取失败：" + scheme.Error; return false; }
+		if (scheme.IsExtended) { error = "扩展格式（ForceOldFormat=0）暂不支持增删步骤：步骤头 16 字节是绝对地址，插一条会让后面的地址全部失效。请先在逍遥里用 ForceOldFormat=1 另存成老格式再编辑。"; return false; }
 
 		XyFanStep node = null;
 		int maxSpace = 0;
@@ -106,6 +107,7 @@ internal static class FanTreeEdit
 		if (data == null || record == null || record.Length != StepSize) { error = "记录长度不对"; return false; }
 		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
 		if (scheme.Root == null) { error = "步骤树读取失败：" + scheme.Error; return false; }
+		if (scheme.IsExtended) { error = "扩展格式暂不支持增删步骤（步骤头是绝对地址）。请先另存成老格式。"; return false; }
 		XyFanStep node = null;
 		foreach (XyFanStep s in scheme.Flat) if (s.Index == index) node = s;
 		if (node == null) { error = "找不到第 " + (index + 1) + " 个步骤"; return false; }
@@ -147,6 +149,7 @@ internal static class FanTreeEdit
 		if (data == null) { error = "没有数据"; return false; }
 		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
 		if (scheme.Root == null) { error = "步骤树读取失败：" + scheme.Error; return false; }
+		if (scheme.IsExtended) { error = "扩展格式暂不支持增删步骤（步骤头是绝对地址）。请先另存成老格式。"; return false; }
 
 		XyFanStep node = null, parent = null, prev = null;
 		Walk(scheme.Root, null, null, index, ref node, ref parent, ref prev);

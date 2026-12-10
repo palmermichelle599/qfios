@@ -44,6 +44,17 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
   </ItemGroup>
 
+  <!-- 自定属性表（368 条）/ 自定参数（108 条）：APK 提取的明文版，权威数据。
+       ① Resources\Raw\qf\属性.json、参数.json 会被下面那条 MauiAsset(Resources\Raw\**) 带进 App 包，
+          运行时按 qf/属性.json 读（电脑版 XBXY 把 Resources\Raw\** 当 Content 拷到 exe 旁的 Raw\）；
+       ② 同时再以 EmbeddedResource 打进程序集（LogicalName 用 ASCII，见 XyAttr.AttrResName），
+          这样 XyAttr 不依赖包内文件路径也能拿到同一份表。
+       两份是同一批字节，改数据时替换 Resources\Raw\qf\ 下的 JSON 即可，不要只改一处。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\Raw\qf\属性.json" LogicalName="Xy.AttrTable.json" />
+    <EmbeddedResource Include="Resources\Raw\qf\参数.json" LogicalName="Xy.ParamTable.json" />
+  </ItemGroup>
+
   <!-- 「统计器」(HeCai) 移植进来用到的包。版本照抄 _fan\port_heca 的
        HeCai.csproj / maui_public_lib.csproj，别随手升级。
        CommunityToolkit.Mvvm 必须 ExcludeAssets=analyzers：反编译出来的类里已经手写了

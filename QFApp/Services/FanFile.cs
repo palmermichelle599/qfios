@@ -65,6 +65,11 @@ public sealed class FanFile
 	public readonly List<Step> Steps = new List<Step>();
 	public byte[] Data { get; private set; }
 	public string Path { get; set; }
+	/// <summary>磁盘格式：老格式（1024 参数槽）/ 扩展格式（多一块扩展区）。</summary>
+	public XyFanFormat Format { get; private set; }
+	public string FormatName { get { return Format == XyFanFormat.Extended ? "扩展格式" : "老格式"; } }
+	/// <summary>解析说明（格式判别、扩展区里找到几张参数表等），给界面/日志看。</summary>
+	public readonly List<string> Notes = new List<string>();
 
 	public static bool IsFan(byte[] data)
 	{
@@ -73,60 +78,46 @@ public sealed class FanFile
 			&& data[3] == (byte)'N' && data[4] == (byte)'P';
 	}
 
+	/// <summary>
+	/// 读方案。**读不出来就抛异常**（带具体原因），不再静默返回空方案：
+	/// 以前树读失败会退化成「按 180 起、u16@178 条数」的兜底，扩展格式上会读出一堆假步骤。
+	/// </summary>
 	public static FanFile Load(byte[] data)
 	{
 		if (!IsFan(data)) throw new InvalidOperationException("不是有效的 .fan 方案文件（缺少 TGFNP 头）");
 		FanFile f = new FanFile();
 		f.Data = (byte[])data.Clone();
+		f.Format = XyFanScheme.DetectFormat(data, out string fmtWhy);
 
 		// 步骤区起点是 anHead[11]（文件头 80 字节），不是固定的 180；
 		// 步骤条数也没有单独字段，按「根 → 左子树 → 右子树」递归读，所以直接借 XyFanScheme 的树解析。
 		XyFanScheme scheme = XyFanScheme.LoadBytes(data);
-		if (scheme.Root != null)
+		if (scheme.Root == null)
 		{
-			foreach (XyFanStep s in scheme.Flat)
-			{
-				if (s.Offset < 0 || s.Offset + StepSize > data.Length) continue;
-				FanFile.Step step = new FanFile.Step
-				{
-					Index = s.Index,
-					Offset = s.Offset,
-					Sub = s.Window,
-					Act = s.WorkType,
-					Params = new int[MaxParams]
-				};
-				for (int k = 0; k < MaxParams; k++)
-				{
-					step.Params[k] = BitConverter.ToInt32(data, s.Offset + ParamOffset + k * 4);
-				}
-				f.Steps.Add(step);
-			}
-			return f;
+			string why = string.IsNullOrEmpty(scheme.Error) ? "步骤树读取失败（原因未知）" : scheme.Error;
+			throw new InvalidOperationException("解析 .fan 失败：" + why + "（" + fmtWhy + "）");
 		}
+		f.Format = scheme.Format;
+		f.Notes.AddRange(scheme.Notes);
 
-		// 兜底：读不出树时按老布局（180 起、u16@178 条数）尽量列出来
-		int steps = BitConverter.ToUInt16(data, HeaderStepsOffset) - 1;
-		if (steps < 0) steps = 0;
-		int sec1 = BitConverter.ToInt32(data, 20);
-		int limit = (sec1 > StepStart && sec1 <= data.Length) ? sec1 : data.Length;
-		for (int i = 0; i < steps; i++)
+		foreach (XyFanStep s in scheme.Flat)
 		{
-			int off = StepStart + i * StepSize;
-			if (off + StepSize > limit) break;
-			FanFile.Step s = new FanFile.Step
+			if (s.Offset < 0 || s.Offset + StepSize > data.Length) continue;
+			FanFile.Step step = new FanFile.Step
 			{
-				Index = i,
-				Offset = off,
-				Sub = data[off + 0x11],
-				Act = BitConverter.ToUInt16(data, off + 0x12),
+				Index = s.Index,
+				Offset = s.Offset,
+				Sub = s.Window,
+				Act = s.WorkType,
 				Params = new int[MaxParams]
 			};
 			for (int k = 0; k < MaxParams; k++)
 			{
-				s.Params[k] = BitConverter.ToInt32(data, off + ParamOffset + k * 4);
+				step.Params[k] = BitConverter.ToInt32(data, s.Offset + ParamOffset + k * 4);
 			}
-			f.Steps.Add(s);
+			f.Steps.Add(step);
 		}
+		if (f.Steps.Count == 0) throw new InvalidOperationException("解析 .fan 失败：一条步骤也没读出来");
 		return f;
 	}
 

@@ -2913,7 +2913,17 @@ public class PlanPage : ContentPage
 		}
 		catch (Exception ex)
 		{
+			// 读不出来（不是 .fan、头/区段越界、步骤树坏）就把当前方案清掉，别让后面的「计算」拿旧方案凑数。
+			_current = null;
+			_tree = null;
+			_currentPath = path;
+			_stepChecks = new List<StepCheckResult>();
+			_flowHasInvalid = false;
+			_flowList.Children.Clear();
+			_treeLineNodes.Clear();
+			_treeSelectedLine = -1;
 			_flow.Text = "读取失败：" + ex.Message;
+			try { _ = DisplayAlert("读取失败", ex.Message, "好"); } catch { }
 		}
 	}
 

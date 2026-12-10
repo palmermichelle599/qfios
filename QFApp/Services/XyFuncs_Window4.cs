@@ -143,10 +143,11 @@ public static class XyWindow4Core
 		return a.ToArray();
 	}
 
-	/// <summary>属性值名：原版 m_NameSxValueDA1Xy[m_nPosStart + 值 - 1]。</summary>
+	/// <summary>属性值名：原版 m_NameSxValueDA1Xy[m_nPosStart + 值 - 1]；25..392 的自定属性走 XyAttr 自己的值名表。</summary>
 	public static string ValueName(int cls, int value)
 	{
-		if (cls < 0 || cls >= XyClassValue.Count) return "—";
+		if (cls >= XyClassValue.Count) return XyClassValue.ValueName(cls, value, DateTime.Now.Year);
+		if (cls < 0) return "—";
 		if (value <= 0) return "—";
 		int idx = ValuePos[cls] + value - 1;
 		if (idx < 0 || idx >= ValueNames.Length) return "—";

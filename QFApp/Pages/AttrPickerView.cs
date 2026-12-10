@@ -10,11 +10,11 @@ using QFApp.Services;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 属性选择器（照原版「属性手工选择」）：25 个类，每类下面列全部属性值名，
-/// 只显示名字（01 / 1合尾 / 鼠 / 红单 …），点一下就把这个名字追加到属性输入框。
+/// 属性选择器（照原版「属性手工选择」）：25 个内置类 + 368 条自定属性（类下标 25..392），
+/// 每类下面列全部属性值名，只显示名字（01 / 1合尾 / 鼠 / 红单 …），点一下就把这个名字追加到属性输入框。
 ///
-/// 值名表不另存一份，直接用窗口4 内核里的 XyWindow4Core.ValueName(类, 值)，
-/// 保证「选择器里点出来的名字」和「统计内核认得的名字」永远是同一套。
+/// 值名表不另存一份，直接用窗口4 内核里的 XyWindow4Core.ValueName(类, 值)
+/// （25..392 它会转给 XyAttr 的值名表），保证「选择器里点出来的名字」和「统计内核认得的名字」永远是同一套。
 /// 单特类的 01..49 按波色上色（红/蓝/绿），和原版彩球一致。
 /// </summary>
 internal static class AttrPickerView
@@ -74,8 +74,8 @@ internal static class AttrPickerView
 		Action<int> fill = null;
 		cls.Clicked += async delegate
 		{
-			string[] items = new string[XyClassValue.Count];
-			for (int c = 0; c < XyClassValue.Count; c++) items[c] = ClassLabel(c);
+			string[] items = new string[XyClassValue.TotalCount];
+			for (int c = 0; c < XyClassValue.TotalCount; c++) items[c] = ClassLabel(c);
 			string pick = await Pickers.Choose(page, "属性类型（照桌面版写法）", items);
 			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
 			int sel = Array.IndexOf(items, pick);
@@ -86,7 +86,7 @@ internal static class AttrPickerView
 
 		fill = delegate (int c)
 		{
-			if (c < 0 || c >= XyClassValue.Count) c = 0;
+			if (c < 0 || c >= XyClassValue.TotalCount) c = 0;
 			grid.Children.Clear();
 			int mod = XyClassValue.ModOf(c);
 			for (int v = 1; v <= mod; v++)
@@ -104,17 +104,18 @@ internal static class AttrPickerView
 			hint.Text = XyClassValue.NameOf(c) + "：共 " + mod + " 个属性值，点名字追加";
 		};
 
-		int start = Math.Max(0, Math.Min(initialClass, XyClassValue.Count - 1));
+		int start = Math.Max(0, Math.Min(initialClass, XyClassValue.TotalCount - 1));
 		cls.Text = ClassLabel(start) + "  ▾";
 		fill(start);
 
 		return root;
 	}
 
-	/// <summary>桌面版写法：单特类公式[模49] -- 0（模数两位补零，后面是类索引）。</summary>
+	/// <summary>桌面版写法：单特类公式[模49] -- 0（模数两位补零，后面是类索引）。自定属性 25..392 后面标「自定」。</summary>
 	private static string ClassLabel(int c)
 	{
-		return XyClassValue.NameOf(c) + "公式[模" + XyClassValue.ModOf(c).ToString("00") + "] -- " + c;
+		string tail = XyClassValue.IsCustom(c) ? "（自定）" : "";
+		return XyClassValue.NameOf(c) + "公式[模" + XyClassValue.ModOf(c).ToString("00") + "] -- " + c + tail;
 	}
 
 	/// <summary>把名字追加到输入框：空则直接写，否则用「, 」分隔；已存在就不重复加。</summary>
