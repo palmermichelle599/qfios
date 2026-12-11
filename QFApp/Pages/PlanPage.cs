@@ -126,6 +126,8 @@ public class PlanPage : ContentPage
 	private Grid _listFootButtons;
 	private Button _listMoreBtn;
 	private Button _listAllBtn;
+	private Button _listRefreshBtn;
+	private DateTime _lastListRefreshUtc = DateTime.MinValue;
 	private IDispatcherTimer _listFilterTimer;
 	private int _listSeq;              // 每次 LoadList 自增：迟到的后台枚举结果直接丢掉
 	private int _listPumpSeq;          // 「全部加载」分块泵的令牌（换目录/过滤时作废）
@@ -647,7 +649,7 @@ public class PlanPage : ContentPage
 			Padding = new Thickness(0)
 		};
 		_listBox = listBox;
-		// 搜索框在列表上方（输入即过滤）；列表本身仍然在固定高度里独立滚动
+		// 列表本身在固定高度里独立滚动（搜索框按用户要求去掉）
 		VerticalStackLayout listPanel = new VerticalStackLayout { Spacing = 0 };
 		Grid searchRow = new Grid
 		{
@@ -673,7 +675,7 @@ public class PlanPage : ContentPage
 		};
 		clearSearch.Clicked += delegate { _planSearch.Text = ""; };
 		searchRow.Add(clearSearch, 1, 0);
-		listPanel.Children.Add(searchRow);
+		// 搜索框不加入界面（用户要求去掉）；搜索能力保留在代码里，需要时再挂回来
 		listPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		listPanel.Children.Add(new ScrollView { Content = _list, HeightRequest = 420 });
 		listBox.Content = listPanel;
@@ -998,6 +1000,9 @@ public class PlanPage : ContentPage
 			// 期次列表刚建好：按标签恢复 —— 先通用档、再方案档（方案优先，最后写生效）
 			try { _ui.LoadDeferred(); _planUi.LoadDeferred(); } catch { }
 		}
+		// 回到本页时重读当前目录：外部往目录里加了 .fan（电脑上传、别的工具生成）也能马上看到，
+		// 不用等 DirIndex 的 5 分钟保鲜期，也不用用户手动点刷新。
+		if ((DateTime.UtcNow - _lastListRefreshUtc).TotalSeconds > 2) RefreshList();
 	}
 
 	/// <summary>「2026年343期」→「2026年344期」（跨年 999 → 次年 001）。</summary>
@@ -2448,6 +2453,7 @@ public class PlanPage : ContentPage
 	private async System.Threading.Tasks.Task LoadListAsync(bool forceRefresh)
 	{
 		System.Diagnostics.Stopwatch perfList = System.Diagnostics.Stopwatch.StartNew();
+		_lastListRefreshUtc = DateTime.UtcNow;
 		int seq = ++_listSeq;
 		_listPumpSeq++;
 		_listBusyAll = false;
@@ -2793,8 +2799,26 @@ public class PlanPage : ContentPage
 		_listFootButtons.Add(_listMoreBtn, 0, 0);
 		_listFootButtons.Add(_listAllBtn, 1, 0);
 		_listFootButtons.IsVisible = false;
+		// 「⟳ 刷新」：一直显示在列表底部，点了强制重读当前目录（新放进来的 .fan 立刻出现）
+		_listRefreshBtn = new Button
+		{
+			Text = "⟳ 刷新",
+			FontSize = 12,
+			HeightRequest = 32,
+			Padding = new Thickness(10, 0),
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = Color.FromArgb("#1E4FD8"),
+			HorizontalOptions = LayoutOptions.Start
+		};
+		_listRefreshBtn.Clicked += delegate
+		{
+			try { DirIndex.ClearDir(CurDir); } catch { }
+			RefreshList();
+		};
 		_listFooter.Children.Add(_listFoot);
 		_listFooter.Children.Add(_listFootButtons);
+		_listFooter.Children.Add(_listRefreshBtn);
 	}
 
 	/// <summary>「加载更多」：只追加新行，不重建已经显示的行（footer 先摘下来再放回最后）。</summary>

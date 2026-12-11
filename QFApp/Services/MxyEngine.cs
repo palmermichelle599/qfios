@@ -700,12 +700,22 @@ public static class MxyEngine
     private static int _limCache = -1;
     private static string _limKey = "";
 
-    /// <summary>按 XY\自定参数.ca5 的真实条数算 g_nXyCanshuTotal（文件变了就重算）。</summary>
+    /// <summary>按 XY\自定参数.ca5 的真实条数算 g_nXyCanshuTotal（文件变了就重算）。
+    /// 2026-12-12：**默认恒为 81**（只用 81 个基础参数），和电脑版/逍遥一致。
+    /// 原因：旧版首次启动会把包内那份 108 条的 自定参数.ca5 复制进 XY，参数空间被撑到
+    /// 81+108×7=837，.fan 参数表里 ≥81 的勾选变成有效参数 → 同一个方案在 iOS 上变成
+    /// 「127 个参数」（电脑端 43 个），查询条件（绝对定位&gt;=N）分布全变，一条公式都查不到。
+    /// 现在只有显式设置 QFAPP_CSX_SPACE=1 才按文件条数算（给自定参数用户留口子）。
     public static int InstalledCanshuTotal()
     {
+        bool useCustom = false;
+        try { useCustom = Environment.GetEnvironmentVariable("QFAPP_CSX_SPACE") == "1"; } catch { }
         string ca5 = "";
-        try { ca5 = System.IO.Path.Combine(XyDirs.Root ?? "", "自定参数.ca5"); } catch { }
-        string key = ca5;
+        if (useCustom)
+        {
+            try { ca5 = System.IO.Path.Combine(XyDirs.Root ?? "", "自定参数.ca5"); } catch { }
+        }
+        string key = useCustom ? ca5 : "fixed81";
         try
         {
             if (System.IO.File.Exists(ca5))

@@ -943,10 +943,12 @@ internal sealed class XyFanRun
 		// 源码口径：nRet = 1 就是成功，**结果 0 条也算成功**
 		// （MakeXy2GongshiZuheTiaoxuan 54641 挑选了 0 条照样 nRet = 1；
 		//   MakeXy1ChaXun 19536 查到 0 条公式也一样）。
-		// 这种「跑完了但没产出」的步骤只记一行诊断，不进「执行失败的步骤」。
+		// 「跑完了但没产出」不进失败列表；这行诊断只在排查时（QFAPP_DIAG=1）输出，
+		// 正常结果里不显示（用户要求：这种没必要显示）。
 		if (ok && step.ResultMake > 0 && !(step.Window == 9 && step.WorkType == 13))
 		{
-			if (XyFanStepExec.CountSum(SpaceGet(step.DataSpace)) <= 0)
+			if (XyFanStepExec.CountSum(SpaceGet(step.DataSpace)) <= 0
+				&& Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
 			{
 				string tag = "[空] 步骤" + (step.Index + 1) + " 产出 0 条（正常）";
 				if (!Notes.Contains(tag)) Notes.Add(tag);
