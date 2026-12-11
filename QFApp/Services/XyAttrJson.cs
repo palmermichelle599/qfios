@@ -24,8 +24,14 @@ namespace QFApp.Services;
 /// </summary>
 public sealed class XyAttrData
 {
-	/// <summary>数据来源说明（自检/日志用）：builtin / json:embedded / json:package / json:file:路径。</summary>
+	/// <summary>数据来源说明（自检/日志用）：builtin / json:embedded / json:package / json:file:路径 / file:路径。</summary>
 	public string Source = "builtin";
+
+	/// <summary>属性（368 条自定属性）这半边的来源，界面上直接显示：如 <c>XY\自定属性.sh5</c> / <c>内置 JSON</c>。</summary>
+	public string AttrFrom = "";
+
+	/// <summary>参数（108 条自定参数）这半边的来源，如 <c>XY\自定参数.ca5</c> / <c>内置 JSON</c>。</summary>
+	public string ParamFrom = "";
 
 	/// <summary>每条属性/参数的 segments 格数（号码 0..49）。</summary>
 	public int SegLen = 50;
@@ -53,6 +59,8 @@ public sealed class XyAttrData
 	{
 		XyAttrData d = new XyAttrData();
 		d.Source = "builtin";
+		d.AttrFrom = "内置表";
+		d.ParamFrom = "内置表";
 		d.SegLen = XyTables.SegLen;
 		d.AttrName = XyTables.AttrName;
 		d.AttrMo = XyTables.AttrMo;

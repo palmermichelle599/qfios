@@ -38,9 +38,11 @@ namespace QFApp.Services;
 	//      所以窗口号合法时源码就是 return 1（有效），我们不再记「未校验」；
 	//   2) 开奖记录没加载（DrawStore.Rows.Count==0）时，依赖 g_nTxRecordTotal 的
 	//      期次上界、对错期数分段无法判断；
-	//   3) 属性类下标的上界 = 运行时真实值 g_nTypeCountXiazhu = 内置 25 类 + 本机自定属性条数
-	//      （见 TypeCountXiazhu）。超出这个上界一律 Invalid——260 这类「别的机器存的自定属性」
-	//      在本机就是无效，和逍遥 JudgeValidXy1Window:32158 判 0 一致；
+	//   3) 属性类下标：上界 = 运行时 g_nTypeCountXiazhu（内置 25 + **本机装了的** 自定属性条数，
+	//      见 TypeCountXiazhu）。超出上界但**引擎内置属性表能解析**（内置 25 + 368 条兜底表）
+	//      → **判有效 + 一条提示**「按内置属性表计算」（逍遥加载方案时会用方案自带的属性库，
+	//      本机 XY 根没装 sh5 不代表算不出来；用户确认：电脑逍遥能算的，我们不该拦）。
+	//      只有内置表也解析不了（例如 9999）才 Invalid；
 	//   4) 文本参数（m_iPosPathfile）为空：.fan 里常常是 0/读不到，逍遥运行时会从
 	//      窗口或默认值取，所以只记未校验、不判无效（见 NeedText）；
 	//   5) 目录存在性：路径属于用户机器，换台机器结论就不同 → 只记未校验。
@@ -53,15 +55,23 @@ namespace QFApp.Services;
 		Unchecked
 	}
 
-	/// <summary>一个步骤的校验结果；有硬性违规就是 Invalid，否则看有没有没实现的规则。</summary>
+	/// <summary>
+	/// 一个步骤的校验结果：
+	///   Why    = 硬性违规 → Invalid（整个方案中止）
+	///   Gaps   = 规则本地判不了 → Unchecked（不中止）
+	///   Warns  = 能算，但和「本机装了什么」有出入 → 仍 Valid，只提示（不中止）
+	///   Notes  = 纯说明
+	/// </summary>
 	internal sealed class StepCheckResult
 	{
 		public StepCheckState State = StepCheckState.Valid;
-		public List<string> Why = new List<string>();   // 判成无效的原因
-		public List<string> Gaps = new List<string>();  // 没实现/无法判定的规则
-		public List<string> Notes = new List<string>(); // 说明（不影响有效/无效）
+		public List<string> Why = new List<string>();    // 判成无效的原因
+		public List<string> Gaps = new List<string>();   // 没实现/无法判定的规则
+		public List<string> Warns = new List<string>();  // 提示：能算，但按内置属性表算
+		public List<string> Notes = new List<string>();  // 说明（不影响有效/无效）
 		public void Bad(string s) { Why.Add(s); }
 		public void Gap(string s) { Gaps.Add(s); }
+		public void Warn(string s) { Warns.Add(s); }
 		public void Note(string s) { Notes.Add(s); }
 		public void Finish()
 		{
@@ -117,27 +127,31 @@ internal static class PlanStepCheck
 		}
 	}
 
-	/// <summary>CheckTypeShuxingXy(43232)：文本必须正好是本机可用的属性类别名。
-	/// 返回 1=可用类名（内置 25 类之一，或本机装了的自定属性），0=空（源码判无效），
-	/// -1=不认识（本机没有这类），-2=认识但下标超出 g_nTypeCountXiazhu。</summary>
+	/// <summary>CheckTypeShuxingXy(43232)：文本必须正好是属性类别名。
+	/// 返回 1=本机可用类名（内置 25 类之一，或本机装了的自定属性），0=空（源码判无效），
+	/// -1=内置属性表里也查不到（真无效），-2=内置表里有、但本机没装这份属性库（能算，出提示）。</summary>
 	public static int ShuxingNameState(string s)
 	{
 		if (string.IsNullOrEmpty(s)) return 0;
-		int idx = XyClassValue.IndexOf(s.Trim());
+		string key = s.Trim();
+		if (key.Length == 0) return 0;
+		// 先按「本机装了哪些自定属性」查（方案自带/XY 根目录的 自定属性.sh5）
+		if (XyInstalledAttr.ClassIndexOf(key) >= 0) return 1;
+		int idx = XyClassValue.IndexOf(key);
 		if (idx < 0) return -1;
-		if (idx >= TypeCountXiazhu) return -2;
-		return 1;
+		if (idx < TypeCountXiazhu) return 1;
+		return CanResolveClass(idx) ? -2 : -1;
 	}
 
 	/// <summary>本机自定属性条数（逍遥 LoadXyShuxingRecord2("XY\自定属性.sh5") 读到的条数）。
-	/// 用 CustomAttrStore 这个运行时层：本机没装就是 0。</summary>
+	/// 只认 XY 目录里真有的 sh5：没装就是 0，**不拿引擎内建的 368 条兜底表凑数**。</summary>
 	public static int CustomAttrCount
 	{
 		get
 		{
 			try
 			{
-				int n = CustomAttrStore.Items.Count;
+				int n = XyInstalledAttr.AttrCount;
 				return n < 0 ? 0 : n;
 			}
 			catch
@@ -150,40 +164,101 @@ internal static class PlanStepCheck
 	/// <summary>
 	/// 运行时属性类别总数（源码 g_nTypeCountXiazhu，BaseData.cpp:59457/59627）：
 	///   nMaxShuxing = 25（内置）+ LoadXyShuxingRecord2 读到的自定属性条数。
-	/// 上界取「内置 25 + CustomAttrStore 条数」，再以 XyClassValue.TotalCount 兜底封顶
-	/// （引擎最多算到内置 368 条那张表，再多也没数据）。
+	/// 上界就取「内置 25 + 本机 XY 里自定属性.sh5 的条数」：
+	///   · 没装 sh5 → 25。方案在别的机器上存的 [3]=260 直接判无效（和逍遥一致）；
+	///   · 装了 APK 那份 368 条 → 393，260 落进自定属性区，可用。
 	///
-	/// **不能用 XyClassValue.TotalCount 直接当上界**：那是引擎内置的 368 条兜底表，
-	/// 和本机「自定属性.sh5 装了几条」是两回事。方案在别的机器上存了 [3]=260，
-	/// 本机没装自定属性时逍遥 g_nTypeCountXiazhu=25，260 直接判无效——就是这条卡住的。
+	/// **不封顶 XyClassValue.TotalCount(393)、更不拿内建 368 条当已装**：
+	/// 那是引擎算属性值用的兜底数据表，不是「这台机器装了几类属性」。
+	/// 用它当上界会让没装 sh5 的手机放行 260，和电脑/逍遥判得不一样。
 	/// </summary>
 	public static int TypeCountXiazhu
 	{
 		get
 		{
 			int n = XyClassValue.Count + CustomAttrCount;   // 内置 25 + 本机自定属性条数
-			if (n > XyClassValue.TotalCount) n = XyClassValue.TotalCount;
 			if (n < XyClassValue.Count) n = XyClassValue.Count;
 			return n;
 		}
 	}
 
 	/// <summary>
-	/// 属性类下标：源码判 `0 &lt;= v &lt; g_nTypeCountXiazhu`（属性类别个数，内置 25 类 + 本机自定属性）。
-	/// 超出上界一律 Invalid（逍遥 JudgeValidXy1Window:32158 / Xy2:32214 / Xy4:32552 都是 return 0）；
-	/// 落在内置 25 类之后但在上界之内 = 本机装了的自定属性，只记一句说明。
+	/// 属性类下标的上界判定（源码 `0 &lt;= v &lt; g_nTypeCountXiazhu`，JudgeValidXy1Window:32158 /
+	/// Xy2:32214 / Xy4:32552）。
+	///
+	/// 口径（用户确认：电脑逍遥能算的方案，我们不该拦）：
+	///   · v &lt; 0 → Invalid（源码一定 return 0）
+	///   · v 在**引擎内置属性表**里能解析（内置 25 类 + 368 条自定属性兜底表）
+	///       → **有效**；只是超出「本机已装属性库」时补一条 Warning
+	///         「按内置属性表计算」——逍遥加载方案时会用方案自带的属性库，
+	///         本机 XY 根没装 sh5 也不代表这个下标算不出来。
+	///   · 连内置表都解析不了（例如 9999）→ Invalid（真无效）
 	/// </summary>
 	public static void TypeIndexRule(string what, long v, StepCheckResult r)
 	{
 		int upper = TypeCountXiazhu;
-		if (v < 0) r.Bad(what + "不能是负数（当前 " + v + "）");
-		else if (v >= upper)
-			r.Bad(what + " " + v + " 超出本机属性类别数 " + upper
-				+ "（内置 " + XyClassValue.Count + " + 本机自定属性 " + CustomAttrCount
-				+ "）→ 源码判 0≤值<g_nTypeCountXiazhu 不成立");
-		else if (v >= XyClassValue.Count)
-			r.Note(what + "：" + v + " 在本机自定属性区（内置 " + XyClassValue.Count
-				+ " + 自定属性 " + CustomAttrCount + " = 上界 " + upper + "），按自定属性处理");
+		if (v < 0)
+		{
+			r.Bad(what + "不能是负数（当前 " + v + "）");
+			return;
+		}
+		if (v <= int.MaxValue && CanResolveClass((int)v))
+		{
+			if (v < XyClassValue.Count) return;                  // 内置 25 类：正常
+			if (v < upper) { r.Note(what + "：" + v + " 落在本机自定属性区，按自定属性处理"); return; }
+			r.Warn(what + " " + v + " 超出本机已装属性库（内置 " + XyClassValue.Count
+				+ " + 本机自定属性 " + CustomAttrCount + " = " + upper
+				+ "），按内置属性表计算（本机未装对应 自定属性.sh5）");
+			return;
+		}
+		r.Bad(what + " " + v + " 连内置属性表都解析不了（内置 " + XyClassValue.TotalCount
+			+ " 类），源码判无效");
+	}
+
+	/// <summary>
+	/// 类下标 v 能不能在**引擎内置属性表**里取到值（XyClassValue = 内置 25 类 + 368 条自定属性兜底表）。
+	/// 判定「有值」用 Of() 抽几个号码试算；只有全部取不到才算解析不了。
+	/// </summary>
+	public static bool CanResolveClass(int cls)
+	{
+		try
+		{
+			if (!XyClassValue.IsValid(cls)) return false;
+			if (XyClassValue.ModOf(cls) <= 0) return false;
+			int y = ResolveYear();
+			for (int n = 1; n <= 49; n += 6)
+			{
+				if (XyClassValue.Of(cls, n, y) > 0) return true;
+			}
+			for (int n = 1; n <= 49; n++)
+			{
+				if (XyClassValue.Of(cls, n, y) > 0) return true;
+			}
+			return false;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>试算取值用哪一年：优先开奖数据最新一期那年，没数据就用今年。</summary>
+	private static int ResolveYear()
+	{
+		try
+		{
+			int n = DrawStore.Rows.Count;
+			if (n > 0)
+			{
+				string d = DrawStore.Rows[n - 1].Date ?? "";
+				int y;
+				if (d.Length >= 4 && int.TryParse(d.Substring(0, 4), out y) && y > 1900) return y;
+			}
+		}
+		catch
+		{
+		}
+		return DateTime.Now.Year;
 	}
 
 	/// <summary>某一步的 1024 字节查询参数表；没有返回 null（等价源码 ZeroMemory 出来的空表）。</summary>
@@ -348,10 +423,10 @@ internal static class PlanStepCheck
 						int stx = ShuxingNameState(text);
 						if (stx == 0) r.Gap("设置文本公式属性：文本参数为空（.fan 里没存，运行时可能从窗口/默认值取）");
 						else if (stx == -2)
-							r.Bad("设置文本公式属性：“" + Shorten(text.Trim(), 12) + "”是自定属性名，但本机只装了 "
-								+ CustomAttrCount + " 条自定属性（上界 " + TypeCountXiazhu + "）→ 源码判无效");
+							r.Warn("设置文本公式属性：“" + Shorten(text.Trim(), 12) + "”本机没装对应属性库（已装自定属性 "
+								+ CustomAttrCount + " 条），按内置属性表计算");
 						else if (stx < 0)
-							r.Bad("设置文本公式属性：“" + Shorten(text.Trim(), 12) + "”不是本机可用的属性类名（内置 "
+							r.Bad("设置文本公式属性：“" + Shorten(text.Trim(), 12) + "”不是任何已知属性类名（内置 "
 								+ XyClassValue.Count + " + 自定属性 " + CustomAttrCount + "）→ CheckTypeShuxingXy 返回 -1，判无效");
 						break;
 					}
@@ -820,21 +895,41 @@ internal static class PlanStepCheck
 		public int BadSteps;
 		/// <summary>每一条硬性违规一行：「第N步 类名.动作名（窗口W 动作A）：哪条规则 值是多少」。</summary>
 		public List<string> Reasons = new List<string>();
+		/// <summary>能算、但需要提示的一句/几句（例如「按内置属性表计算」）。**不影响 Ok**。</summary>
+		public List<string> Warns = new List<string>();
 
 		/// <summary>诊断文本（多行）；方案有效时为空串。</summary>
 		public string Detail
 		{
+			get { return Join(Reasons); }
+		}
+
+		/// <summary>提示文本（多行）；没有提示时为空串。</summary>
+		public string WarnDetail
+		{
+			get { return Join(Warns); }
+		}
+
+		/// <summary>一句话提示（去重、去「第N步…」前缀太长的部分），给结果区顶部那行小字用。</summary>
+		public string WarnOneLine
+		{
 			get
 			{
-				if (Reasons.Count == 0) return "";
-				StringBuilder sb = new StringBuilder();
-				for (int i = 0; i < Reasons.Count; i++)
-				{
-					if (i > 0) sb.Append("\r\n");
-					sb.Append(Reasons[i]);
-				}
-				return sb.ToString();
+				if (Warns.Count == 0) return "";
+				return "提示：" + (Warns.Count > 1 ? (Warns[0] + "（另有 " + (Warns.Count - 1) + " 处同类提示）") : Warns[0]);
 			}
+		}
+
+		private static string Join(List<string> list)
+		{
+			if (list == null || list.Count == 0) return "";
+			StringBuilder sb = new StringBuilder();
+			for (int i = 0; i < list.Count; i++)
+			{
+				if (i > 0) sb.Append("\r\n");
+				sb.Append(list[i]);
+			}
+			return sb.ToString();
 		}
 	}
 
@@ -844,7 +939,8 @@ internal static class PlanStepCheck
 	///
 	/// 判定口径：Invalid（源码明确 return 0）才算不通过；
 	/// Unchecked（本地判不了的规则：开奖记录没加载、文本参数读不到、目录在本机不存在）
-	/// 不算不通过——这些在逍遥那边也可能是有效的，据此中止就是误伤。
+	/// 不算不通过——这些在逍遥那边也可能是有效的，据此中止就是误伤；
+	/// Warns（能算，但本机没装属性库、要走内置属性表）也**不中止**，只提示。
 	/// </summary>
 	public static PlanCheckResult CheckPlan(XyFanScheme sc)
 	{
@@ -864,23 +960,27 @@ internal static class PlanStepCheck
 				one.Gap("校验异常：" + ex.Message);
 				one.Finish();
 			}
+			string who = StepWho(st, i);
+			// 提示：能算，只是本机没装对应属性库/要走内置表 —— 不中止，收集起来给界面/诊断
+			for (int k = 0; k < one.Warns.Count; k++) res.Warns.Add(who + "：" + one.Warns[k]);
 			if (one.State != StepCheckState.Invalid) continue;
 			res.Ok = false;
 			res.BadSteps++;
-			string who;
-			if (st == null) who = "第" + (i + 1) + "步（序号" + i + "）";
-			else
-			{
-				// 类名/动作名都取自 .fan 的那两张表，动作名自带前导「.」时会出现「类..动作」，
-				// 这里压成一个点，免得出诊断时和逍遥界面上的项名对不上。
-				string name = (st.ClassName + "." + st.ActionName).Replace("..", ".").Trim();
-				who = "第" + (st.Index + 1) + "步（序号" + st.Index + "）" + name
-					+ "（窗口" + st.Window + " 动作" + st.WorkType
-					+ "，参数1=" + st.WorkHelp1 + " 参数2=" + st.WorkHelp2 + "）";
-			}
 			if (one.Why.Count == 0) res.Reasons.Add(who + "：校验不通过");
 			for (int k = 0; k < one.Why.Count; k++) res.Reasons.Add(who + "：" + one.Why[k]);
 		}
 		return res;
+	}
+
+	/// <summary>诊断里的「第N步（序号i）类名.动作名（窗口W 动作A，参数1=… 参数2=…）」。</summary>
+	public static string StepWho(XyFanStep st, int fallbackIndex)
+	{
+		if (st == null) return "第" + (fallbackIndex + 1) + "步（序号" + fallbackIndex + "）";
+		// 类名/动作名都取自 .fan 的那两张表，动作名自带前导「.」时会出现「类..动作」，
+		// 这里压成一个点，免得出诊断时和逍遥界面上的项名对不上。
+		string name = (st.ClassName + "." + st.ActionName).Replace("..", ".").Trim();
+		return "第" + (st.Index + 1) + "步（序号" + st.Index + "）" + name
+			+ "（窗口" + st.Window + " 动作" + st.WorkType
+			+ "，参数1=" + st.WorkHelp1 + " 参数2=" + st.WorkHelp2 + "）";
 	}
 }

@@ -181,6 +181,10 @@ public static class XyDirs
 				return;
 			}
 
+			// XY 根目录下要有逍遥那两个数据文件：自定属性.sh5 / 自定参数.ca5。
+			// 没有就从包内置那份复制过去（已有则一律不动，用户自己放的文件优先）。
+			try { XyAttrFile.EnsureInstalled(); } catch { }
+
 			if (_ready) return;
 			_ready = true;
 

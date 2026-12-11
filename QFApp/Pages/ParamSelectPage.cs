@@ -111,7 +111,7 @@ public class ParamSelectPage : ContentPage
 	private View TabBar()
 	{
 		HorizontalStackLayout bar = new HorizontalStackLayout { Spacing = 8, Margin = new Thickness(14, 2, 14, 2) };
-		string[] texts = { "基础属性 11类", "扩展属性 368", "自定参数 108" };
+		string[] texts = { "基础属性 11类", "扩展属性 " + XyAttr.Count, "自定参数 " + XyAttr.ParamCount };
 		for (int i = 0; i < 3; i++)
 		{
 			int captured = i;

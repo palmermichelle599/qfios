@@ -63,6 +63,26 @@ public class AboutPage : ContentPage
 		}
 		root.Children.Add(Card("方案目录", planDir + "\n首次运行会把包内 328 个 .fan 方案导入该目录。"));
 
+		// 自定属性 / 自定参数：用的是哪份数据、多少条 —— 用户换过 XY\自定属性.sh5 之后能一眼确认。
+		string attrLine = "";
+		string attrDetail = "";
+		try
+		{
+			XyAttrFile.EnsureInstalled();
+			attrLine = XyAttr.SummaryLine;
+			string apath = XyAttrFile.InstalledAttrPath();
+			if (!string.IsNullOrEmpty(apath)) attrDetail = "属性文件：" + apath;
+			string ppath = XyAttrFile.InstalledParamPath();
+			if (!string.IsNullOrEmpty(ppath)) attrDetail += (attrDetail.Length > 0 ? "\n" : "") + "参数文件：" + ppath;
+			if (attrDetail.Length == 0) attrDetail = "XY 里没有这两个文件（用内置表）；打包内置的会在下次启动时补到 XY。";
+		}
+		catch (Exception ex)
+		{
+			attrLine = "读取失败：" + ex.Message;
+		}
+		root.Children.Add(Card("自定属性 / 自定参数", attrLine + "\n" + attrDetail
+			+ "\n（XY 里放了 自定属性.sh5 / 自定参数.ca5 就优先用它们；自己替换的文件优先，内置的只在缺失时补位）"));
+
 		// 越狱/Filza：直接把沙盒目录露出来，方便用 Filza 拖文件
 		string dataDir = "";
 		try { dataDir = Microsoft.Maui.Storage.FileSystem.AppDataDirectory; } catch { }

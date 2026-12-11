@@ -5,19 +5,25 @@ using System.Text;
 namespace QFApp.Services;
 
 /// <summary>
-/// 368 条自定属性 / 108 条自定参数的读取层。
+/// 自定属性 / 自定参数的读取层（正常 368 条属性 + 108 条参数）。
 ///
-/// 数据来源（按优先级，见 XyAttrJson.cs）：
-///   ① 程序集内嵌的 属性.json / 参数.json（Resources\Raw\qf\ 下那两份，csproj 以 EmbeddedResource 打包）；
-///   ② 应用包内文件 qf/属性.json（电脑版是 exe 旁的 Raw\qf\）；
-///   ③ 内置生成表 XyTables（同一份 JSON 的编译期常量，永远可用）。
-/// ①/② 结构不对或条数不符时整份丢弃回退 ③，不会半份生效；当前用的是哪份见 <see cref="Source"/> / <see cref="LoadState"/>。
+/// 数据来源（按优先级，和逍遥同一口径）：
+///   ① <c>&lt;XY根&gt;\自定属性.sh5</c> / <c>&lt;XY根&gt;\自定参数.ca5</c>
+///      —— 逍遥就认这两个文件（1232 / 720 字节定长记录），iOS 的 XY 根是 Documents\XY，
+///      电脑版是 exe 旁的 XY\。XY 里有就用它，**哪怕条数比内置的少**（用户自己放的文件优先）。
+///      条数 = 文件长度 / 单条长度，除不尽或结构不对就报错、这半边整份不用；
+///   ② 程序集内嵌的 属性.json / 参数.json（Resources\Raw\qf\ 下那两份，csproj 以 EmbeddedResource 打包）；
+///   ③ 应用包内文件 qf/属性.json（电脑版是 exe 旁的 Raw\qf\）；
+///   ④ 内置生成表 XyTables（同一份 JSON 的编译期常量，永远可用）。
+/// ①②③④ 的每半边要么整份生效要么整份回退，不会半份生效；当前用的是哪份见
+/// <see cref="Source"/> / <see cref="LoadState"/> / <see cref="SummaryLine"/>。
 ///
 /// 约定（已核验）：
 ///   · segments 每条 50 格，下标 = 号码 0..49，0 是空位
 ///   · bianHuan = 0 的属性只有 1 段（固定）
 ///   · bianHuan = 1 的属性有 12 段，第 0 段 = 鼠年，逐年 +1 平移
 ///   · 属性取值 1..mo，对应 AttrValueName 里该类自己的值名
+///   · 自定属性类下标 = 25 + 第几条；自定参数 id = 第几条（都按所读文件的顺序顺延）
 /// </summary>
 public static class XyAttr
 {
@@ -48,10 +54,46 @@ public static class XyAttr
 		}
 	}
 
-	/// <summary>数据来源：builtin / json:embedded / json:package / json:file:…</summary>
+	/// <summary>数据来源：file:XY\自定属性.sh5 / json:embedded / json:package / json:file:… / builtin。</summary>
 	public static string Source { get { return Data.Source; } }
 
-	/// <summary>加载过程说明（回退原因也写在这里，自检/日志用）。</summary>
+	/// <summary>
+	/// 界面上显示的一行（「关于」页用）：
+	/// <c>自定属性 368 条 / 自定参数 108 条（来自 XY\自定属性.sh5）</c>
+	/// 两边来源不同就分别标出来（例如属性用 sh5、参数回退内置 JSON）。
+	/// </summary>
+	public static string SummaryLine
+	{
+		get
+		{
+			XyAttrData d = Data;
+			string a = string.IsNullOrEmpty(d.AttrFrom) ? "内置 JSON" : d.AttrFrom;
+			string p = string.IsNullOrEmpty(d.ParamFrom) ? a : d.ParamFrom;
+			// 两个文件在同一个目录（正常情况都是 XY\）时只报属性那份，和逍遥的说法一致：
+			//   自定属性 368 条 / 自定参数 108 条（来自 XY\自定属性.sh5）
+			string src;
+			if (string.Equals(a, p, StringComparison.Ordinal) || SameDir(a, p)) src = a;
+			else src = a + " / " + p;
+			return "自定属性 " + d.AttrCount + " 条 / 自定参数 " + d.ParamCount + " 条（来自 " + src + "）";
+		}
+	}
+
+	private static bool SameDir(string a, string b)
+	{
+		if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+		try
+		{
+			string da = Path.GetDirectoryName(a) ?? "";
+			string db = Path.GetDirectoryName(b) ?? "";
+			return da.Length > 0 && string.Equals(da, db, StringComparison.OrdinalIgnoreCase);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>数据来源的详细说明（绝对路径、回退原因都在里面），自检/排查用。</summary>
 	public static string LoadState
 	{
 		get
@@ -61,7 +103,7 @@ public static class XyAttr
 		}
 	}
 
-	/// <summary>丢掉已解析的表，下次访问重新按 ①→②→③ 解析（导入/替换数据后调用）。</summary>
+	/// <summary>丢掉已解析的表，下次访问重新按「XY 的 sh5/ca5 → 内嵌 JSON → 包内 JSON → 内置表」解析。</summary>
 	public static void Reload()
 	{
 		lock (Sync)
@@ -84,6 +126,8 @@ public static class XyAttr
 			string aj = File.ReadAllText(attrJsonPath, new UTF8Encoding(false, true));
 			string pj = File.ReadAllText(paramJsonPath, new UTF8Encoding(false, true));
 			XyAttrData d = XyAttrData.FromJson(aj, pj, "json:file:" + attrJsonPath);
+			d.AttrFrom = XyAttrFile.DisplayPath(attrJsonPath);
+			d.ParamFrom = XyAttrFile.DisplayPath(paramJsonPath);
 			lock (Sync)
 			{
 				_data = d;
@@ -103,7 +147,98 @@ public static class XyAttr
 	{
 		StringBuilder why = new StringBuilder();
 
-		// ① 内嵌 JSON（iOS/电脑版都有，打包进程序集，最稳）
+		// 数据源优先级（和逍遥同一口径）：
+		//   ① <XY根>\自定属性.sh5 / 自定参数.ca5 —— XY 里有就用它，优先于内置 JSON；
+		//   ② 内嵌/包内 属性.json、参数.json；③ 内置 XyTables。
+		// 每一半（属性 / 参数）各自整份生效或整份回退，不会半份生效。
+		string apath = "";
+		string ppath = "";
+		try { apath = XyAttrFile.InstalledAttrPath(); } catch { apath = ""; }
+		try { ppath = XyAttrFile.InstalledParamPath(); } catch { ppath = ""; }
+
+		XyAttrData d = new XyAttrData();
+		d.SegLen = XyTables.SegLen;
+		bool attrOk = false;
+		bool paramOk = false;
+		string alabel = "";
+		string plabel = "";
+
+		if (apath.Length > 0)
+		{
+			byte[] bytes = ReadBytes(apath, why, XyAttrFile.AttrFileName);
+			string e = "";
+			if (bytes != null && XyAttrFile.TryFillAttrs(d, bytes, out e))
+			{
+				attrOk = true;
+				alabel = XyAttrFile.DisplayPath(apath);
+				why.Append("自定属性 ").Append(d.AttrCount).Append(" 条（").Append(alabel).Append("）；");
+			}
+			else
+			{
+				why.Append("XY 的 ").Append(XyAttrFile.AttrFileName).Append(" 不能用（").Append(e).Append("），属性回退内置；");
+			}
+		}
+
+		if (ppath.Length > 0)
+		{
+			byte[] bytes = ReadBytes(ppath, why, XyAttrFile.ParamFileName);
+			string e = "";
+			if (bytes != null && XyAttrFile.TryFillParams(d, bytes, out e))
+			{
+				paramOk = true;
+				plabel = XyAttrFile.DisplayPath(ppath);
+				why.Append("自定参数 ").Append(d.ParamCount).Append(" 条（").Append(plabel).Append("）；");
+			}
+			else
+			{
+				why.Append("XY 的 ").Append(XyAttrFile.ParamFileName).Append(" 不能用（").Append(e).Append("），参数回退内置；");
+			}
+		}
+
+		// 缺了哪一半才去解析内置 JSON / 内置表（都在时一次都不用解析，启动更快）
+		if (!attrOk || !paramOk)
+		{
+			StringBuilder whyBuiltin = new StringBuilder();
+			XyAttrData baseTable = ResolveBuiltin(whyBuiltin);
+			if (!attrOk)
+			{
+				d.AttrName = baseTable.AttrName;
+				d.AttrMo = baseTable.AttrMo;
+				d.AttrBianHuan = baseTable.AttrBianHuan;
+				d.AttrSegCount = baseTable.AttrSegCount;
+				d.AttrSegOffset = baseTable.AttrSegOffset;
+				d.AttrSegments = baseTable.AttrSegments;
+				d.AttrValueOffset = baseTable.AttrValueOffset;
+				d.AttrValueName = baseTable.AttrValueName;
+				alabel = SourceLabel(baseTable.Source);
+			}
+			if (!paramOk)
+			{
+				d.ParamName = baseTable.ParamName;
+				d.ParamMo = baseTable.ParamMo;
+				d.ParamPosName = baseTable.ParamPosName;
+				d.ParamSegments = baseTable.ParamSegments;
+				plabel = SourceLabel(baseTable.Source);
+			}
+			d.Source = (attrOk ? "file:" + apath : baseTable.Source);
+			if (attrOk != paramOk) d.Source += " + " + (paramOk ? "file:" + ppath : baseTable.Source);
+			why.Append(whyBuiltin.ToString());
+		}
+		else
+		{
+			d.Source = "file:" + apath + " + file:" + ppath;
+		}
+
+		d.AttrFrom = alabel;
+		d.ParamFrom = plabel;
+		_state = why.ToString();
+		return d;
+	}
+
+	/// <summary>原来的 ①内嵌 JSON → ②包内 JSON → ③内置表；作为「XY 里没装文件」时的那半边。</summary>
+	private static XyAttrData ResolveBuiltin(StringBuilder why)
+	{
+		// 内嵌 JSON（iOS/电脑版都有，打包进程序集，最稳）
 		string aj = XyAttrData.ReadEmbedded(AttrResName);
 		string pj = XyAttrData.ReadEmbedded(ParamResName);
 		if (aj != null && pj != null)
@@ -111,7 +246,8 @@ public static class XyAttr
 			try
 			{
 				XyAttrData d = XyAttrData.FromJson(aj, pj, "json:embedded");
-				_state = "内嵌 " + AttrResName + " / " + ParamResName + " → 属性 " + d.AttrCount + " 条、参数 " + d.ParamCount + " 条";
+				why.Append("内嵌 ").Append(AttrResName).Append(" / ").Append(ParamResName)
+					.Append(" → 属性 ").Append(d.AttrCount).Append(" 条、参数 ").Append(d.ParamCount).Append(" 条；");
 				return d;
 			}
 			catch (Exception ex)
@@ -124,7 +260,7 @@ public static class XyAttr
 			why.Append("程序集里没有内嵌 ").Append(AttrResName).Append('/').Append(ParamResName).Append("；");
 		}
 
-		// ② 应用包内的 qf/属性.json（电脑版 exe 旁的 Raw\qf\，或 iOS 的 MauiAsset）
+		// 应用包内的 qf/属性.json（电脑版 exe 旁的 Raw\qf\，或 iOS 的 MauiAsset）
 		aj = XyAttrData.ReadPackageFile(AttrAssetName);
 		pj = XyAttrData.ReadPackageFile(ParamAssetName);
 		if (aj != null && pj != null)
@@ -132,7 +268,8 @@ public static class XyAttr
 			try
 			{
 				XyAttrData d = XyAttrData.FromJson(aj, pj, "json:package:" + AttrAssetName);
-				_state = "包内 " + AttrAssetName + " / " + ParamAssetName + " → 属性 " + d.AttrCount + " 条、参数 " + d.ParamCount + " 条";
+				why.Append("包内 ").Append(AttrAssetName).Append(" / ").Append(ParamAssetName)
+					.Append(" → 属性 ").Append(d.AttrCount).Append(" 条、参数 ").Append(d.ParamCount).Append(" 条；");
 				return d;
 			}
 			catch (Exception ex)
@@ -145,10 +282,41 @@ public static class XyAttr
 			why.Append("包内找不到 ").Append(AttrAssetName).Append('/').Append(ParamAssetName).Append("；");
 		}
 
-		// ③ 兜底：内置生成表
+		// 兜底：内置生成表
 		why.Append("回退到内置 XyTables（属性 ").Append(XyTables.AttrCount).Append(" 条、参数 ").Append(XyTables.ParamCount).Append(" 条）");
-		_state = why.ToString();
 		return XyAttrData.Builtin();
+	}
+
+	/// <summary>读 XY 里的二进制表；失败把原因写进 why，返回 null。</summary>
+	private static byte[] ReadBytes(string path, StringBuilder why, string what)
+	{
+		try
+		{
+			byte[] b = File.ReadAllBytes(path);
+			if (b == null || b.Length == 0)
+			{
+				why.Append("XY 的 ").Append(what).Append(" 是空文件，");
+				return null;
+			}
+			return b;
+		}
+		catch (Exception ex)
+		{
+			why.Append("读 ").Append(what).Append(" 失败（").Append(ex.Message).Append("），");
+			return null;
+		}
+	}
+
+	/// <summary>把 <see cref="Source"/> 的机器串翻成界面上好看的说法。</summary>
+	private static string SourceLabel(string source)
+	{
+		if (string.IsNullOrEmpty(source)) return "内置 JSON";
+		if (source == "builtin") return "内置表";
+		if (source.StartsWith("json:embedded", StringComparison.Ordinal)) return "内置 JSON";
+		if (source.StartsWith("json:package", StringComparison.Ordinal)) return "内置 JSON";   // 同一批字节，不区分嵌在哪
+		if (source.StartsWith("json:file:", StringComparison.Ordinal)) return XyAttrFile.DisplayPath(source.Substring("json:file:".Length));
+		if (source.StartsWith("file:", StringComparison.Ordinal)) return XyAttrFile.DisplayPath(source.Substring("file:".Length));
+		return source;
 	}
 
 	/// <summary>年份桶：0=鼠年，1=牛年 … 11=猪年（2020 鼠年 → 0）。</summary>

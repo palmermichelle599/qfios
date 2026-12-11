@@ -616,6 +616,24 @@ internal static class XyW2Pick
 		"", "总对", "总错", "历史最多连对", "历史最多连错", "最后连对", "最后连错", "准确率"
 	};
 
+	/// <summary>
+	/// 公式签名（缓存键）：类 + 球序 + 常数 + 各项下标 + 各项符号。
+	/// 文本框 21 累加后同一条公式会重复出现很多遍，靠它把「同一公式」的验证结果复用，
+	/// 重复条目仍然各计一次，计数结果不变。
+	/// </summary>
+	private static string FormulaKey(FormulaParser.Formula f)
+	{
+		if (f == null) return "";
+		StringBuilder sb = new StringBuilder();
+		sb.Append(f.Tag).Append('|').Append(f.SizeOrder ? 'D' : 'L').Append('|').Append(f.Const).Append('|');
+		if (f.Terms != null)
+			for (int i = 0; i < f.Terms.Length; i++) sb.Append(f.Terms[i]).Append(',');
+		sb.Append('|');
+		if (f.Signs != null)
+			for (int i = 0; i < f.Signs.Length; i++) sb.Append(f.Signs[i] < 0 ? '-' : '+');
+		return sb.ToString();
+	}
+
 	// ------------------------------------------------------------------
 	// 条件表达式：Or( And(…), … )。
 	// 语法：Expr := Term (或 Term)*；Term := Factor (且 Factor)*；
@@ -780,9 +798,22 @@ internal static class XyW2Pick
 		// 挑选结果 → 本步骤的结构化数据：把选中公式的「本期结果值」按出现次数汇总。
 		// 源码里公式挑选是先产出 XIAZHU 再显示文本，方案靠这份数据「结果上存」。
 		Dictionary<int, int> dist = new Dictionary<int, int>();
+		// 文本框 21 是**累加**的（查询每次都把公式清单接在框尾，见 XyFanStepExec.AppendFormulaBox）：
+		// 循环跑几百次后，同一条公式会重复出现很多遍。本步骤的验证参数（rows/基准期/期数/方向/
+		// 口径/左右界）在一次调用里是常量，所以按公式签名把「验证结果/预测值」缓存起来复用。
+		// 语义不变（重复条目仍然各计一次次数），但不必把同一条公式验证 N 遍——逍遥这里就是
+		// O(n²) 的重复验证，实测 48.9 秒。
+		Dictionary<string, XyW2Stats> stCache = new Dictionary<string, XyW2Stats>(StringComparer.Ordinal);
+		Dictionary<string, List<int>> valCache = new Dictionary<string, List<int>>(StringComparer.Ordinal);
 		foreach (FormulaParser.Formula f in list)
 		{
-			XyW2Stats st = XyW2Engine.Run(f, rows, end, totalTerms, dir, mode, left, right, false);
+			string fkey = FormulaKey(f);
+			XyW2Stats st;
+			if (!stCache.TryGetValue(fkey, out st))
+			{
+				st = XyW2Engine.Run(f, rows, end, totalTerms, dir, mode, left, right, false);
+				stCache[fkey] = st;
+			}
 			if (!st.Valid) continue;
 			ZuheData data = FromHits(st.Hits);
 			if (!conds.Eval(data)) continue;
@@ -796,7 +827,12 @@ internal static class XyW2Pick
 				{
 					// 汇总口径必须和验证口径一致：球模先 %49 再折属性值，区域展开成一段；
 					// 原来这里写死逍遥，球模/区域挑选出来的公式会汇总成另一套号码。
-					List<int> vals = PredictedValues(f, rows, end, cls, mode, left, right);
+					List<int> vals;
+					if (!valCache.TryGetValue(fkey, out vals))
+					{
+						vals = PredictedValues(f, rows, end, cls, mode, left, right);
+						valCache[fkey] = vals;
+					}
 					for (int vi = 0; vi < vals.Count; vi++)
 					{
 						int v = vals[vi];
@@ -828,6 +864,19 @@ internal static class XyW2Pick
 		}
 
 		// 源码收尾：%s公式挑选结果(公式%d条,挑选了%d条)
+		if (XyEnvFlag.On("QFAPP_DIAG"))
+		{
+			try
+			{
+				StringBuilder dd = new StringBuilder("[pick] 公式=" + list.Count + " 挑选=" + picked
+					+ " 其它类=" + otherCls + " 期数=" + totalTerms + " dist=");
+				foreach (KeyValuePair<int, int> kv in dist) dd.Append(kv.Key).Append(':').Append(kv.Value).Append(' ');
+				Console.Error.WriteLine(dd.ToString());
+			}
+			catch
+			{
+			}
+		}
 		sb.Append(XyW2Engine.PeriodText(rows[end])).Append("公式挑选结果(公式").Append(list.Count)
 		  .Append("条,挑选了").Append(picked).Append("条):\n");
 		if (picked == 0) sb.Append("没有符合条件的公式。\n");

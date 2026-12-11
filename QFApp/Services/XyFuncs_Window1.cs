@@ -1795,6 +1795,19 @@ internal static class W1Run
 	public const int M49 = 1;   // 球模查询   CalXy1DataM49
 	public const int DAI = 2;   // 区域查询   CalXy1DataDawei
 
+	/// <summary>
+	/// 本次查询的「公式清单」正文（= 桌面 m_strXyGongshi 那份，CalXy1DataNew 37443 把它并进
+	/// fileIn6 → m_strXyTemp2，再由 MakeXy1ChaXun 19444 追加到文本框 61/31/21）。
+	/// 只存公式行，不带「此次查询到的公式有 / 本次查询条件 / 查询结果如下」这些说明行。
+	/// 查询步骤跑完立刻被 QueryFunc 取走写进文本框，所以按线程隔离，避免并行跑方案时串味。
+	/// </summary>
+	[ThreadStatic]
+	internal static string LastFormulaText;
+
+	/// <summary>公式清单的累计缓冲：历史分析一次查询有多块，源码是逐块 MemFileHebingFunXy 合并。</summary>
+	[ThreadStatic]
+	private static System.Text.StringBuilder _formulaAll;
+
 	public static string ModeName(int mode)
 	{
 		if (mode == M49) return "球模";
@@ -1815,6 +1828,7 @@ internal static class W1Run
 	/// </summary>
 	public static string ChaXunMulti(XyFuncContext ctx, int mode)
 	{
+		LastFormulaText = "";
 		if (ctx == null) return "查询：上下文为空。";
 		if (ctx.Rows == null || ctx.Rows.Count == 0) return "没有开奖数据，请先更新开奖记录。";
 
@@ -1840,6 +1854,10 @@ internal static class W1Run
 		List<int> blockPos = new List<int>();
 		List<int[]> blockCounts = new List<int[]>();
 		int blocks = 0;
+		// 历史分析的多块公式清单要合到同一份里（源码 37426/37443 逐块 MemFileHebingFunXy
+		// 把 fileShowGongshi 并进 fileOut1 / fileIn6），所以这里也逐块收拢。
+		_formulaAll = new System.Text.StringBuilder();
+		LastFormulaText = "";
 		// 历史分析会按块重复枚举，进度总数要乘块数（窗口1 的 N/M 口径 = 组合数 × 期块数）
 		XyProgress.Blocks = Math.Max(1, Math.Min(60, end - from + 1));
 		XyProgress.Begin();
@@ -1849,6 +1867,7 @@ internal static class W1Run
 			{
 			int[] cnt;
 			parts.Add(ChaXun(SubCtx(ctx, p, terms), mode, out cnt));
+			if (!string.IsNullOrEmpty(LastFormulaText)) _formulaAll.Append(LastFormulaText);
 			blockPos.Add(p);
 			blockCounts.Add(cnt);
 			blocks++;
@@ -1858,6 +1877,9 @@ internal static class W1Run
 		{
 			XyProgress.End();
 			XyProgress.Blocks = 1;
+			// 本次查询的公式清单（供查询步骤写 61/31/21 号文本框，见 QueryFunc）
+			LastFormulaText = _formulaAll == null ? "" : _formulaAll.ToString();
+			_formulaAll = null;
 		}
 		if (blocks == 0) return "期数不够，无法查询。";
 		StringBuilder sb = new StringBuilder();
@@ -1984,6 +2006,7 @@ internal static class W1Run
 	public static string ChaXun(XyFuncContext ctx, int mode, out int[] counts)
 	{
 		counts = null;
+		LastFormulaText = "";
 		try
 		{
 			if (XyEnvFlag.On("QFAPP_DIAG"))
@@ -2153,6 +2176,11 @@ internal static class W1Run
 		}
 
 		StringBuilder sb = new StringBuilder();
+
+		// 本次查询的公式清单（原版 m_strXyGongshi 那份）：桌面在 CalXy1DataNew 37420-37444
+		// 按「公式输出选择」把它并进结果框或 61/31/21 号文本框。这里只留公式行本身，
+		// 由查询步骤（QueryFunc）追加到对应文本框。
+		LastFormulaText = formulaText.ToString();
 
 		// 说明条件（CalXy1DataNew 37447 / M49 30893 / Dawei 21598）
 		if (mode == DAI)

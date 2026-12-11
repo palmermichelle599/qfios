@@ -1362,11 +1362,13 @@ public class PlanPage : ContentPage
 				StepCheckResult cr = _stepChecks[i];
 				if (cr.State == StepCheckState.Valid)
 				{
-					if (cr.Notes.Count == 0) continue;
+					if (cr.Notes.Count == 0 && cr.Warns.Count == 0) continue;
 					string stepName0 = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + ActionText(i);
 					_infoPanel.Children.Add(new Label { Text = "· " + stepName0 + "（有效，有说明）", FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
 					foreach (string n in cr.Notes)
 						_infoPanel.Children.Add(new Label { Text = "    · " + n, FontSize = 10, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap });
+					foreach (string w in cr.Warns)
+						_infoPanel.Children.Add(new Label { Text = "    · " + w, FontSize = 10, TextColor = WarnColor, LineBreakMode = LineBreakMode.WordWrap });
 					continue;
 				}
 				string stepName = "第 " + (i + 1) + " 步 " + _current.Steps[i].ClassName + "." + ActionText(i);
@@ -1386,7 +1388,7 @@ public class PlanPage : ContentPage
 		}
 		_infoPanel.Children.Add(new Label
 		{
-			Text = "判定级别照源码：有效 = m_nValidFangan=2；有错 = 1（有规则本地判不了，源码这条路径不产生 1）；无效 = 0（任一步骤 return 0 就整个方案无效）。无效即中止计算，结果区只出逍遥原文「方案检验无效,计算过程中止.」——桌面版 XyRunner.Run 也是同一道闸。还没实现的规则：① 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；② 文本参数（m_iPosPathfile）为空或本机目录不存在——逍遥运行时会从窗口/默认值取，.fan 里读不到。GetValidXyWindowtext(19057) 只做文本框编号映射、不查运行时内容，所以不再据此标「有错」；属性类下标的上界用运行时真实值 内置 25 + 本机自定属性条数，超出即无效（例如别的机器存的 [3]=260，本机属性类不够就判无效，和逍遥一致）。",
+			Text = "判定级别照源码：有效 = m_nValidFangan=2；有错 = 1（有规则本地判不了，源码这条路径不产生 1）；无效 = 0（任一步骤 return 0 就整个方案无效）。无效即中止计算，结果区只出逍遥原文「方案检验无效,计算过程中止.」——桌面版 XyRunner.Run 也是同一道闸。属性类下标超出「本机已装属性库」（内置 25 + XY 目录里 自定属性.sh5 的条数）时，只要引擎内置属性表能解析就照算，只在结果区顶部提示「按内置属性表计算」；连内置表都解析不了（如 9999）才判无效。方案目录自带 自定属性.sh5 的，按方案自带的那套算（和逍遥一致）。还没实现的规则：① 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；② 文本参数（m_iPosPathfile）为空或本机目录不存在——逍遥运行时会从窗口/默认值取，.fan 里读不到。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap,
@@ -3417,6 +3419,9 @@ public class PlanPage : ContentPage
 				_cacheScheme = _tree;
 			}
 			_currentPath = path;
+			// 属性库：方案目录（或上一级）自带 XY\自定属性.sh5 的就用它（和逍遥读方案那套一致）；
+			// 没有才回落到 XY 根目录 / 内置属性表。必须在逐步校验之前切，否则 ✗ 判得和计算不一致。
+			try { XyInstalledAttr.UseForPlan(path); } catch { }
 			// 方案值优先：切到「这份方案自己的一档」（见本文件顶部「方案值 vs UI 记忆」）
 			try { ApplyPlanUi(path); } catch { }
 			PerfLog("parse(FanFile+XyFanScheme)" + (cached ? "(缓存命中)" : ""), sw.ElapsedMilliseconds);
@@ -3580,6 +3585,7 @@ public class PlanPage : ContentPage
 		string baseLine = "";
 		bool planRejected = false;
 		string planWhy = "";
+		string planWarn = "";
 		try
 		{
 			if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
@@ -3641,10 +3647,12 @@ public class PlanPage : ContentPage
 				{
 					PlanStepCheck.PlanCheckResult pv = PlanStepCheck.CheckPlan(_tree);
 					if (!pv.Ok) planWhy = pv.Detail;
+					// 能算、但本机没装对应属性库 → 只提示（不中止），和电脑端同一条口径
+					if (pv.Warns.Count > 0) planWarn = pv.WarnOneLine;
 				}
 				catch
 				{
-					// 校验器自己出错绝不能挡住正常开跑（和桌面版 CheckPlanValid 同一口径）
+					// 校验器自己出错绝不能挡住正常开跑（和桌面版 CheckPlanOf 同一口径）
 				}
 			}
 			if (planWhy.Length > 0)
@@ -3696,6 +3704,11 @@ public class PlanPage : ContentPage
 			_busy.IsRunning = false;
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
+		}
+		// 提示（不中止）：方案用的属性类超出「本机已装属性库」，按内置属性表计算 —— 结果区顶部一行小字
+		if (planWarn.Length > 0 && !planRejected && !string.IsNullOrEmpty(outp) && !outp.StartsWith("已停止"))
+		{
+			outp = planWarn + "\n" + outp;
 		}
 		// 执行说明：方案里有无效步骤时照原版「整个方案无效」，结果开头先提醒，别让人把它当有效方案用。
 		// 校验没过那条路已经把逍遥原文放在第一行了，不再往前面加这行，免得把原文挤走。

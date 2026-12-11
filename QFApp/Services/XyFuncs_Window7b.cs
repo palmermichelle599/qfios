@@ -1651,10 +1651,57 @@ internal static class XyFanStepExec
 	/// 本版查询功能输出的是公式清单 + 统计文本；如果里面没有〖N次〗行，就按「批量」的口径
 	/// （MakeXy3NewFilePiliang 28045：逐条算本期结果值再分类统计）补一份次数数组。
 	/// </summary>
+	/// <summary>
+	/// 窗口1「公式输出选择」([13]) 的文本框落点：3→61、4→31、5→21（MakeXy1ChaXun 19385-19398），
+	/// 且只在「公式显示选择」([8]) &lt; 4 时才走这条路（CalXy1DataNew 37420 的 nShowSaveModeGs &lt; 4）。
+	///
+	/// 源码用 AddXyRicheditTextFromTmp —— **追加**，不是覆盖：循环里每跑一次查询，就把本次的公式
+	/// 清单接到同一个框尾上。窗口2「公式挑选」读的正是这一整框（BaseData.cpp 40891 固定读 21），
+	/// 所以循环 N 次后它看到的是 N 次查询的公式总量。这是逍遥「多期累加」方案的量级来源：
+	/// 我们原来只把「最近一次输出」喂给公式挑选，等于每次只看一轮，总量就少了一个数量级。
+	/// </summary>
+	private static void AppendFormulaBox(XyFanRun run, XyFanStep step, string name)
+	{
+		if (name != "查询" && name != "球模查询" && name != "区域查询") return;   // 只有 MakeXy1ChaXun 这一支
+		string ftxt = W1Run.LastFormulaText;
+		if (string.IsNullOrEmpty(ftxt)) return;
+		XyZhu sv = Settings(run, step);
+		int showMode = (int)sv.F[8];
+		if (showMode < 0 || showMode > 7 || showMode == 6) showMode = 4;
+		else if (showMode == 7) showMode = 3;
+		if (showMode >= 4) return;      // 公式不进框（只显示 / 只存库）
+		int showSel = (int)sv.F[13];
+		if (showSel < 3 || showSel > 5) return;
+		int box = showSel == 3 ? 61 : (showSel == 4 ? 31 : 21);
+		run.State.Append(box, ftxt);
+		run.State.LastBox = box;
+		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		{
+			try
+			{
+				Console.Error.WriteLine("[fbox] 步骤" + step.Index + " 公式清单追加到文本框" + box
+					+ " 本次" + CountLines(ftxt) + "行，框内累计" + CountLines(run.State.Get(box)) + "行");
+			}
+			catch
+			{
+			}
+		}
+	}
+
+	private static int CountLines(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return 0;
+		int n = 0;
+		for (int i = 0; i < s.Length; i++) if (s[i] == '\n') n++;
+		return n + 1;
+	}
+
 	public static bool QueryFunc(XyFanRun run, XyFanStep step, string name, string paramText)
 	{
 		string text;
 		if (!Call(run, step, name, "", paramText, out text)) return false;
+		// 查询把「公式清单」追加进 61/31/21 号文本框（MakeXy1ChaXun 19385-19398 + 37420-37444）
+		AppendFormulaBox(run, step, name);
 		// 查询类也要走同一套「功能自报失败」判定：以前只有 Func() 认这几句话，
 		// 「没有开奖数据 / 期数不够」这类查询失败同样只留在输出框里，步骤被当成功。
 		if (IsInputError(text))

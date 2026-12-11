@@ -44,12 +44,16 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.130" />
   </ItemGroup>
 
-  <!-- 自定属性表（368 条）/ 自定参数（108 条）：APK 提取的明文版，权威数据。
-       ① Resources\Raw\qf\属性.json、参数.json 会被下面那条 MauiAsset(Resources\Raw\**) 带进 App 包，
-          运行时按 qf/属性.json 读（电脑版 XBXY 把 Resources\Raw\** 当 Content 拷到 exe 旁的 Raw\）；
-       ② 同时再以 EmbeddedResource 打进程序集（LogicalName 用 ASCII，见 XyAttr.AttrResName），
-          这样 XyAttr 不依赖包内文件路径也能拿到同一份表。
-       两份是同一批字节，改数据时替换 Resources\Raw\qf\ 下的 JSON 即可，不要只改一处。 -->
+  <!-- 自定属性表 / 自定参数：逍遥同名的「自定属性.sh5」(1232 字节/条)、「自定参数.ca5」(720 字节/条)。
+       ① Resources\Raw\qf\ 下同时放三份权威数据：
+          · 自定属性.sh5 / 自定参数.ca5 —— 逍遥同路径的二进制表，被下面那条 MauiAsset(Resources\Raw\**)
+            带进 App 包（电脑版 XBXY 把它当 Content 拷到 exe 旁的 Raw\）。
+            运行时优先读它：首次启动复制到 <XY根>\ 下（iOS=Documents\XY，电脑版=exe\XY），
+            之后读 XY 里的那份；用户自己替换/放进去的永远优先，内置的只在缺失时补位。
+          · 属性.json / 参数.json —— 同一批数据的明文版，sh5/ca5 缺失或结构不对时回退用。
+       ② 属性.json/参数.json 再以 EmbeddedResource 打进程序集（LogicalName 用 ASCII，见 XyAttr.AttrResName），
+          这样 XyAttr 不依赖包内文件路径也能拿到同一份表（嵌入表永远不会缺席）。
+       上面两份 JSON 与 sh5/ca5 是同一批字节（已逐格对拍），改数据时整体替换 Resources\Raw\qf\ 下的文件。 -->
   <ItemGroup>
     <EmbeddedResource Include="Resources\Raw\qf\属性.json" LogicalName="Xy.AttrTable.json" />
     <EmbeddedResource Include="Resources\Raw\qf\参数.json" LogicalName="Xy.ParamTable.json" />

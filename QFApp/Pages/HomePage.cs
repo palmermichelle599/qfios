@@ -337,11 +337,11 @@ public class HomePage : ContentPage
 				try { _ = Navigation.PushModalAsync(new NavigationPage(new DrawListPage())); } catch { }
 			}
 		}));
-		root.Children.Add(Row("⚙️", "自定义属性", "大年初一变肖 · 属性库 368 条", delegate
+		root.Children.Add(Row("⚙️", "自定义属性", "大年初一变肖 · 属性库 " + XyAttr.Count + " 条", delegate
 		{
 			_ = Navigation.PushAsync(new XyAttrPage(0));
 		}));
-		root.Children.Add(Row("📏", "自定义参数", "参数库 108 条 · 一X~六X / 特X", delegate
+		root.Children.Add(Row("📏", "自定义参数", "参数库 " + XyAttr.ParamCount + " 条 · 一X~六X / 特X", delegate
 		{
 			_ = Navigation.PushAsync(new XyAttrPage(1));
 		}));
