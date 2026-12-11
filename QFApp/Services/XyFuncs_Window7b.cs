@@ -115,6 +115,95 @@ internal sealed class XyFanState
 		}
 	}
 
+	/// <summary>
+	/// ChushihuaDuizanCaozuo（FanganXy.cpp 1469，FanganComputer 每期开头调一次）：
+	///   1474 ZeroMemory(m_anXy0SetValue)             窗口0 设置清零
+	///   1486 g_memfileTempSave[0..10].SetLength(0)   暂存器 1..11 清空
+	///   1488 g_xiazhuDA1Cpu.SetSize(0)               ★数据中心清空（每期一份，不是越积越多）
+	///   1490 ClearAllXyRichedit()                    所有文本框清空
+	///   1505/1562/1604/1622/1642/1662/1694           m_anXyNThird 先 ZeroMemory 再写默认值
+	/// 结论：**每期从头开始**——数据中心不跨期累加，窗口设置也不跨期沿用。
+	/// 原来本版把上一期的 WinSet / LastClass 直接搬过来，连算第 2 期起和单期不一致
+	/// （查询分公式分12肖排列模型：单期=肖位类 12 肖，连算=单特类 49 码）。
+	/// 前四项由「每期 new XyFanState()」已经做到，这里再显式清一遍，把不变量写死在代码里。
+	/// </summary>
+	public void ResetForPeriod(int pos)
+	{
+		Box.Clear();
+		for (int i = 0; i < Temp.Length; i++) Temp[i] = "";
+		DataCenter.Clear();
+		LastText = "";
+		LastBox = 0;
+		Shuzi = 0;
+		AllowWriteTemp11 = false;
+		LastClass = -1;
+		for (int i = 0; i < WinSet.Length; i++) WinSet[i] = new XyZhu();
+
+		// ---- 窗口1（1505-1557）----
+		XyZhu w1 = WinSet[1];
+		w1.F[1] = 6;                  // 计算方向
+		w1.F[5] = 10;
+		w1.F[6] = 1;                  // 公式项数-1
+		w1.F[10] = pos;               // 期次位置
+		w1.F[12] = 10;                // 历史分析期数
+		w1.F[20] = 1000;              // 需要的公式条数
+		w1.F[21] = w1.F[23] = w1.F[25] = w1.F[27] = w1.F[29] = w1.F[31] = 0;   // 对错方向开关
+		w1.F[22] = w1.F[24] = w1.F[26] = w1.F[28] = w1.F[30] = w1.F[32] = 1;
+		for (int i = 0; i < 12; i++) w1.F[41 + i] = 10;                        // 对错期数 12 段
+
+		// ---- 窗口2（1562-1600）----
+		XyZhu w2 = WinSet[2];
+		w2.F[1] = 6;
+		w2.F[9] = pos - 10;
+		w2.F[10] = pos;
+		w2.F[21] = 1;
+		w2.F[22] = 1;
+
+		// ---- 窗口3（1604-1618）----
+		XyZhu w3 = WinSet[3];
+		w3.F[1] = 6;
+		w3.F[9] = 1;
+		w3.F[16] = 1;
+		w3.F[3] = 10;
+
+		// ---- 窗口4（1622-1638）----
+		XyZhu w4 = WinSet[4];
+		w4.F[1] = 6;
+		w4.F[3] = 10;
+		w4.F[10] = pos;
+
+		// ---- 窗口5（1642-1658）----
+		XyZhu w5 = WinSet[5];
+		w5.F[1] = 6;
+		w5.F[2] = 1;
+		w5.F[5] = 100;
+		w5.F[7] = 3;
+		w5.F[8] = 24;
+		w5.F[10] = pos;
+
+		// ---- 窗口6（1662-1690）----
+		XyZhu w6 = WinSet[6];
+		w6.F[1] = 6;
+		w6.F[2] = 10;
+		w6.F[10] = pos;
+		w6.F[12] = 10;
+		w6.F[13] = 1;
+		w6.F[20] = 10;
+
+		// ---- 窗口8（1694-1739）----
+		XyZhu w8 = WinSet[8];
+		w8.F[1] = 6;
+		w8.F[4] = 10;
+		w8.F[5] = 10;
+		w8.F[7] = 1;
+		w8.F[10] = pos;
+		w8.F[13] = 30;
+		w8.F[14] = 1;
+		w8.F[15] = 1;
+		w8.F[16] = 100;
+		w8.F[18] = 1;
+	}
+
 	/// <summary>RuzanCaozuo 1400：入栈只保存 5 个循环变量（原版就是这样）。</summary>
 	public XyFanState Save()
 	{
@@ -221,6 +310,9 @@ internal static class XyFanText
 	/// 两边都能解时按「常用汉字（GB2312 一级字）占比」打分，高的为准 ——
 	/// 把 UTF-8 的中文当 GBK 解出来的是「缁濆瀹氫綅」这类生僻字，分低；
 	/// 而真正的 GBK 中文（「同位」）分是 1.0，绝不会再被判成拉丁扩展/组合字符。
+	///
+	/// ④ 打分之后再走一道 <see cref="TryRepairMojibake"/>：有的乱码（「鍚屼綅」「骞崇爜」
+	/// 或者再套一层）里本来就是有效汉字，占比打分拉不开差距，靠领域词命中来拍板。
 	/// </summary>
 	public static string DecodeText(byte[] raw)
 	{
@@ -232,17 +324,291 @@ internal static class XyFanText
 		}
 		if (!hasHigh) return Gbk(raw);   // 纯 ASCII：两种解出来一样
 
+		string pick;
 		// ① GBK 优先（非法序列/替换字符才算不成立）
 		string gbk = TryDecode(raw, 936);
 		// ② UTF-8 导出（老方案里确实有）；严格解不开就是坏字节，不参与打分
 		string utf8 = TryDecodeUtf8(raw);
-		if (gbk == null) return utf8 != null ? utf8 : Gbk(raw);
-		if (utf8 == null) return gbk;
-		if (string.Equals(gbk, utf8, StringComparison.Ordinal)) return gbk;
-		// ③ 两边都能解：选「汉字占比高」的那个；占比相同（都不含汉字）才用 UTF-8
-		double g = ChineseScore(gbk);
-		double u = ChineseScore(utf8);
-		return g > u + 1e-9 ? gbk : utf8;
+		if (gbk == null)
+		{
+			pick = utf8 != null ? utf8 : Gbk(raw);
+		}
+		else if (utf8 == null)
+		{
+			pick = gbk;
+		}
+		else if (string.Equals(gbk, utf8, StringComparison.Ordinal))
+		{
+			return gbk;
+		}
+		else
+		{
+			// ③ 两边都能解：选「汉字占比高」的那个；占比相同（都不含汉字）才用 UTF-8
+			double g = ChineseScore(gbk);
+			double u = ChineseScore(utf8);
+			pick = g > u + 1e-9 ? gbk : utf8;
+		}
+		// ④ 乱码纠正（领域词命中拍板；不像乱码时原样返回，见 TryRepairMojibake）
+		string fixedText;
+		if (TryRepairMojibake(raw, out fixedText) && !string.IsNullOrEmpty(fixedText)) return fixedText;
+		return pick;
+	}
+
+	// ==================================================================== 乱码纠正
+	//
+	// 现场：方案文件是 UTF-8 中文，却被按 GBK 解码，于是「消」变成「缫消」这类
+	// 「生僻字 + 常用字」交替的串；这些字本身都是有效汉字，③ 的占比打分拉不开差距，
+	// 于是提取条件解析不出来（条件名对不上 Xy6Zuhe.Names），整个方案算空。
+	//
+	// 纠正判据（判分之后再过一道，谁命中更多领域词就用谁）：
+	//   ① 先按 GBK 得 s（这就是 ③ 会看到的那份文本）；
+	//   ② 把 s 按 GBK 编码回字节，若这些字节能按 UTF-8 严格解开，就得到候选 u；
+	//      文件里直接存着「乱码的 UTF-8 形态」时再多套一层（s → u → u2），最多三层；
+	//   ③ 反向同样成立：原文确实是 GBK 时，编回去的字节不是合法 UTF-8（或占比明显更低），
+	//      于是原样保留 —— 正确 GBK（「同位=1」「绝对定位>=2」）一条都不改；
+	//   ④ 裁判 = 内置领域词表的命中次数；持平且原文确实是乱码时，才比常用字占比
+	//      （候选 >= 0.90 且原文 <= 0.34，即「候选像正常中文、原文像乱码」）。
+
+	/// <summary>
+	/// 乱码纠正用的领域词表：逍遥方案文本里高频、又不会在乱码里偶然凑出来的词。
+	/// 判据是「谁解出来的文本命中更多词就用谁」，所以这张表只求小而准。
+	/// </summary>
+	private static readonly string[] MojibakeWords =
+	{
+		"数据中心", "组合处理", "特别号",
+		"条件", "定位", "同位", "提取", "分组", "公式", "查询", "号码", "方向", "平码",
+		"消", "杀"
+	};
+
+	/// <summary>
+	/// 字节级乱码纠正：<paramref name="raw"/> 是方案文件里的原始字节。
+	/// 只有「确实是乱码、且纠正后领域词命中更多（或明显更像正常中文）」才返回 true。
+	/// 正确 GBK 文本（如「同位=1」）一定返回 false。
+	/// </summary>
+	/// <param name="fixedText">纠正后的文本；没纠正时为 null。</param>
+	public static bool TryRepairMojibake(byte[] raw, out string fixedText)
+	{
+		fixedText = null;
+		if (raw == null || raw.Length == 0) return false;
+		bool hasHigh = false;
+		for (int i = 0; i < raw.Length; i++)
+		{
+			if (raw[i] >= 0x80) { hasHigh = true; break; }
+		}
+		if (!hasHigh) return false;
+
+		// ① 先按 GBK 得 s。严格解不开时用宽松版，只是拿来参与比较/记录日志。
+		string s = TryDecode(raw, 936);
+		if (s == null) s = Gbk(raw);
+		if (string.IsNullOrEmpty(s)) return false;
+
+		// 闸门：s 不像乱码就别动。正确 GBK 中文（「同位=1」）常用字占比 1.0、也没有乱码标记字，
+		// 这里就退出了 —— 第 3 条「不能误伤」靠这道闸门 + ② 的 UTF-8 严格校验双保险。
+		string asUtf8 = TryDecodeUtf8(raw);
+		if (!LooksLikeMojibake(s) && (asUtf8 == null || !LooksLikeMojibake(asUtf8))) return false;
+
+		List<string> candidates = new List<string>();
+		// ② 把 s 按 GBK 编回字节再严格解 UTF-8（可递归：乱码本身又存成 UTF-8 的情况）
+		AddRepairChain(candidates, s);
+		// 原始字节的 UTF-8 解释也当一层种子（文件里存的就是乱码的 UTF-8 形态时，从它往回退）
+		if (asUtf8 != null && !string.Equals(asUtf8, s, StringComparison.Ordinal))
+			AddRepairChain(candidates, asUtf8);
+
+		// ④ 裁判：领域词命中次数；持平才比常用字占比
+		int baseHits = WordHits(s);
+		double baseScore = ChineseScore(s);
+		string best = null;
+		int bestHits = baseHits;
+		double bestScore = baseScore;
+		for (int i = 0; i < candidates.Count; i++)
+		{
+			string cand = candidates[i];
+			if (string.IsNullOrEmpty(cand) || string.Equals(cand, s, StringComparison.Ordinal)) continue;
+			int hits = WordHits(cand);
+			double score = ChineseScore(cand);
+			bool better;
+			if (hits > baseHits) better = true;
+			else if (hits == baseHits) better = score >= 0.90 && baseScore <= 0.34 && score > baseScore + 1e-9;
+			else better = false;
+			if (!better) continue;
+			if (best != null && (hits < bestHits || (hits == bestHits && score <= bestScore + 1e-9))) continue;
+			best = cand;
+			bestHits = hits;
+			bestScore = score;
+		}
+		if (best == null) return false;
+
+		fixedText = best;
+		if (XyEnvFlag.On("QFAPP_DIAG")) DiagMojibake(s, best, baseHits, bestHits);
+		return true;
+	}
+
+	/// <summary>
+	/// 字符串版乱码纠正（给「组合条件文本」这类已经解成 string、再回头发现解析不出条件的场景）。
+	/// 把 s 按 GBK 编回字节再严格解 UTF-8，最多三层；规则同 <see cref="TryRepairMojibake"/>。
+	/// 没有可纠正的结果返回 null。
+	/// </summary>
+	public static string RepairMojibakeText(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return null;
+		bool hasHigh = false;
+		for (int i = 0; i < s.Length; i++)
+		{
+			if (s[i] >= 0x80) { hasHigh = true; break; }
+		}
+		if (!hasHigh) return null;
+		if (!LooksLikeMojibake(s)) return null;
+
+		List<string> candidates = new List<string>();
+		AddRepairChain(candidates, s);
+		int baseHits = WordHits(s);
+		double baseScore = ChineseScore(s);
+		string best = null;
+		int bestHits = baseHits;
+		double bestScore = baseScore;
+		for (int i = 0; i < candidates.Count; i++)
+		{
+			string cand = candidates[i];
+			if (string.IsNullOrEmpty(cand) || string.Equals(cand, s, StringComparison.Ordinal)) continue;
+			int hits = WordHits(cand);
+			double score = ChineseScore(cand);
+			bool better = hits > baseHits
+				|| (hits == baseHits && score >= 0.90 && baseScore <= 0.34 && score > baseScore + 1e-9);
+			if (!better) continue;
+			if (best != null && (hits < bestHits || (hits == bestHits && score <= bestScore + 1e-9))) continue;
+			best = cand;
+			bestHits = hits;
+			bestScore = score;
+		}
+		if (best == null) return null;
+		if (XyEnvFlag.On("QFAPP_DIAG")) DiagMojibake(s, best, baseHits, bestHits);
+		return best;
+	}
+
+	/// <summary>沿「按 GBK 编回字节 → 严格解 UTF-8」走最多三层，把每层的文本都丢进候选表。</summary>
+	private static void AddRepairChain(List<string> candidates, string seed)
+	{
+		string cur = seed ?? "";
+		for (int level = 0; level < 3; level++)
+		{
+			byte[] back = GbkEncodeStrict(cur);
+			if (back == null || back.Length == 0) return;
+			string next = TryDecodeUtf8(back);
+			if (next == null || next.Length == 0 || string.Equals(next, cur, StringComparison.Ordinal)) return;
+			candidates.Add(next);
+			cur = next;
+		}
+	}
+
+	/// <summary>领域词命中次数（按出现次数算，「同位」出现两次算两次）。</summary>
+	public static int WordHits(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return 0;
+		int n = 0;
+		for (int w = 0; w < MojibakeWords.Length; w++)
+		{
+			string word = MojibakeWords[w];
+			if (word.Length == 0) continue;
+			int at = 0;
+			while (true)
+			{
+				at = s.IndexOf(word, at, StringComparison.Ordinal);
+				if (at < 0) break;
+				n++;
+				at += word.Length;
+			}
+		}
+		return n;
+	}
+
+	/// <summary>
+	/// 像不像乱码：
+	/// ① 含典型的乱码标记字（「锟」= UTF-8 替换字符被按 GBK 解出来的样子，还有「銆」「閿」…）；
+	/// ② 出现「生僻字 + 常用字」交替（「缫消」「浠氢」这种拼接感）；
+	/// ③ 非 ASCII 字符里常用字（GB2312 一级字）占比过低（正常方案文本是 1.0）。
+	/// </summary>
+	private static bool LooksLikeMojibake(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return false;
+		int nonAscii = 0, level1 = 0, alternate = 0;
+		int prevKind = 0;   // 1 = 生僻字, 2 = 一级常用字
+		int n = Math.Min(s.Length, 4096);
+		for (int i = 0; i < n; i++)
+		{
+			char ch = s[i];
+			if (ch < 0x80) { prevKind = 0; continue; }
+			if (IsMojibakeMark(ch)) return true;
+			nonAscii++;
+			bool common = IsLevel1Hanzi(ch);
+			if (common) level1++;
+			int kind = common ? 2 : 1;
+			if (prevKind != 0 && kind != prevKind) alternate++;
+			prevKind = kind;
+		}
+		if (nonAscii == 0) return false;
+		double ratio = (double)level1 / nonAscii;
+		if (ratio <= 0.70) return true;
+		// 占比够高但一直是「生僻 + 常用」交替（至少两处）也当乱码
+		return alternate >= 2 && nonAscii >= 4;
+	}
+
+	/// <summary>典型乱码里才会出现的字（UTF-8 的中文被按 GBK 解码后落在这些字上）。</summary>
+	private static bool IsMojibakeMark(char ch)
+	{
+		switch (ch)
+		{
+			case '锟':   // EF BF BD（UTF-8 替换字符）按 GBK 解 = 锟斤拷
+			case '銆':   // E3 80（全角标点的头两个字节）
+			case '閿':   // E9 97 …（「错」等字的 UTF-8 头）
+			case '鍚':   // E5 90（「同」的 UTF-8 头）
+			case '缁':   // E7 BB（「绝」的 UTF-8 头）
+			case '濆':   // E5 AF（「对」的 UTF-8 中段）
+			case '瀹':   // E5 AE（「定」的 UTF-8 中段）
+			case '鏁':   // E6 95（「数」的 UTF-8 头）
+			case '鎻':   // E6 8F（「提」的 UTF-8 头）
+			case '缂':   // E7 BC（「编」的 UTF-8 头）
+			case '锛':   // E3 80 9B（全角分号）
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/// <summary>严格 GBK 编码：出现编不出来的字就返回 null（说明不是 GBK 文本）。</summary>
+	private static byte[] GbkEncodeStrict(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return null;
+		try
+		{
+			EnsureGbk();
+			Encoding enc = Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback,
+				DecoderFallback.ReplacementFallback);
+			return enc.GetBytes(s);
+		}
+		catch (Exception)
+		{
+			return null;
+		}
+	}
+
+	/// <summary>QFAPP_DIAG=1 时的纠正日志：<c>[text] 纠正乱码: 鍚屼綅>=2 -> 同位>=2（命中 0→1）</c>。</summary>
+	private static void DiagMojibake(string from, string to, int fromHits, int toHits)
+	{
+		try
+		{
+			Console.Error.WriteLine("[text] 纠正乱码: " + Clip(from) + " -> " + Clip(to)
+				+ "（命中 " + fromHits + "→" + toHits + "）");
+		}
+		catch (Exception)
+		{
+		}
+	}
+
+	private static string Clip(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return "";
+		string t = s.Replace("\r", " ").Replace("\n", " ");
+		return t.Length <= 80 ? t : t.Substring(0, 80) + "…";
 	}
 
 	/// <summary>按代码页严格解码：有坏字节 / 替换字符就返回 null（不静默出错）。</summary>
@@ -1121,6 +1487,35 @@ internal static class XyFanStepExec
 	}
 
 	/// <summary>
+	/// 方案声明的公式属性类：按方案自己的步骤顺序，第一个显式的「设置公式属性」（窗口1 动作 23）
+	/// 或「设置文本公式属性」（动作 43）给定的类；方案没有显式声明返回 -1。
+	///
+	/// 只用于「这一步自己既没有设置块、也没有可继承的窗口设置」时的缺省类（见 Settings 最后兜底）。
+	/// 取第一个而不是最后一个：「加减公式属性」这类步骤写在方案末尾（例
+	/// 查询分公式分12肖排列模型的最后一步是「加减公式属性 1位」），取最后会把类算成 3+1=尾数类。
+	/// </summary>
+	public static int DeclaredClass(XyFanScheme scheme)
+	{
+		if (scheme == null || scheme.Flat == null) return -1;
+		foreach (XyFanStep s in scheme.Flat)
+		{
+			if (s == null || s.Window != 1) continue;
+			if (s.WorkType == 23)
+			{
+				if (XyFanText.ValidClass(s.WorkHelp1)) return s.WorkHelp1;
+			}
+			else if (s.WorkType == 43)
+			{
+				string name = "";
+				if (s.PosPathfile > 0 && s.PosPathfile < scheme.Strings.Count) name = (scheme.Strings[s.PosPathfile] ?? "").Trim();
+				int cls = XyClassValue.IndexOf(name);
+				if (XyFanText.ValidClass(cls)) return cls;
+			}
+		}
+		return -1;
+	}
+
+	/// <summary>
 	/// 步骤的窗口设置值。源码每个窗口的 ChuliFanganWindowN 都会：
 	///   xiazhuXySet = m_XySetValueDA1[m_iPosXySetValue];
 	///   xiazhuXySet.m_nfield[1] = 当前方向; xiazhuXySet.m_nfield[10] = 当前期次;
@@ -1166,10 +1561,27 @@ internal static class XyFanStepExec
 				}
 			}
 		}
+		// 方案还没跑到「设置窗口N的控件值」（动作1）时，走**源码的默认值**，不能拿方案里
+		// 后面那份设置块顶替：桌面每个窗口的「窗口设置」是一份运行状态（m_anXy1Third），
+		// 只有动作1 才会用 m_XySetValueDA1[m_iPosXySetValue] 覆盖它
+		// （FanganXy.cpp:2044-2058 设置状态；FanganXy.cpp:2065-2066 其它动作才把状态抄进
+		//  m_anXy1Second；初始值是 FanganXy.cpp:1505-1557 ChushihuaDuizanCaozuo 的默认值）。
+		// 例：查询分公式分12肖排列模型的第 3 步「幸运妹妹同位」排在设置#1（第 4 步）之前，
+		// 逍遥这步用的是默认值（属性=单特类[模49]、二项、连对10期、左0 右0、无附加数值），
+		// 命中 0 条公式；以前这里回落成设置#1（属性=肖位类[模12]、排除相同 1/15、带附加数值、
+		// 对错期数 3/1/12…），多命中 5 条、多上交 1 项，把「牛」抬高 1 次、12 肖排列整体错档。
+		if (z == null && run != null && step != null)
+		{
+			XyZhu def = DefaultWinSet(step.Window);
+			if (def != null)
+			{
+				z = def;
+				run.State.SetSource = "←方案还没载入窗口" + step.Window + "设置，用源码默认值";
+			}
+		}
 		if (z == null && run != null && run.Scheme != null && run.Scheme.SetValues.Count > 1)
 		{
-			// 最后兜底：方案里这步前后都没有同窗口的设置，只能沿用一份有效设置（会明确标出来）
-			// （桌面 ChuliFanganWindowN 取 m_XySetValueDA1[m_iPosXySetValue]，0 号是空表）
+			// 再兜底：该窗口在源码里没有默认值表（只有窗口1 有），只能沿用一份有效设置
 			for (int i = run.Scheme.SetValues.Count - 1; i >= 1; i--)
 			{
 				XyZhu s = run.Scheme.SetValues[i];
@@ -1186,6 +1598,32 @@ internal static class XyFanStepExec
 		if (z == null) z = new XyZhu();
 		z.F[1] = run.State.Dir;
 		z.F[10] = run.State.Pos;
+		return z;
+	}
+
+	/// <summary>
+	/// 窗口设置的**源码初始值**：FanganXy.cpp:1469 ChushihuaDuizanCaozuo（1505-1557）——
+	/// 方案开算前把每个窗口的「窗口设置」状态清零再填默认值；只有「设置窗口N的控件值」
+	/// （动作1）会用 .fan 里的设置块覆盖它。所以方案里第一个动作1 之前的步骤读到的就是这套。
+	/// 目前只移植窗口1（其它窗口的默认值在源码里另有一段，用到时再补）。
+	/// </summary>
+	public static XyZhu DefaultWinSet(int window)
+	{
+		if (window != 1) return null;
+		XyZhu z = XyFanText.Empty();
+		z.F[1] = 6;                       // 计算方向（每期开始时按方案当前方向重写）
+		z.F[5] = 10;                      // 排除相同公式的期数
+		z.F[6] = 1;                       // 公式项数 - 1（源码 [6]=1 → 2 项）
+		z.F[12] = 10;                     // 历史分析期数
+		z.F[20] = 1000;                   // 需要找到的公式条数（[34] 为 0 时不生效）
+		z.F[21] = 0; z.F[22] = 1;         // 各级对错模式：奇数位 0、偶数位 1
+		z.F[23] = 0; z.F[24] = 1;
+		z.F[25] = 0; z.F[26] = 1;
+		z.F[27] = 0; z.F[28] = 1;
+		z.F[29] = 0; z.F[30] = 1;
+		z.F[31] = 0; z.F[32] = 1;
+		for (int i = 0; i < 12; i++) z.F[41 + i] = 10;   // 各级对错期数
+		// 其余（[0] 球序、[2] 级别、[3] 属性=单特类、[4] 排除相同、[33] 右界、[53] 左界…）保持 0
 		return z;
 	}
 
@@ -1737,28 +2175,53 @@ internal static class XyFanStepExec
 					if ((int)pz.F[XyZhu.FieldPos] < 0) pz.F[XyZhu.FieldPos] = run.State.Pos;
 					if (XyFanText.ValidClass(qcls)) pz.F[XyZhu.FieldType] = qcls;
 					if (i == 0) run.Notes.Add("查询直送数据中心：" + periods.Count + " 条，qcls=" + qcls);
-					// 每期用「批量」口径补一份“各属性值出现次数”（桌面就是这样把带次数的结果送数据中心）
+					// 次数数组优先用**本次查询自己算出来的 〖N次〗统计**（ParseAll 解析结果）。
+					// 源码直送数据中心送的就是本步的 anTongjiData（CalXy1DataNew 37353 对每个合格
+					// 公式 nResult 累加），不是另跑一遍批量。这里原来无条件用「批量」重算覆盖，
+					// 而批量是另一条口径（球序/公式类/期次都可能不同），次数数组整张错位：
+					// 49码排列模型 实测名次表 49 档只有 1 档相同。批量只作兜底（解析不出次数时才用）。
+					bool pzEmpty = true;
 					try
 					{
-						int pzp = (int)pz.F[XyZhu.FieldPos];
-						XyFuncContext cb = new XyFuncContext();
-						cb.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
-						int qoff = 0;
-						try { int.TryParse(Environment.GetEnvironmentVariable("QF_QOFF"), out qoff); } catch { }
-						cb.EndIndex = Math.Min(Math.Max(0, pzp + qoff), Math.Max(0, cb.Rows.Count - 1));
-						cb.Dir = XyW2Engine.NormDir(run.State.Dir);
-						cb.ClassIdx = qcls;
-						cb.Terms = 1;
-						cb.Input = fonly;
-						cb.SizeOrder = true;
-						string bt = XyFuncRegistry.Run("批量", cb);
-						XyZhu bz = string.IsNullOrEmpty(bt) ? null : XyFanText.Parse(bt, -1, year);
-						if (bz != null && bz.F[XyZhu.FieldType] >= 0)
+						int modpz = XyClassValue.ModOf((int)pz.F[XyZhu.FieldType]);
+						if (modpz <= 0) modpz = 49;
+						for (int vv = 1; vv <= modpz && vv < pz.F.Length; vv++)
 						{
-							bz.F[XyZhu.FieldDir] = run.State.Dir;
-							bz.F[XyZhu.FieldPos] = pzp;
-							if (qcls >= 0 && qcls < 23) bz.F[XyZhu.FieldType] = qcls;
-							pz = bz;
+							if (pz.F[vv] != 0) { pzEmpty = false; break; }
+						}
+					}
+					catch { pzEmpty = true; }
+					try
+					{
+						if (pzEmpty)
+						{
+							int pzp = (int)pz.F[XyZhu.FieldPos];
+							XyFuncContext cb = new XyFuncContext();
+							cb.Rows = run.Rows != null ? run.Rows : new List<XyVerify.Row>();
+							int qoff = 0;
+							try { int.TryParse(Environment.GetEnvironmentVariable("QF_QOFF"), out qoff); } catch { }
+							cb.EndIndex = Math.Min(Math.Max(0, pzp + qoff), Math.Max(0, cb.Rows.Count - 1));
+							cb.Dir = XyW2Engine.NormDir(run.State.Dir);
+							cb.ClassIdx = qcls;
+							cb.Terms = 1;
+							cb.Input = fonly;
+							// 球序必须跟本次查询步骤的设置一致（落球序查询不能按升球序补次数）
+							try
+							{
+								XyZhu svb = Settings(run, step);
+								cb.SizeOrder = svb != null && svb.F[0] != 0;
+							}
+							catch { cb.SizeOrder = true; }
+							string bt = XyFuncRegistry.Run("批量", cb);
+							XyZhu bz = string.IsNullOrEmpty(bt) ? null : XyFanText.Parse(bt, -1, year);
+							if (bz != null && bz.F[XyZhu.FieldType] >= 0)
+							{
+								bz.F[XyZhu.FieldDir] = run.State.Dir;
+								bz.F[XyZhu.FieldPos] = pzp;
+								if (qcls >= 0 && qcls < 23) bz.F[XyZhu.FieldType] = qcls;
+								pz = bz;
+								run.Notes.Add("查询直送数据中心：本次统计为空，改用「批量」口径补次数");
+							}
 						}
 					}
 					catch
@@ -2698,6 +3161,29 @@ internal static class XyFanStepExec
 		XyZhu sv = Settings(run, step);
 		XyFuncContext c = MakeCtx(run, step, sv, "", Tokens1(run, step, cond));
 		W1Kit.XinyunTongwei xy = W1Kit.CalcXinyunTongwei(c, meimei);
+		// QFAPP_DIAG=1：把这一步的「输入（查询参数池+窗口1设置）/ 条件 / 输出（命中条数）」
+		// 打一行，历史和逍遥逐步对照用（0 条那种最容易在这一行看出来是哪半边不同）。
+		try
+		{
+			if (XyEnvFlag.On("QFAPP_DIAG"))
+			{
+				System.Console.Error.WriteLine("[xinyun-step] " + Desc(step)
+					+ " 动作=" + step.WorkType + " 条件=\"" + (cond ?? "") + "\""
+					+ " 设置源=" + (run.State == null ? "" : run.State.SetSource)
+					+ " 属性=" + (int)sv.F[3] + "([" + XyClassValue.NameOf((int)sv.F[3]) + "])"
+					+ " 级别=" + (int)sv.F[2] + " 项数=" + ((int)sv.F[6] + 1)
+					+ " 左界=" + (int)sv.F[53] + " 右界=" + (int)sv.F[33]
+					+ " 排除相同=" + (int)sv.F[4] + "/" + (int)sv.F[5]
+					+ " 期数=" + c.Terms + " 对错期数[41..43]="
+					+ (int)sv.F[41] + "," + (int)sv.F[42] + "," + (int)sv.F[43]
+					+ " 期次=" + (int)sv.F[10]
+					+ " 命中公式=" + (xy == null ? -1 : xy.Valid)
+					+ " pos=" + (xy == null ? -1 : xy.Pos) + " 模=" + (xy == null ? -1 : xy.Mod));
+			}
+		}
+		catch
+		{
+		}
 		if (xy == null)
 		{
 			run.Gaps.Add(Desc(step) + "：幸运同位算不出来（开奖数据不足 3 期，或基准期之前没有足够的对错期数）");
@@ -4324,8 +4810,25 @@ internal static class XyFanStepExec
 		}
 		else
 		{
-			// 源码这里 nRet 仍是 1（步骤不算失败），只是没有筛出东西
-			run.Notes.Add(Desc(step) + "：组合条件「" + Xy6Zuhe.Text(tj) + "」在数据中心 " + recs.Count + " 期里没有筛出取值");
+			// 源码这里 nRet 仍是 1（步骤不算失败），只是没有筛出东西。
+			// 但「筛不出」有两种完全不同的原因，原来一句话都报成「数据中心 N 期里没有筛出取值」，
+			// 看起来就像「期数不够」。这里把最常见的一种点出来：数据中心最近一期那一行
+			// 的取值次数全是 0 —— 那是「送数据中心」的上一步（查询/批量）本身没命中公式，
+			// 跟数据中心里存了几期无关（源码 TiquXyZuheJueduiDingwei 55780 先判
+			// 「次数不全一样」，次数全 0 一律不成立）。
+			string why = "";
+			Xy6Rec tail = recs[recs.Count - 1];
+			bool allZero = true;
+			for (int v = 1; v <= tail.Mod && v < tail.Count.Length; v++)
+			{
+				if (tail.Count[v] != 0) { allZero = false; break; }
+			}
+			if (allZero)
+			{
+				why = "（数据中心最近一期那一行的次数全是 0：送数据中心那一步没有命中公式，不是期数不够）";
+			}
+			run.Notes.Add(Desc(step) + "：组合条件「" + Xy6Zuhe.Text(tj) + "」在数据中心 " + recs.Count
+				+ " 期里没有筛出取值" + why);
 			return true;
 		}
 

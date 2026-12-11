@@ -445,10 +445,13 @@ public class AiPage : ContentPage
 		root.Children.Add(card);
 
 		// 「模型」入口放在最上面一行（原来折叠在设置里，收起后找不到）：
-		// 左边显眼的蓝色「📦 模型」，右边是设置开关。
-		Grid modelRow = new Grid { ColumnSpacing = 8 };
+		// 左边显眼的蓝色「📦 模型」，右边是设置开关；
+		// 第二行整行一条「📥 AI 抓数据」——只填「类型 + 网址 + 要抓什么」，其余交给 AI。
+		Grid modelRow = new Grid { ColumnSpacing = 8, RowSpacing = 6 };
 		modelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		modelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		modelRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		modelRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		Button models = Btn("📦 模型", true, delegate
 		{
 			RunSafe(() => Navigation.PushModalAsync(Modal(new ModelPage())), "打开模型页");
@@ -457,9 +460,25 @@ public class AiPage : ContentPage
 		models.HeightRequest = 30;
 		models.FontSize = 12;
 		models.VerticalOptions = LayoutOptions.Center;
+		Button grabData = new Button
+		{
+			Text = "📥 AI 抓数据",
+			FontSize = 12,
+			HeightRequest = 30,
+			CornerRadius = 9,
+			BackgroundColor = Color.FromArgb("#EAF1FF"),
+			TextColor = Color.FromArgb("#1B3A8B"),
+			VerticalOptions = LayoutOptions.Center
+		};
+		grabData.Clicked += delegate
+		{
+			RunSafe(() => Navigation.PushModalAsync(Modal(new AiGrabPage())), "打开 AI 抓数据");
+		};
 		toggle.VerticalOptions = LayoutOptions.Center;
 		modelRow.Add(models, 0, 0);
 		modelRow.Add(toggle, 1, 0);
+		modelRow.Add(grabData, 0, 1);
+		Grid.SetColumnSpan(grabData, 2);
 		// 插在标题正下方（不写死索引：上面多了工具条，索引会变）
 		root.Children.Insert(root.Children.IndexOf(titleLabel) + 1, modelRow);
 

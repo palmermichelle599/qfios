@@ -73,7 +73,12 @@ public static class XyAttrFile
 			StringBuilder log = new StringBuilder();
 			bool installed = false;
 			installed |= InstallOne(AttrFileName, AttrAssetName, AttrRecordSize, log);
-			installed |= InstallOne(ParamFileName, ParamAssetName, ParamRecordSize, log);
+			// 自定参数.ca5 不再「落地」：源码的参数空间 g_nXyCanshuTotal = 81 + 该文件条数×7
+			// （BaseData.cpp 59788/59848），文件不存在就是 81。包内置的 108 条只是界面参数库
+			// （内置 参数.json 同名同内容，XyAttr 会自动回退过去），把它写进用户的 XY 会凭空
+			// 把参数空间撑到 837，.fan 参数表里 >=81 的勾选就变成有效参数，与电脑端不一致
+			// （49码排列模型/杀一尾 实测：电脑端 81 参数 → 1157/91，我们 837 → 10000/31779）。
+			// 用户自己导入的 自定参数.ca5 仍然照读，条数按文件真实记录数算（见 MxyEngine.CanshuMax）。
 			string info = log.ToString();
 			if (info.Length > 0) LastInstallInfo = info;
 			if (installed)

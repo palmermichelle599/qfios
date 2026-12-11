@@ -42,20 +42,24 @@ public static class MxyEngine
         return all[YearRank(year) - 1];
     }
 
-    // 五行源码表（Dth742 BaseData.cpp 的 BYTE600 newByte600[9]，木1 水2 火3 土4 金5）
-    // 索引 = 甲子偏移 + 号码，甲子偏移 = (64 - year) % 60；取值再 %5 得到 App 的 0..4
+    // 五行源码表 = Dth742 BaseData.cpp:17547 的 acWuhang[120]，**原样照抄、取值 0..4**
+    // （源码 GetXyElementData 17832：usResult = acWuhang[nSxPos60 + usValue]，没有再 +1）。
+    // 0=金 1=木 2=水 3=火 4=土（对应 206 值名表 木1 水2 火3 土4 金5 的 5 → 0）。
+    // 以前把 0 写成 5（当 1..5 用），凡是含五行项的公式和值都偏 +5：
+    // 7码排列模型实测命中 27 条 vs 电脑端 23 条、名次表 06/18/19 错位。
+    // 索引 = 甲子偏移 + 号码，甲子偏移 = (64 - year) % 60。
     private static readonly int[] WxSource =
     {
-        5, 5, 2, 2, 1, 1, 3, 3, 4, 4, 2, 2,
-        1, 1, 5, 5, 4, 4, 2, 2, 3, 3, 5, 5,
-        4, 4, 1, 1, 3, 3, 5, 5, 2, 2, 1, 1,
-        3, 3, 4, 4, 2, 2, 1, 1, 5, 5, 4, 4,
-        2, 2, 3, 3, 5, 5, 4, 4, 1, 1, 3, 3,
-        5, 5, 2, 2, 1, 1, 3, 3, 4, 4, 2, 2,
-        1, 1, 5, 5, 4, 4, 2, 2, 3, 3, 5, 5,
-        4, 4, 1, 1, 3, 3, 5, 5, 2, 2, 1, 1,
-        3, 3, 4, 4, 2, 2, 1, 1, 5, 5, 4, 4,
-        2, 2, 3, 3, 5, 5, 4, 4, 1, 1, 3, 3,
+        0, 0, 2, 2, 1, 1, 3, 3, 4, 4, 2, 2,
+        1, 1, 0, 0, 4, 4, 2, 2, 3, 3, 0, 0,
+        4, 4, 1, 1, 3, 3, 0, 0, 2, 2, 1, 1,
+        3, 3, 4, 4, 2, 2, 1, 1, 0, 0, 4, 4,
+        2, 2, 3, 3, 0, 0, 4, 4, 1, 1, 3, 3,
+        0, 0, 2, 2, 1, 1, 3, 3, 4, 4, 2, 2,
+        1, 1, 0, 0, 4, 4, 2, 2, 3, 3, 0, 0,
+        4, 4, 1, 1, 3, 3, 0, 0, 2, 2, 1, 1,
+        3, 3, 4, 4, 2, 2, 1, 1, 0, 0, 4, 4,
+        2, 2, 3, 3, 0, 0, 4, 4, 1, 1, 3, 3,
     };
 
     /// <summary>五行值 → 名称：0金 1木 2水 3火 4土（2026 马年实盘五组数据确认）</summary>
@@ -361,13 +365,23 @@ public static class MxyEngine
     /// <summary>号码的 2020 鼠年实际生肖序号（鼠=1…猪=12），用于干支类按 12 帧旋转。</summary>
     private static int ZodiacNumber2020(int n) => ((1 - n) % 12 + 12) % 12 + 1;
 
-    /// <summary>五行类的原始值：1木 2水 3火 4土 5金（源码 newByte600[9]，甲子偏移 + 号码）。</summary>
+    /// <summary>
+    /// 五行**参数值**（0..4）= 源码 acWuhang[甲子偏移 + 号码] 原值：0金 1木 2水 3火 4土。
+    /// 公式项 58..64（一五行..六五行/特五行）参与加减运算时用的就是它。
+    /// </summary>
     public static int WuXingValue(int n, int year)
     {
         if (n < 0 || n > 49) return 0;
         int off = ((64 - year) % 60 + 60) % 60;
         if (off + n >= WxSource.Length) return 0;
         return WxSource[off + n];
+    }
+
+    /// <summary>号码 → 五行属性值（命中判定用，1..5）：acWuhang 的 0 补成 5（金）。</summary>
+    public static int WuXingTargetValue(int n, int year)
+    {
+        int w = WuXingValue(n, year);
+        return w == 0 ? 5 : w;
     }
 
     private static readonly Dictionary<int, int[][]> YearFrameCache = new Dictionary<int, int[][]>();
@@ -384,7 +398,7 @@ public static class MxyEngine
         if (d.Flag == 2)
         {
             int[] t = new int[50];
-            for (int n = 1; n <= 49; n++) t[n] = WuXingValue(n, year);
+            for (int n = 1; n <= 49; n++) t[n] = WuXingTargetValue(n, year);
             return t;
         }
         int[] fixedTable = new int[50];
@@ -488,7 +502,9 @@ public static class MxyEngine
         }
         else if (d.Flag == 2)
         {
-            v = WuXingValue(ball, year);
+            // 号码→属性值（命中判定用）是 1..5，acWuhang 的 0 要补成 5（金）；
+            // 公式项 58..64 参与加减时用的是不补的 0..4 —— 见 WuXingValue / WuXingTargetValue。
+            v = WuXingTargetValue(ball, year);
         }
         else
         {
@@ -657,9 +673,71 @@ public static class MxyEngine
     // 206 项「属性值名」是另一套编号，见 AttrNames / Names206（源码 59557 m_NameSxValueDA1Xy）。
     public static readonly string[] Names;
     private static readonly Dictionary<string, int> Index;
-    /// <summary>参数空间上限（0 = 用 Names.Length）。见静态构造里 g_nXyCanshuTotal 的说明。</summary>
+    /// <summary>参数空间上限覆盖（0 = 按 XY\自定参数.ca5 实时算）。见 CanshuMax。</summary>
     public static int CanshuLimit = 0;
-    public static int CanshuMax { get { return (CanshuLimit > 0 && CanshuLimit <= Names.Length) ? CanshuLimit : Names.Length; } }
+    /// <summary>
+    /// 参数空间上限 = 源码 g_nXyCanshuTotal（BaseData.cpp 59788/59848）：
+    /// <c>81 + 自定参数条数 × 7</c>，条数取 <c>XY\自定参数.ca5</c>（没有该文件 = 0 条 → 81）。
+    /// 必须按**用户数据目录里真实装的那份**算：包内置的 108 条参数只是界面参数库，
+    /// 不能凭空把空间撑到 837 —— 否则 .fan 参数表里 &gt;=81 的勾选会被当成有效参数参与组合，
+    /// 而电脑端（XY 里没有自定参数时）会把这些勾选全部丢弃：
+    /// 49码排列模型 实测电脑端 43 参数/1157 条，我们 127 参数/10000 条撞上限；
+    /// 杀一尾 电脑端 39 参数/91 条，我们 53 参数/31779 条。
+    /// 可用 QFAPP_CANSHU_LIMIT 覆盖（排障/对拍用）。
+    /// </summary>
+    public static int CanshuMax
+    {
+        get
+        {
+            if (CanshuLimit > 0 && CanshuLimit <= Names.Length) return CanshuLimit;
+            int lim = InstalledCanshuTotal();
+            if (lim < 81) lim = 81;
+            if (lim > Names.Length) lim = Names.Length;
+            return lim;
+        }
+    }
+
+    private static int _limCache = -1;
+    private static string _limKey = "";
+
+    /// <summary>按 XY\自定参数.ca5 的真实条数算 g_nXyCanshuTotal（文件变了就重算）。</summary>
+    public static int InstalledCanshuTotal()
+    {
+        string ca5 = "";
+        try { ca5 = System.IO.Path.Combine(XyDirs.Root ?? "", "自定参数.ca5"); } catch { }
+        string key = ca5;
+        try
+        {
+            if (System.IO.File.Exists(ca5))
+            {
+                System.IO.FileInfo fi = new System.IO.FileInfo(ca5);
+                key += "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
+            }
+            else key += "|none";
+        }
+        catch { }
+        if (_limCache >= 0 && key == _limKey) return _limCache;
+        int n = 0;
+        try
+        {
+            if (System.IO.File.Exists(ca5))
+            {
+                byte[] all = System.IO.File.ReadAllBytes(ca5);
+                for (int off = 0; off + 720 <= all.Length; off += 720)
+                {
+                    int mo = BitConverter.ToInt32(all, off);
+                    if (mo > 1 && mo < 50) n++;
+                }
+            }
+        }
+        catch
+        {
+            n = 0;
+        }
+        _limCache = 81 + n * 7;
+        _limKey = key;
+        return _limCache;
+    }
     // 扩展属性：对应 PartitionData 的分组下标与位置下标
     private static readonly List<int> ExtPart = new List<int>();
     private static readonly List<int> ExtPos = new List<int>();
@@ -723,36 +801,10 @@ public static class MxyEngine
         string limText = Environment.GetEnvironmentVariable("QFAPP_CANSHU_LIMIT");
         if (!string.IsNullOrEmpty(limText) && int.TryParse(limText, out lim0) && lim0 >= 81 && lim0 <= Names.Length)
             CanshuLimit = lim0;
-        // 实测（杀肖1杀最低 40 方案 / 120 期）：全量 837 → 10.8%；上限 326 → 5.8%；上限 81 → 4.2%。
-        // 说明电脑端这些方案实际用的是全量参数空间，裁剪只会更差，所以默认不启用。
-        // 需要按电脑端 81 / 326 对照时，用 QFAPP_CANSHU_LIMIT 临时指定。
-        if (false)
-        {
-            try
-            {
-                string ca5 = System.IO.Path.Combine(XyDirs.Root ?? "", "自定参数.ca5");
-                if (System.IO.File.Exists(ca5))
-                {
-                    byte[] all = System.IO.File.ReadAllBytes(ca5);
-                    int n = 0;
-                    for (int off = 0; off + 720 <= all.Length; off += 720)
-                    {
-                        int mo = BitConverter.ToInt32(all, off);
-                        if (mo > 1 && mo < 50) n++;
-                    }
-                    CanshuLimit = 81 + n * 7;
-                }
-                else
-                {
-                    CanshuLimit = 81;
-                }
-            }
-            catch
-            {
-                // 读不到按电脑端「没有自定参数」处理
-                CanshuLimit = 81;
-            }
-        }
+        // 参数空间上限不再默认取「全量 Names.Length」，而是按源码 g_nXyCanshuTotal 实时算
+        // （81 + XY\自定参数.ca5 的真实条数×7，没有文件 = 81）：见 CanshuMax / InstalledCanshuTotal。
+        // 以前默认 837，.fan 参数表里 >=81 的勾选全部参与组合，公式集合比电脑端大得多
+        // （49码排列模型 10000 撞上限 vs 电脑端 1157；杀一尾 31779 vs 91）。
         Index = new Dictionary<string, int>(Names.Length);
         for (int i = 0; i < Names.Length; i++)
         {
@@ -835,8 +887,14 @@ public static class MxyEngine
     /// <summary>界面配色用：0=红 1=蓝 2=绿（HomePage/BallHistoryPage 的 switch 依赖这个 0 基值）。</summary>
     public static int Wave(int n) => Red.Contains(n) ? 0 : (Blue.Contains(n) ? 1 : 2);
 
-    /// <summary>原版波色值：红=3、蓝=1、绿=2（源码 newByte600[10]，BaseData.cpp:1446）。</summary>
-    public static int WaveValue(int n) => Red.Contains(n) ? 3 : (Blue.Contains(n) ? 1 : 2);
+    /// <summary>
+    /// 公式用的波色属性值：红=0、蓝=1、绿=2（源码 BaseData.cpp:17561 <c>acBoshe[50]</c>，
+    /// 属性值在 17817 用 <c>acBoshe[usValue]</c> 填 usResult，红波就是 0）。
+    /// 38016 原来的 3/1/2 是 newByte600[10] 那张**显示/连续波色**表（BaseData.cpp:1446
+    /// m_LhcGuide2[LOldBo]，switch 里 3=红），拿它填公式属性值会让所有含红波的公式整体偏 +3，
+    /// 连带把查询次数、数据中心名次全部算错（2026-345 12肖排列模型实测）。
+    /// </summary>
+    public static int WaveValue(int n) => Wave(n);
 
     /// <summary>五行（0..4），按年份取表。2022 时得到 01/08/09/22… = 0，与实测一致。</summary>
     public static int WuXing(int n, int year) => WuXingTable(year)[n];

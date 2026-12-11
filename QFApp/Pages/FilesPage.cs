@@ -25,6 +25,22 @@ public class FilesPage : ContentPage
 	private readonly Label _crumb = new Label { FontSize = 12, TextColor = Color.FromArgb("#2F6BFF"), VerticalOptions = LayoutOptions.Center };
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 0 };
 	private string _rel = "";
+	// ---------------- 分页 / 后台枚举（2026-12-11）----------------
+	// 和方案列表同一套：目录枚举丢后台线程，列表只渲染前 200 项，
+	// 底部「已显示 200 / 共 N · 读取 X ms（缓存命中）」+「加载更多」。
+	private const int FileListPageSize = 200;
+	private readonly Label _foot = new Label { FontSize = 11, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly VerticalStackLayout _footer = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(14, 8) };
+	private Grid _footButtons;
+	private Button _moreBtn;
+	private Button _allBtn;
+	private int _refreshSeq;
+	private int _pumpSeq;
+	private DirSnapshot _snap;
+	private List<DirEntry> _files = new List<DirEntry>();
+	private int _shown;
+	private bool _busyAll;
+	private string _timing = "";
 
 	/// <summary>选择模式：给「导入」按钮当文件选择器用，点文件就返回路径（不跳方案页）。</summary>
 	private readonly bool _picking;
@@ -99,7 +115,7 @@ public class FilesPage : ContentPage
 		{
 			int n = XyDirs.FixExtensions();
 			_ = DisplayAlert("修复后缀", n > 0 ? ("已给 " + n + " 个无后缀文件补上 .txt") : "没有发现无后缀文件（都已带后缀）", "好");
-			Refresh();
+			RefreshForce();
 		};
 		top.Add(fixExt, 5, 0);
 		Button filza = new Button { Text = "Filza", FontSize = 12, WidthRequest = 52, HeightRequest = 36, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF4FF"), TextColor = Color.FromArgb("#1E4FD8"), CornerRadius = 8 };
@@ -135,6 +151,7 @@ public class FilesPage : ContentPage
 			Padding = new Thickness(0, 0, 0, 32)
 		};
 		root.Add(listScroll, 0, 2);
+		BuildFooter();
 		Content = root;
 	}
 
@@ -188,8 +205,6 @@ public class FilesPage : ContentPage
 		{
 		}
 		Refresh();
-		if (_list.Children.Count == 0)
-			_list.Children.Add(new Label { Text = "（这个目录是空的）", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
 	}
 
 	private async System.Threading.Tasks.Task NewFolderAsync()
@@ -201,7 +216,7 @@ public class FilesPage : ContentPage
 			string baseDir = BaseDir;
 			string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
 			Directory.CreateDirectory(System.IO.Path.Combine(dir, name.Trim()));
-			Refresh();
+			RefreshForce();
 		}
 		catch (Exception ex)
 		{
@@ -212,81 +227,138 @@ public class FilesPage : ContentPage
 	private async System.Threading.Tasks.Task ImportAsync()
 	{
 		string msg = await XyDirs.ImportFanAsync();
-		Refresh();
+		RefreshForce();
 		await DisplayAlert("导入方案", msg, "好");
 	}
 
 	private async System.Threading.Tasks.Task RefreshAsync()
 	{
-		await System.Threading.Tasks.Task.Yield();
-		Refresh();
-	}
-
-	private string BaseDir
-	{
-		get
-		{
-			try
-			{
-				XyDirs.Ensure();
-				return XyDirs.Root;
-			}
-			catch
-			{
-				return "";
-			}
-		}
-	}
-
-	private void GoUp()
-	{
-		if (string.IsNullOrEmpty(_rel)) return;
-		int i = _rel.LastIndexOf(System.IO.Path.DirectorySeparatorChar);
-		_rel = i > 0 ? _rel.Substring(0, i) : "";
-		Refresh();
+		await RefreshCoreAsync(true);
 	}
 
 	private void Refresh()
 	{
-		_list.Children.Clear();
-		string baseDir = BaseDir;
-		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
+		_ = RefreshCoreAsync(false);
+	}
 
+	/// <summary>有增删改（新建目录/导入/修后缀）后不走缓存，强制重新读盘。</summary>
+	private void RefreshForce()
+	{
+		_ = RefreshCoreAsync(true);
+	}
+
+	/// <summary>
+	/// 列表主流程（异步）：后台枚举目录 → 回主线程只渲染前 200 项。
+	/// 和方案列表共用 DirIndex 缓存（目录 + mtime），再进同一目录不重复读盘。
+	/// </summary>
+	private async System.Threading.Tasks.Task RefreshCoreAsync(bool forceRefresh)
+	{
+		int seq = ++_refreshSeq;
+		_pumpSeq++;
+		_busyAll = false;
+		_snap = null;
+		_files = new List<DirEntry>();
+		_shown = 0;
+		_timing = "";
+		_list.Children.Clear();
+
+		// 根目录直接取 XyDirs.Root（不要在 UI 线程调 Ensure：首次运行它会拷方案、递归数 .fan）
+		string baseDir = "";
+		try { baseDir = XyDirs.Root; } catch { }
+		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
 		_crumb.Text = "XY" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
 
-		if (!Directory.Exists(dir))
-		{
-			_list.Children.Add(new Label { Text = "目录不存在。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
-			return;
-		}
+		_foot.Text = "正在读取目录…（可先滚动，界面不会假死）";
+		SetFootButtons(false, false);
+		_list.Children.Add(_footer);
 
-		string[] dirs;
-		string[] files;
+		DirSnapshot snap = null;
+		bool missing = false;
+		string err = "";
 		try
 		{
-			dirs = Directory.GetDirectories(dir);
-			files = Directory.GetFiles(dir);
+			snap = await System.Threading.Tasks.Task.Run(delegate
+			{
+				XyDirs.Ensure();
+				if (!Directory.Exists(dir))
+				{
+					missing = true;
+					return null;
+				}
+				return DirIndex.Get(dir, "*", forceRefresh);
+			});
 		}
 		catch (Exception ex)
 		{
-			_list.Children.Add(new Label { Text = "读取失败：" + ex.Message, FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+			err = ex.Message;
+		}
+		if (seq != _refreshSeq) return;   // 期间又切了目录/刷新：这次结果作废
+
+		Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(delegate
+		{
+			if (seq != _refreshSeq) return;
+			_list.Children.Clear();
+			if (snap == null)
+			{
+				_list.Children.Add(new Label
+				{
+					Text = missing ? "目录不存在。" : ("读取失败：" + err),
+					FontSize = 12,
+					TextColor = SubColor,
+					Margin = new Thickness(16)
+				});
+				return;
+			}
+			_snap = snap;
+			_timing = snap.FromCache ? "缓存命中" : ("读取 " + snap.EnumerateMs + " ms");
+			_files = new List<DirEntry>(snap.Files ?? Array.Empty<DirEntry>());
+			_shown = Math.Min(FileListPageSize, _files.Count);
+			RenderList();
+		});
+	}
+
+	private void RenderList()
+	{
+		_list.Children.Clear();
+		if (_snap == null)
+		{
+			_list.Children.Add(_footer);
 			return;
 		}
-
-		Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
-		Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-
-		foreach (string d in dirs)
+		RenderDirRows();
+		RenderFileRows(0, _shown);
+		if (_snap.DirCount == 0 && _snap.FileCount == 0)
 		{
-			string name = System.IO.Path.GetFileName(d);
+			_list.Children.Add(new Label { Text = "这个目录是空的。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+		}
+		UpdateFooter();
+		_list.Children.Add(_footer);
+	}
+
+	private void RenderDirRows()
+	{
+		if (_snap == null || _snap.Dirs == null) return;
+		for (int i = 0; i < _snap.Dirs.Length; i++)
+		{
+			DirEntry d = _snap.Dirs[i];
+			if (d == null) continue;
+			string name = d.Name;
 			string rel = string.IsNullOrEmpty(_rel) ? name : System.IO.Path.Combine(_rel, name);
 			_list.Children.Add(Row("📁", name, "", delegate { _rel = rel; Refresh(); }));
 		}
-		foreach (string f in files)
+	}
+
+	private void RenderFileRows(int from, int to)
+	{
+		if (_snap == null) return;
+		if (from < 0) from = 0;
+		if (to > _files.Count) to = _files.Count;
+		for (int i = from; i < to; i++)
 		{
-			FileInfo fi = new FileInfo(f);
-			string size = fi.Length >= 1024 ? (fi.Length / 1024.0).ToString("0.0") + " KB" : fi.Length + " B";
-			string file = f;
+			DirEntry entry = _files[i];
+			if (entry == null) continue;
+			string file = entry.Path;
+			string size = DirIndex.FormatSize(entry.Size);
 			Action tap = null;
 			if (_picking)
 			{
@@ -315,13 +387,158 @@ public class FilesPage : ContentPage
 						+ "\n\n这类文件请在 Filza 里编辑（点顶部「Filza」会复制本目录并打开）。", "好");
 				};
 			}
-			_list.Children.Add(Row("📄", System.IO.Path.GetFileName(f), size, tap));
+			_list.Children.Add(Row("📄", System.IO.Path.GetFileName(file), size, tap));
 		}
+	}
 
-		if (dirs.Length == 0 && files.Length == 0)
+	/// <summary>给状态行用的数字（35,769 这种带千分位，肉眼好读）。</summary>
+	private static string NumText(int n)
+	{
+		return n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+	}
+
+	private void UpdateFooter()
+	{
+		int total = _snap == null ? 0 : _snap.FileCount;
+		if (_busyAll)
 		{
-			_list.Children.Add(new Label { Text = "这个目录是空的。", FontSize = 12, TextColor = SubColor, Margin = new Thickness(16) });
+			_foot.Text = "正在加载 " + NumText(_shown) + " / " + NumText(_files.Count) + "…（可继续滚动）";
 		}
+		else
+		{
+			_foot.Text = "已显示 " + NumText(_shown) + " / 共 " + NumText(total) + (_timing.Length > 0 ? " · " + _timing : "");
+		}
+		bool more = _shown < _files.Count;
+		SetFootButtons(more && !_busyAll, more && !_busyAll);
+		if (_moreBtn != null) _moreBtn.Text = "加载更多（再 " + FileListPageSize + "）";
+		if (_allBtn != null) _allBtn.Text = "全部加载 (" + NumText(_files.Count) + ")";
+	}
+
+	private void SetFootButtons(bool more, bool all)
+	{
+		if (_footButtons == null) return;
+		_footButtons.IsVisible = more || all;
+		if (_moreBtn != null) _moreBtn.IsVisible = more;
+		if (_allBtn != null) _allBtn.IsVisible = all;
+	}
+
+	private void BuildFooter()
+	{
+		_moreBtn = new Button
+		{
+			Text = "加载更多（再 " + FileListPageSize + "）",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = Color.FromArgb("#1E4FD8")
+		};
+		_moreBtn.Clicked += delegate { AppendMoreRows(FileListPageSize); };
+		_allBtn = new Button
+		{
+			Text = "全部加载",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#FFF4E5"),
+			TextColor = Color.FromArgb("#B26A00")
+		};
+		_allBtn.Clicked += delegate { _ = LoadAllRowsAsync(); };
+		_footButtons = new Grid
+		{
+			ColumnSpacing = 8,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		_footButtons.Add(_moreBtn, 0, 0);
+		_footButtons.Add(_allBtn, 1, 0);
+		_footButtons.IsVisible = false;
+		_footer.Children.Add(_foot);
+		_footer.Children.Add(_footButtons);
+	}
+
+	private void AppendMoreRows(int count)
+	{
+		if (_snap == null || count <= 0) return;
+		if (_shown >= _files.Count)
+		{
+			UpdateFooter();
+			return;
+		}
+		int to = Math.Min(_files.Count, _shown + count);
+		bool footerThere = _list.Children.Contains(_footer);
+		if (footerThere) _list.Children.Remove(_footer);
+		RenderFileRows(_shown, to);
+		_shown = to;
+		if (footerThere) _list.Children.Add(_footer);
+		UpdateFooter();
+	}
+
+	private async System.Threading.Tasks.Task LoadAllRowsAsync()
+	{
+		if (_busyAll || _snap == null) return;
+		int remain = _files.Count - _shown;
+		if (remain <= 0)
+		{
+			UpdateFooter();
+			return;
+		}
+		bool ok = await DisplayAlert("全部加载",
+			"要一次显示 " + NumText(_files.Count) + " 项（还有 " + NumText(remain) + " 项没显示）。行数很多时可能卡几秒，仍要继续吗？",
+			"继续", "取消");
+		if (!ok) return;
+		_busyAll = true;
+		int token = ++_pumpSeq;
+		UpdateFooter();
+		PumpAllRows(token);
+	}
+
+	private void PumpAllRows(int token)
+	{
+		if (token != _pumpSeq || !_busyAll) return;
+		if (_shown >= _files.Count)
+		{
+			_busyAll = false;
+			UpdateFooter();
+			return;
+		}
+		AppendMoreRows(500);
+		try
+		{
+			if (Dispatcher != null) Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(16), delegate { PumpAllRows(token); });
+			else PumpAllRows(token);
+		}
+		catch
+		{
+			PumpAllRows(token);
+		}
+	}
+
+	private string BaseDir
+	{
+		get
+		{
+			try
+			{
+				XyDirs.Ensure();
+				return XyDirs.Root;
+			}
+			catch
+			{
+				return "";
+			}
+		}
+	}
+
+	private void GoUp()
+	{
+		if (string.IsNullOrEmpty(_rel)) return;
+		int i = _rel.LastIndexOf(System.IO.Path.DirectorySeparatorChar);
+		_rel = i > 0 ? _rel.Substring(0, i) : "";
+		Refresh();
 	}
 
 	/// <summary>

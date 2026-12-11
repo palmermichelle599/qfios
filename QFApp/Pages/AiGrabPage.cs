@@ -1,0 +1,344 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Maui;
+using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Graphics;
+using QFApp.Services;
+
+namespace QFApp.Pages;
+
+/// <summary>
+/// 「📥 AI 抓数据」：极简到只留 4 个输入 ——
+///   1. 类型名（可自己写，也可以从已有的类型里选；旁边显示存到哪儿）
+///   2. 网址（一个或多个，一行一个）
+///   3. 要抓什么（白话，例如「每期的生肖」）
+///   4. [开始抓取]
+/// 点一下以后，打开网页、看内容、找数据、存文件全部交给 AI；成功后只提示一句。
+///
+/// 界面上不出现任何技术词（没有正则/选择器/列表页/详情页/编码/Header）：
+/// 那些都在 <see cref="AiGrab"/> 里内部完成，失败也只回一句人话。
+/// </summary>
+public class AiGrabPage : ContentPage
+{
+	private static readonly Color Bg = Color.FromArgb("#F3F5F7");
+	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
+	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
+	private static readonly Color Accent = Color.FromArgb("#2F6BFF");
+	private static readonly Color Line = Color.FromArgb("#E8ECF1");
+	private static readonly Color OkColor = Color.FromArgb("#1F9D55");
+	private static readonly Color BadColor = Color.FromArgb("#D93025");
+
+	/// <summary>类型名：自己写，或点「选已有」从已有类型里挑。</summary>
+	private readonly Entry _kind = new Entry
+	{
+		Placeholder = "例如 一肖、七尾、杀肖",
+		FontSize = 14,
+		ClearButtonVisibility = ClearButtonVisibility.WhileEditing
+	};
+	/// <summary>「保存到：XY\自定义统计\<类型>\」——随类型名实时变。</summary>
+	private readonly Label _saveTo = new Label
+	{
+		FontSize = 10.5F,
+		TextColor = SubColor,
+		LineBreakMode = LineBreakMode.TailTruncation
+	};
+	/// <summary>网址：一行一个，可以填多个（第一个抓不到会自动换下一个）。</summary>
+	private readonly Editor _urls = new Editor
+	{
+		Placeholder = "一行一个网址\n例如 https://aa.5705755.com/Article/am1x",
+		FontSize = 12.5F,
+		HeightRequest = 92,
+		BackgroundColor = Colors.White,
+		AutoSize = EditorAutoSizeOption.Disabled
+	};
+	/// <summary>要抓什么：白话自由填写。</summary>
+	private readonly Editor _want = new Editor
+	{
+		Placeholder = "例如 每期开出的生肖、七个尾数、澳门一肖中特",
+		FontSize = 13,
+		HeightRequest = 62,
+		BackgroundColor = Colors.White,
+		AutoSize = EditorAutoSizeOption.Disabled
+	};
+	/// <summary>抓到的前 10 条（期号 → 值1,值2,…）。</summary>
+	private readonly Editor _preview = new Editor
+	{
+		IsReadOnly = true,
+		FontSize = 11.5F,
+		FontFamily = "Menlo",
+		BackgroundColor = Colors.White,
+		HeightRequest = 210,
+		AutoSize = EditorAutoSizeOption.Disabled,
+		Text = "抓到的前 10 条会显示在这里。"
+	};
+	/// <summary>那一行提示（成功/失败都只有这一句）。</summary>
+	private readonly Label _status = new Label
+	{
+		FontSize = 12,
+		TextColor = SubColor,
+		LineBreakMode = LineBreakMode.WordWrap
+	};
+	private readonly Button _run = new Button
+	{
+		Text = "开始抓取",
+		FontSize = 15,
+		FontAttributes = FontAttributes.Bold,
+		HeightRequest = 46,
+		CornerRadius = 12,
+		BackgroundColor = Accent,
+		TextColor = Colors.White
+	};
+	private readonly ActivityIndicator _busy = new ActivityIndicator
+	{
+		IsRunning = false,
+		IsVisible = false,
+		Color = Accent,
+		WidthRequest = 18,
+		HeightRequest = 18,
+		VerticalOptions = LayoutOptions.Center
+	};
+
+	private bool _running;
+	private CancellationTokenSource _cts;
+
+	public AiGrabPage()
+	{
+		Title = "📥 AI 抓数据";
+		BackgroundColor = Bg;
+
+		ToolbarItem back = new ToolbarItem { Text = "返回", Order = ToolbarItemOrder.Primary };
+		back.Clicked += async delegate
+		{
+			try { await Navigation.PopModalAsync(); }
+			catch
+			{
+				try { await Navigation.PopAsync(); } catch { }
+			}
+		};
+		ToolbarItems.Add(back);
+
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(14, 10, 14, 20) };
+
+		root.Children.Add(new Label
+		{
+			Text = "📥 AI 抓数据",
+			FontSize = 17,
+			FontAttributes = FontAttributes.Bold,
+			TextColor = TitleColor
+		});
+		root.Children.Add(new Label
+		{
+			Text = "填类型、网址、要抓什么，点一下就行，剩下的交给 AI。",
+			FontSize = 10.5F,
+			TextColor = SubColor
+		});
+
+		// ---------------- 1. 类型名（+ 保存到） ----------------
+		VerticalStackLayout kindBox = new VerticalStackLayout { Spacing = 6 };
+		kindBox.Children.Add(Caption("类型名"));
+		Grid kindRow = new Grid { ColumnSpacing = 8 };
+		kindRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		kindRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		kindRow.Add(_kind, 0, 0);
+		Button pickKind = new Button
+		{
+			Text = "选已有 ▾",
+			FontSize = 11,
+			HeightRequest = 36,
+			Padding = new Thickness(10, 0),
+			CornerRadius = 9,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor,
+			VerticalOptions = LayoutOptions.Center
+		};
+		pickKind.Clicked += async delegate { await PickKindAsync(); };
+		kindRow.Add(pickKind, 1, 0);
+		kindBox.Children.Add(kindRow);
+		kindBox.Children.Add(_saveTo);
+		_kind.TextChanged += delegate { RefreshSaveTo(); };
+		root.Children.Add(Card(kindBox));
+
+		// ---------------- 2. 网址 ----------------
+		VerticalStackLayout urlBox = new VerticalStackLayout { Spacing = 6 };
+		urlBox.Children.Add(Caption("网址（一行一个，可以填多个）"));
+		urlBox.Children.Add(_urls);
+		root.Children.Add(Card(urlBox));
+
+		// ---------------- 3. 要抓什么 ----------------
+		VerticalStackLayout wantBox = new VerticalStackLayout { Spacing = 6 };
+		wantBox.Children.Add(Caption("要抓什么"));
+		wantBox.Children.Add(_want);
+		root.Children.Add(Card(wantBox));
+
+		// ---------------- 4. 开始抓取 + 一句话提示 ----------------
+		_run.Clicked += async delegate { await RunAsync(); };
+		root.Children.Add(_run);
+
+		HorizontalStackLayout statusRow = new HorizontalStackLayout { Spacing = 6 };
+		statusRow.Children.Add(_busy);
+		statusRow.Children.Add(_status);
+		root.Children.Add(statusRow);
+
+		// ---------------- 结果预览 ----------------
+		VerticalStackLayout previewBox = new VerticalStackLayout { Spacing = 6 };
+		previewBox.Children.Add(Caption("结果预览（前 10 条）"));
+		previewBox.Children.Add(_preview);
+		root.Children.Add(Card(previewBox));
+
+		Content = new ScrollView { Content = root };
+		RefreshSaveTo();
+	}
+
+	// ------------------------------------------------------------------ 小控件
+
+	private static Label Caption(string text)
+	{
+		return new Label { Text = text, FontSize = 12, TextColor = TitleColor, FontAttributes = FontAttributes.Bold };
+	}
+
+	private static Border Card(View content)
+	{
+		return new Border
+		{
+			BackgroundColor = Colors.White,
+			Stroke = Line,
+			StrokeThickness = 1,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = new Thickness(12, 10),
+			Content = content
+		};
+	}
+
+	/// <summary>「保存到：XY\自定义统计\<类型>\」跟着类型名实时变。</summary>
+	private void RefreshSaveTo()
+	{
+		string kind = (_kind.Text ?? "").Trim();
+		_saveTo.Text = kind.Length == 0
+			? "保存到：XY\\自定义统计\\（先填类型名）\\"
+			: "保存到：" + AiGrab.DisplayDir(kind);
+	}
+
+	/// <summary>从已有类型里挑一个（也可以不挑，自己写）。</summary>
+	private async Task PickKindAsync()
+	{
+		try
+		{
+			List<string> kinds = AiGrab.KnownKinds();
+			if (kinds.Count == 0) return;
+			string pick = await DisplayActionSheet("选一个已有的类型", "取消", null, kinds.ToArray());
+			if (string.IsNullOrEmpty(pick) || pick == "取消") return;
+			_kind.Text = pick;
+		}
+		catch
+		{
+		}
+	}
+
+	// ------------------------------------------------------------------ 抓取
+
+	private async Task RunAsync()
+	{
+		if (_running) return;
+
+		string kind = (_kind.Text ?? "").Trim();
+		string urls = _urls.Text ?? "";
+		string want = (_want.Text ?? "").Trim();
+		if (kind.Length == 0)
+		{
+			ShowHint("❌ 先填一下类型名（比如 一肖、七尾）。", false);
+			return;
+		}
+		if (want.Length == 0)
+		{
+			ShowHint("❌ 再填一下要抓什么（比如 每期的生肖）。", false);
+			return;
+		}
+		if (urls.Trim().Length == 0)
+		{
+			ShowHint("❌ 先填网址，一行一个。", false);
+			return;
+		}
+
+		_running = true;
+		_run.IsEnabled = false;
+		_run.Text = "抓取中…";
+		_busy.IsVisible = true;
+		_busy.IsRunning = true;
+		_status.Text = "正在准备…";
+		_status.TextColor = SubColor;
+		_preview.Text = "";
+		_cts = new CancellationTokenSource();
+
+		try
+		{
+			// 抓取流程也走一次「中断/暂停」检查点：先把上一次点过的「停止」清掉，免得刚点开始就被打断
+			try { XyProgress.ResetCancel(); } catch { }
+			Progress<string> progress = new Progress<string>(delegate (string s)
+			{
+				try
+				{
+					_status.Text = s;
+					_status.TextColor = SubColor;
+				}
+				catch
+				{
+				}
+			});
+
+			AiGrabResult r = await AiGrab.RunAsync(kind, urls, want, progress, _cts.Token);
+			ShowHint(r.Message, r.Ok);
+			_preview.Text = r.Ok ? PreviewText(r) : "抓到的前 10 条会显示在这里。";
+		}
+		catch (OperationCanceledException)
+		{
+			ShowHint("已停止。", false);
+		}
+		catch
+		{
+			// 任何异常都不给用户看技术文本：只留一句人话
+			ShowHint("❌ 出了点小问题，稍等一下再点一次。", false);
+		}
+		finally
+		{
+			try { _cts?.Dispose(); } catch { }
+			_cts = null;
+			_running = false;
+			_run.IsEnabled = true;
+			_run.Text = "开始抓取";
+			_busy.IsRunning = false;
+			_busy.IsVisible = false;
+		}
+	}
+
+	/// <summary>结果预览：每条一行「期号 → 值1,值2,…」，最多 10 条。</summary>
+	private static string PreviewText(AiGrabResult r)
+	{
+		StringBuilder sb = new StringBuilder();
+		int n = 0;
+		foreach (AiGrabEntry e in r.Entries)
+		{
+			if (n >= AiGrab.MaxPreview) break;
+			sb.Append(e.Line).Append('\n');
+			n++;
+		}
+		if (r.Entries.Count > n)
+			sb.Append("……还有 ").Append(r.Entries.Count - n).Append(" 期（已全部保存）\n");
+		return sb.ToString().TrimEnd();
+	}
+
+	private void ShowHint(string text, bool ok)
+	{
+		try
+		{
+			_status.Text = text ?? "";
+			_status.TextColor = ok ? OkColor : BadColor;
+		}
+		catch
+		{
+		}
+	}
+}

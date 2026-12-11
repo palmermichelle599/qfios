@@ -134,6 +134,27 @@ internal static class Xy6Zuhe
 	/// </summary>
 	public static List<List<Xy6Tiaojian>> Parse(string text)
 	{
+		List<List<Xy6Tiaojian>> result = ParseCore(text);
+		if (result.Count > 0) return result;
+		// 乱码兜底：文本本身是「UTF-8 中文被按 GBK 解」的乱码时，条名对不上 Names，
+		// 这里把整段按 GBK 编回字节再按 UTF-8 解一次（规则见 XyFanText.TryRepairMojibake）。
+		// 「数据中心组合处理」的条件文本走的就是这里，纠正之后才解析得出「条件名>=数值」。
+		string fixedText = XyFanText.RepairMojibakeText(text);
+		if (!string.IsNullOrEmpty(fixedText) && !string.Equals(fixedText, text, StringComparison.Ordinal))
+		{
+			List<List<Xy6Tiaojian>> fixedResult = ParseCore(fixedText);
+			if (fixedResult.Count > 0)
+			{
+				LastUnknown.Clear();
+				return fixedResult;
+			}
+		}
+		return result;
+	}
+
+	/// <summary>Parse 的本体（不做乱码兜底，避免递归）。</summary>
+	private static List<List<Xy6Tiaojian>> ParseCore(string text)
+	{
 		List<List<Xy6Tiaojian>> result = new List<List<Xy6Tiaojian>>();
 		LastUnknown.Clear();
 		if (string.IsNullOrEmpty(text)) return result;
@@ -1012,7 +1033,13 @@ internal sealed class Xy6FenzuEngine
 				int prevP = 0;
 				int rowIdx = PosBase + t;
 				if (rowIdx > 0 && rowIdx <= Ctx.Rows.Count && Ctx.Rows[rowIdx - 1] != null) prevP = Ctx.Rows[rowIdx - 1].Period;
-				int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1, prevP);
+				// 分组提取的公式值必须和查询内核算出来的一模一样（源码 58337 CalXy6NewFenzuTiqu
+				// 调的就是 GetXy1GongshiValueText，和查询步骤同一个取值函数）。查询那边用的是
+				// 该行真实的开奖 月/日（XyFuncs_Window1 W1Kit.Attrs）；这里原来写死 1,1，
+				// 只要公式里出现「开奖月 / 开奖日」，分组统计出来的次数就和查询结果对不上。
+				int attrMonth = row.Month > 0 ? row.Month : 1;
+				int attrDay = row.Day > 0 ? row.Day : 1;
+				int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, attrMonth, attrDay, prevP);
 				int sum = f.Const;
 				for (int k = 0; k < f.Terms.Length; k++)
 				{

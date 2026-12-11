@@ -12,6 +12,8 @@ public class App : Application
 	{
 		// 三肖统计：到点自动补星（后台每分钟检查，过了开奖时间就拉数据）
 		try { Services.StarKeeper.Start(); } catch { }
+		// 抓取定时器：开奖时间（新澳 21:36）之后自动补一次；常驻也靠它，5 分钟检查一次（失败静默）
+		try { Services.ScrapeScheduler.StartWatch(); } catch { }
 		// 闪退留证据：全局异常写进 XY\崩溃日志.txt（手机端崩了也能看到原因）
 		try
 		{
@@ -75,6 +77,17 @@ public class App : Application
 			w = new Window(fallback);
 		}
 		_ = StartupAsync();
+		// 回前台检查一次（iOS 从后台切回来）：到点且本期没抓过就自动抓，失败静默
+		try
+		{
+			if (w != null)
+			{
+				w.Activated += delegate { _ = Services.ScrapeScheduler.CheckAsync("回前台"); };
+			}
+		}
+		catch
+		{
+		}
 		return w;
 	}
 
@@ -108,6 +121,9 @@ public class App : Application
 		catch
 		{
 		}
+
+		// 启动检查一次定时抓取（开奖时间之后才真正抓；失败静默，只写 XY\抓取日志.txt）
+		try { await ScrapeScheduler.CheckAsync("启动"); } catch { }
 	}
 
 	/// <summary>iOS「用其他应用打开/拷贝到本App」的文件会落在 Documents/Inbox，启动时导入公式库。</summary>

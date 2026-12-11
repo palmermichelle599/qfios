@@ -537,6 +537,35 @@ public static class SourceScraper
 		sr.EntryCount = items.Count;
 	}
 
+	/// <summary>
+	/// 用一条规则解析「已经抓到的 HTML」（不重新联网）。
+	/// AI 抓数据用：页面内容只抓一次，解析直接在这份 HTML 上做。
+	/// </summary>
+	public static SourceResult ParseHtml(ScrapeRule rule, string html, string sourceName)
+	{
+		SourceResult sr = new SourceResult
+		{
+			Name = sourceName ?? "",
+			Url = rule != null ? rule.Url ?? "" : "",
+			Kind = rule != null ? rule.Kind ?? "" : ""
+		};
+		if (rule == null)
+		{
+			sr.Error = "规则为空。";
+			return sr;
+		}
+		try
+		{
+			ParsePage(rule, sr, html ?? "", rule.Url ?? "", sr.Name, null);
+		}
+		catch (Exception ex)
+		{
+			sr.Error = "解析失败：" + Describe(ex);
+		}
+		sr.LatestPeriod = MaxPeriod(sr);
+		return sr;
+	}
+
 	// ---------------- 页面解析 ----------------
 
 	/// <summary>

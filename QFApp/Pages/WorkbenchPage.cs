@@ -1505,6 +1505,7 @@ public class WorkbenchPage : ContentPage
 		}
 		XyProgress.ResetCancel();
 		W1Kit.CanshuOverride = null;   // 单窗口查询不沿用方案里的参数表
+		ParamCsx.CurrentPlanPath = null;   // 也不沿用方案的 csx：手工查询按 XY\参数选择\默认选择.csx
 		// 基准期 = 查询期选中项（默认最新开出那一期），历史分析只决定往前铺几块，不改变基准
 		int total = DrawStore.Rows.Count;
 		int b = SelectedBaseRow(DrawStore.Rows);

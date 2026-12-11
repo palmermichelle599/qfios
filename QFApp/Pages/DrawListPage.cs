@@ -31,6 +31,13 @@ public class DrawListPage : ContentPage
 	private readonly Picker _year = new Picker { Title = "年数", WidthRequest = 110 };
 	private readonly Label _status = new Label { FontSize = 12, TextColor = Color.FromArgb("#2E9E7B"), VerticalOptions = LayoutOptions.Center };
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 10 };
+	/// <summary>「⚠ 冲突(N)」按钮：N 是 XY\抓取冲突.json 里的条数。</summary>
+	private readonly Button _conflictBtn = new Button
+	{
+		Text = "⚠ 冲突(0)", FontSize = 12, HeightRequest = 32,
+		Padding = new Thickness(8, 0), CornerRadius = 8,
+		BackgroundColor = Colors.White, TextColor = TitleColor
+	};
 
 	public DrawListPage()
 	{
@@ -61,6 +68,21 @@ public class DrawListPage : ContentPage
 		refresh.Clicked += delegate { _ = RefreshAsync(); };
 		top.Add(refresh, 3, 0);
 		root.Children.Add(top);
+
+		// 抓取操作行：立即更新 / 补历史 / 冲突 / 日志（五项抓取能力的界面入口）
+		HorizontalStackLayout acts = new HorizontalStackLayout { Spacing = 6 };
+		Button actUpdate = SmallButton("⟳ 立即更新");
+		actUpdate.Clicked += delegate { _ = ScrapeNowAsync(); };
+		acts.Children.Add(actUpdate);
+		Button actBackfill = SmallButton("📥 补历史…");
+		actBackfill.Clicked += delegate { _ = BackfillAsync(); };
+		acts.Children.Add(actBackfill);
+		_conflictBtn.Clicked += delegate { _ = ShowConflictsAsync(); };
+		acts.Children.Add(_conflictBtn);
+		Button actLog = SmallButton("📄 日志");
+		actLog.Clicked += delegate { _ = ShowLogAsync(); };
+		acts.Children.Add(actLog);
+		root.Children.Add(acts);
 
 		// 类型 / 年数
 		Grid filters = new Grid { ColumnSpacing = 8 };
@@ -110,6 +132,22 @@ public class DrawListPage : ContentPage
 	{
 		base.OnAppearing();
 		await ReloadAsync();
+		RefreshConflictButton();
+		// 开奖时间之后进这个页面 = 「回前台检查一次」：到点且本期没抓过就自动抓（失败静默）
+		try
+		{
+			ScrapeRun run = await ScrapeScheduler.CheckAsync("开奖数据页");
+			if (run != null && !run.Skipped)
+			{
+				await DrawStore.LoadAsync(true);
+				FillYears();
+				Render();
+				RefreshConflictButton();
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	private async System.Threading.Tasks.Task ReloadAsync()
@@ -137,6 +175,112 @@ public class DrawListPage : ContentPage
 		await DrawStore.LoadAsync(true);
 		FillYears();
 		Render();
+	}
+
+	// ---------------- 五项抓取能力的界面入口 ----------------
+
+	private static Button SmallButton(string text)
+	{
+		return new Button
+		{
+			Text = text,
+			FontSize = 12,
+			HeightRequest = 32,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 8,
+			BackgroundColor = Colors.White,
+			TextColor = TitleColor
+		};
+	}
+
+	/// <summary>「⟳ 立即更新」：更新时间 + 当期多源交叉校验入库（失败只在状态条留一行，不弹窗）。</summary>
+	private async System.Threading.Tasks.Task ScrapeNowAsync()
+	{
+		_status.Text = "抓取中：更新开奖数据 + 交叉校验…";
+		_status.TextColor = SubColor;
+		try
+		{
+			ScrapeRun run = await ScrapeScheduler.RunNowAsync("开奖数据页");
+			_status.Text = run.Message;
+			_status.TextColor = run.Ok ? Color.FromArgb("#2E9E7B") : Color.FromArgb("#C46A00");
+		}
+		catch (Exception ex)
+		{
+			// 抓取失败静默：不弹窗，只在状态条留一行
+			_status.Text = "抓取失败：" + ex.Message;
+			_status.TextColor = Color.FromArgb("#C46A00");
+		}
+		await DrawStore.LoadAsync(true);
+		FillYears();
+		Render();
+		RefreshConflictButton();
+	}
+
+	/// <summary>「📥 补历史…」：输入起始/结束期号，跑完显示进度和报告。</summary>
+	private async System.Threading.Tasks.Task BackfillAsync()
+	{
+		string a = await DisplayPromptAsync("补历史", "起始期号（如 340）", "开始", "取消", "340", 4, Keyboard.Numeric);
+		if (string.IsNullOrWhiteSpace(a)) return;
+		string b = await DisplayPromptAsync("补历史", "结束期号（如 345）", "开始", "取消", "345", 4, Keyboard.Numeric);
+		if (string.IsNullOrWhiteSpace(b)) return;
+		int from, to;
+		if (!int.TryParse(a.Trim(), out from) || !int.TryParse(b.Trim(), out to))
+		{
+			await DisplayAlert("补历史", "期号要是数字，比如 340 / 345。", "好");
+			return;
+		}
+
+		_status.Text = "补历史：准备…";
+		_status.TextColor = SubColor;
+		IProgress<string> p = new Progress<string>(delegate (string s) { _status.Text = s; });
+		BackfillReport rep = null;
+		try
+		{
+			rep = await ScrapeBackfill.RunAsync(from, to, delegate (string s) { p.Report(s); },
+				System.Threading.CancellationToken.None);
+		}
+		catch (Exception ex)
+		{
+			_status.Text = "补历史失败：" + ex.Message;
+			_status.TextColor = Color.FromArgb("#C46A00");
+			return;
+		}
+		if (rep != null)
+		{
+			_status.Text = rep.Text().Split('\n')[0];
+			_status.TextColor = rep.Ok ? Color.FromArgb("#2E9E7B") : Color.FromArgb("#C46A00");
+			await DisplayAlert("补历史完成", rep.Text(), "好");
+		}
+		await DrawStore.LoadAsync(true);
+		FillYears();
+		Render();
+		RefreshConflictButton();
+	}
+
+	/// <summary>「⚠ 冲突(N)」：列出 XY\抓取冲突.json 里的冲突。</summary>
+	private async System.Threading.Tasks.Task ShowConflictsAsync()
+	{
+		string text;
+		try { text = ScrapeCrossCheck.Describe(); }
+		catch (Exception ex) { text = "读取冲突失败：" + ex.Message; }
+		await DisplayAlert("抓取冲突", text.Length > 1500 ? text.Substring(0, 1500) + "…" : text, "好");
+		RefreshConflictButton();
+	}
+
+	/// <summary>「📄 日志」：看 XY\抓取日志.txt 最近 50 行。</summary>
+	private async System.Threading.Tasks.Task ShowLogAsync()
+	{
+		string text;
+		try { text = ScrapeLog.TailText(50); }
+		catch (Exception ex) { text = "读取日志失败：" + ex.Message; }
+		await DisplayAlert("抓取日志", text.Length > 1500 ? text.Substring(0, 1500) + "…" : text, "好");
+	}
+
+	private void RefreshConflictButton()
+	{
+		int n = 0;
+		try { n = ScrapeCrossCheck.Count(); } catch { }
+		_conflictBtn.Text = "⚠ 冲突(" + n + ")";
 	}
 
 	/// <summary>

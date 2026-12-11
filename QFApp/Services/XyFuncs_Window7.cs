@@ -699,6 +699,16 @@ internal sealed class XyFanRun
 
 	public XyFanScheme Scheme;
 
+	/// <summary>
+	/// 方案里「设置公式属性」步骤（窗口1 动作 23/43）声明的公式属性类；-1 = 方案没有显式声明。
+	/// 只给「自己既没有设置块、也没有可继承的窗口设置」的步骤当缺省用（见 XyFanStepExec.Settings）。
+	/// 为什么需要它：这类步骤排在前面的很常见（例：查询分公式分12肖排列模型的第 3 步「幸运妹妹同位」
+	/// 就排在「设置公式属性 肖位类」之前），以前会退到方案里最后一组设置里的 F[3]=0（单特类），
+	/// 一旦这一步命中，它的单特类结果先上交给父步骤，父槽的类就成了单特类，
+	/// 后面 12 个肖位类的组合结果再跨类折算成号码 —— 同一个方案同一期，输出从 12 肖变成 49 码。
+	/// </summary>
+	public int PlanClass = -1;
+
 	/// <summary>当前循环状态（期次/方向/目录/名称/数字/文本框/暂存器/数据中心）。</summary>
 	public XyFanState State = new XyFanState();
 
@@ -728,21 +738,20 @@ internal sealed class XyFanRun
 		Gaps.Clear();
 		Notes.Clear();
 
-		// 桌面版的窗口设置（m_XySetValueDA1）是全局常驻的：某一步把「属性」设成 4 之后，
-		// 后面每一期的查询都还能用。原来这里每期都 new 一个 State，设置和公式类全被清空，
-		// 后面的步骤就退回 0（单特类）。把上一期的窗口设置和公式类带过来。
-		XyFanState prevState = State;
+		// 每期开头 = 源码 ChushihuaDuizanCaozuo（FanganXy.cpp 1469）：
+		//   暂存器/文本框/数据中心全部清空，窗口设置 m_anXyNThird 先 ZeroMemory 再写默认值。
+		// 所以**上一期步骤改过的「公式属性/项数/阈值」不带到下一期**，数据中心也是每期一份。
+		// 以前这里把上一期的 WinSet/LastClass 原样搬过来，连算 N 期时第 2 期起就和单期不一致
+		// （查询分公式分12肖排列模型：单期=肖位类 12 肖，连算=单特类 49 码）。
+		// 保留期次/方向这类「本期的输入」由下面单独设置。
 		State = new XyFanState();
-		if (prevState != null)
-		{
-			for (int wi = 0; wi < State.WinSet.Length && wi < prevState.WinSet.Length; wi++)
-			{
-				if (prevState.WinSet[wi] != null) State.WinSet[wi] = prevState.WinSet[wi];
-			}
-			State.LastClass = prevState.LastClass;
-		}
 		State.Pos = pos < 1 ? 1 : pos;
 		State.Dir = XyW2Engine.NormDir(dir);
+		State.ResetForPeriod(State.Pos);
+		// 「窗口 N 的设置已由方案步骤载入」也是本期的事：不清的话，第 1 期跑过
+		// 「公式查询窗口设置」之后，第 2 期起那些「没有自己设置的步骤」会读到上一期
+		// 的设置表，单期与连算又会不一致。
+		LoadedWindows.Clear();
 		BasePos = State.Pos;   // m_nScrollPos
 
 		string fanPath = Scheme.Path ?? "";
@@ -757,6 +766,9 @@ internal sealed class XyFanRun
 			State.Mingchen = "";
 		}
 		SchemeName = XyFanResult.ShortName(fanPath);
+
+		// 参数池：方案执行期间记下当前方案，ParamCsx 才能按优先级找「方案引用/自带的 csx」。
+		try { ParamCsx.CurrentPlanPath = fanPath; } catch { }
 
 		XyZhu baseZhu = XyFanText.Empty();
 		baseZhu.F[XyZhu.FieldDir] = State.Dir;
@@ -915,6 +927,31 @@ internal sealed class XyFanRun
 			if (nPosParent < 0 || nPosParent >= Space.Count) nPosParent = 0;
 			XyZhu parent = Space[nPosParent];
 			if (parent == null) parent = XyFanText.Empty();
+			// 上交前把「属性类不可信」的步骤折算成方案声明的类：
+			// 这一步自己既没有设置块（m_iPosXySetValue=0）、方案里也还没载入本窗口的设置时，
+			// 它的公式属性只能退到空表/别的步骤那组设置（常常是 0 = 单特类）。
+			// 这种步骤一旦命中，它那份单特类（号码）数据先交给父步骤，父槽的类就成了单特类；
+			// 后面的肖位类数据再跨类折算成号码 —— 同一个方案同一期，输出从 12 肖变成 49 码
+			// （查询分公式分12肖排列模型的第 3 步「幸运妹妹同位」就排在「设置公式属性 肖位类」之前）。
+			// 只对这类步骤折算，步骤自带设置的照旧（那是方案自己给它的类）。
+			if (step.PosXySetValue <= 0 && !LoadedWindows.Contains(step.Window)
+				&& PlanClass >= 0 && XyFanText.ValidClass(PlanClass)
+				&& (int)child.F[XyZhu.FieldType] != PlanClass)
+			{
+				int oldCls = (int)child.F[XyZhu.FieldType];
+				child = ToClass(child, PlanClass, YearOf(State.Pos));
+				if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+				{
+					try
+					{
+						Console.Error.WriteLine("[store] 上交给父步骤前折算属性类：" + XyClassValue.NameOf(oldCls)
+							+ " → " + XyClassValue.NameOf(PlanClass) + "（这一步没有自己的设置块）");
+					}
+					catch
+					{
+					}
+				}
+			}
 			MergeShangchuan(parent, child, YearOf(State.Pos));
 			Space[nPosParent] = parent;
 			return;
@@ -956,6 +993,36 @@ internal sealed class XyFanRun
 	{
 		if (Rows != null && pos >= 0 && pos < Rows.Count) return Rows[pos].Year;
 		return DateTime.Now.Year;
+	}
+
+	/// <summary>
+	/// 把一份次数表折算成指定公式类的次数表：按号码逐个取值再合并
+	/// （和 <see cref="MergeShangchuan"/> 的跨类口径一致，方向反过来用）。
+	/// 类相同或任一类的模数无效时原样返回。
+	/// </summary>
+	private static XyZhu ToClass(XyZhu src, int cls, int year)
+	{
+		if (src == null) return null;
+		int st = (int)src.F[XyZhu.FieldType];
+		if (st == cls || !XyFanText.ValidClass(st) || !XyFanText.ValidClass(cls)) return src;
+		int modS = XyClassValue.ModOf(st);
+		int modD = XyClassValue.ModOf(cls);
+		if (modS <= 0 || modD <= 0) return src;
+		XyZhu dst = new XyZhu();
+		for (int n = 1; n <= 49; n++)
+		{
+			int w = XyClassValue.Of(st, n, year);
+			if (w < 1 || w > modS || w >= XyZhu.FieldValid) continue;
+			long c = src.F[w];
+			if (c == 0) continue;
+			int v = XyClassValue.Of(cls, n, year);
+			if (v < 1 || v > modD || v >= XyZhu.FieldValid) continue;
+			dst.F[v] += c;
+		}
+		dst.F[XyZhu.FieldType] = cls;
+		dst.F[XyZhu.FieldDir] = src.F[XyZhu.FieldDir];
+		dst.F[XyZhu.FieldPos] = src.F[XyZhu.FieldPos];
+		return dst;
 	}
 
 	/// <summary>
@@ -1700,6 +1767,7 @@ internal static class XyFanganOps
 		run.Terms = totalTerms;
 		run.ClassIdx = ctx.ClassIdx;
 		run.Scheme = scheme;
+		run.PlanClass = XyFanStepExec.DeclaredClass(scheme);
 
 		int start = end - totalTerms + 1;
 		if (start < 1) start = 1;

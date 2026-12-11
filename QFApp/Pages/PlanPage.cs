@@ -105,6 +105,38 @@ public class PlanPage : ContentPage
 	private readonly List<BoxView> _planRowBars = new List<BoxView>();
 	private readonly List<Label> _planRowIcons = new List<Label>();
 	private readonly List<Label> _planRowNames = new List<Label>();
+	// ---------------- 方案列表：分页 / 搜索 / 后台枚举 / 缓存（2026-12-11）----------------
+	// 方案集合这种目录有几万个 .fan，原来 Directory.GetFiles + 逐行 Row() 会把主线程卡死：
+	//   ① 枚举放 Task.Run，期间界面照常滚动；
+	//   ② 只渲染前 200 行，底部「已显示 200 / 共 35,769」+「加载更多」；
+	//   ③ 顶部搜索框按文件名过滤（最多取 5000 条匹配，仍然分页）；
+	//   ④ DirIndex 按「目录 + mtime」缓存，再进同一目录不重复读盘；
+	//   ⑤ 首屏先摆最近打开/常用的 20 个方案（XY\最近方案.txt），页面立刻有内容。
+	private const int PlanListPageSize = 200;
+	private const int PlanFilterCap = 5000;
+	private readonly Entry _planSearch = new Entry
+	{
+		Placeholder = "搜索方案名（输入即过滤）",
+		FontSize = 12,
+		ClearButtonVisibility = ClearButtonVisibility.WhileEditing,
+		VerticalOptions = LayoutOptions.Center
+	};
+	private readonly Label _listFoot = new Label { FontSize = 11, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly VerticalStackLayout _listFooter = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(12, 8) };
+	private Grid _listFootButtons;
+	private Button _listMoreBtn;
+	private Button _listAllBtn;
+	private IDispatcherTimer _listFilterTimer;
+	private int _listSeq;              // 每次 LoadList 自增：迟到的后台枚举结果直接丢掉
+	private int _listPumpSeq;          // 「全部加载」分块泵的令牌（换目录/过滤时作废）
+	private DirSnapshot _listSnap;
+	private List<DirEntry> _listMatch = new List<DirEntry>();
+	private List<RecentPlan> _recents = new List<RecentPlan>();
+	private int _listShown;
+	private bool _listCapped;
+	private bool _listBusyAll;
+	private string _listTiming = "";
+	private string _listQuery = "";
 
 	private static bool PerfOn
 	{
@@ -601,7 +633,7 @@ public class PlanPage : ContentPage
 		addFile.Clicked += delegate { _ = AddFileAsync(); };
 		crumbBar.Add(addFile, 4, 0);
 		Button refresh = new Button { Text = "⟳", FontSize = 14, WidthRequest = 40, HeightRequest = 32, Padding = new Thickness(0), BackgroundColor = Colors.Transparent, TextColor = TitleColor };
-		refresh.Clicked += delegate { LoadList(); };
+		refresh.Clicked += delegate { RefreshList(); };
 		crumbBar.Add(refresh, 5, 0);
 		// 「▶ 运算」：进独立页 PlanRunPage（原来它是第 4 个页签，右滑会直接把整页弹回主页）
 		_opsEntryBtn = new Button
@@ -643,8 +675,39 @@ public class PlanPage : ContentPage
 			Padding = new Thickness(0)
 		};
 		_listBox = listBox;
-		listBox.Content = new ScrollView { Content = _list, HeightRequest = 420 };
+		// 搜索框在列表上方（输入即过滤）；列表本身仍然在固定高度里独立滚动
+		VerticalStackLayout listPanel = new VerticalStackLayout { Spacing = 0 };
+		Grid searchRow = new Grid
+		{
+			Padding = new Thickness(10, 8, 10, 6),
+			ColumnSpacing = 8,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		searchRow.Add(_planSearch, 0, 0);
+		Button clearSearch = new Button
+		{
+			Text = "✕",
+			FontSize = 12,
+			WidthRequest = 32,
+			HeightRequest = 30,
+			Padding = new Thickness(0),
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = TitleColor,
+			CornerRadius = 8
+		};
+		clearSearch.Clicked += delegate { _planSearch.Text = ""; };
+		searchRow.Add(clearSearch, 1, 0);
+		listPanel.Children.Add(searchRow);
+		listPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		listPanel.Children.Add(new ScrollView { Content = _list, HeightRequest = 420 });
+		listBox.Content = listPanel;
 		root.Children.Add(listBox);
+		BuildListFooter();
+		_planSearch.TextChanged += delegate { QueuePlanFilter(); };
 
 		// 运算页（照图：期次/连算N期/方向/同位/计算方案/详细内容/执行/清除）
 		_ops.IsVisible = false;
@@ -2346,6 +2409,7 @@ public class PlanPage : ContentPage
 		try
 		{
 			Directory.CreateDirectory(System.IO.Path.Combine(CurDir, name.Trim()));
+			DirIndex.ClearDir(CurDir);   // 目录 mtime 在部分文件系统上不随增删变，缓存要手动失效
 			LoadList();
 		}
 		catch (Exception ex)
@@ -2373,16 +2437,29 @@ public class PlanPage : ContentPage
 			string path = System.IO.Path.Combine(CurDir, file);
 			if (!File.Exists(path))
 			{
-				// 用包内最小的方案做模板，保证是合法 TGFNP 文件
+				// 用包内最小的方案做模板，保证是合法 TGFNP 文件。
+				// ListPlans() 会递归扫整个方案组（5 万多个），放后台线程，别让「新建方案」卡住界面。
 				byte[] tpl = null;
-				List<string> all = XyDirs.ListPlans();
-				if (all.Count > 0)
+				try
 				{
-					try { tpl = File.ReadAllBytes(all[0]); } catch { }
+					tpl = await System.Threading.Tasks.Task.Run(delegate
+					{
+						byte[] t = null;
+						List<string> all = XyDirs.ListPlans();
+						if (all.Count > 0)
+						{
+							try { t = File.ReadAllBytes(all[0]); } catch { }
+						}
+						return t;
+					});
+				}
+				catch
+				{
 				}
 				if (tpl != null) File.WriteAllBytes(path, tpl);
 				else File.WriteAllBytes(path, new byte[] { 84, 71, 70, 78, 80 });
 			}
+			DirIndex.ClearDir(CurDir);
 			LoadList();
 		}
 		catch (Exception ex)
@@ -2394,6 +2471,7 @@ public class PlanPage : ContentPage
 	private async System.Threading.Tasks.Task ReimportAsync()
 	{
 		int n = await XyDirs.ReimportAsync();
+		DirIndex.Clear();   // 重新导入成批写盘：整片缓存作废
 		LoadList();
 		await DisplayAlert("重新导入", "方案组现在有 " + n + " 个 .fan", "好");
 	}
@@ -2401,71 +2479,264 @@ public class PlanPage : ContentPage
 	private async System.Threading.Tasks.Task ImportAsync()
 	{
 		string msg = await XyDirs.ImportFanAsync();
+		DirIndex.Clear();   // 导入落在方案组里，可能不在当前目录
 		LoadList();
 		await DisplayAlert("导入方案", msg, "好");
 	}
 
 	private void LoadList()
 	{
+		_ = LoadListAsync(false);
+	}
+
+	/// <summary>右上角「⟳」：跳过缓存重新读盘。</summary>
+	private void RefreshList()
+	{
+		_ = LoadListAsync(true);
+	}
+
+	/// <summary>
+	/// 列表加载主流程（异步）：
+	///   清列表 → 先摆最近打开/常用 → 后台枚举目录 → 回主线程只渲染前 200 行。
+	/// 目录枚举（可能几万项）在 Task.Run 里，期间界面可以滚动、可以输入过滤，不会假死。
+	/// </summary>
+	private async System.Threading.Tasks.Task LoadListAsync(bool forceRefresh)
+	{
 		System.Diagnostics.Stopwatch perfList = System.Diagnostics.Stopwatch.StartNew();
+		int seq = ++_listSeq;
+		_listPumpSeq++;
+		_listBusyAll = false;
+		_listSnap = null;
+		_listMatch = new List<DirEntry>();
+		_listShown = 0;
+		_listCapped = false;
+		_listTiming = "";
+		_listQuery = (_planSearch.Text ?? "").Trim();
 		_list.Children.Clear();
-		_planRowPaths.Clear();
-		_planRowGrids.Clear();
-		_planRowBars.Clear();
-		_planRowIcons.Clear();
-		_planRowNames.Clear();
-		XyDirs.Ensure();
+		ResetPlanRows();
 
-		string baseDir = XyDirs.PlanDir;
-		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
+		string dir = CurDir;
+		_crumb.Text = CrumbText();
 
-		// 面包屑：方案组 > 各类 > 1公式查询
+		// ① 先摆「最近打开 / 常用」：只读 XY\最近方案.txt（几十行），首屏立刻有内容
+		_recents = RecentPlans.Load(XyDirs.Root, RecentPlans.MaxShown);
+		if (_listQuery.Length == 0) RenderRecents();
+
+		// ② 枚举期间的状态行（列表本身仍可滚动、可输入，不假死）
+		_listFoot.Text = "正在读取目录…（可先滚动或输入搜索，界面不会假死）";
+		SetFootButtons(false, false);
+		_list.Children.Add(_listFooter);
+
+		// ③ 目录枚举丢到后台线程（DirIndex 内部还带「目录 + mtime」缓存）；XyDirs.Ensure() 也放进去：
+		//    首次运行它要把包内方案拷进方案组、还会递归数一遍 .fan，绝不能占着 UI 线程。
+		DirSnapshot snap = null;
+		string err = "";
+		try
+		{
+			snap = await System.Threading.Tasks.Task.Run(delegate
+			{
+				XyDirs.Ensure();
+				return DirIndex.Get(dir, "*.fan", forceRefresh);
+			});
+		}
+		catch (Exception ex)
+		{
+			err = ex.Message;
+		}
+		if (seq != _listSeq) return;   // 期间又切了目录/刷新：这次结果作废
+
+		Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(delegate
+		{
+			if (seq != _listSeq) return;
+			if (snap == null)
+			{
+				_listFoot.Text = "读取目录失败：" + err;
+				SetFootButtons(false, false);
+				return;
+			}
+			_listSnap = snap;
+			_listTiming = snap.FromCache ? "缓存命中" : ("读取 " + snap.EnumerateMs + " ms");
+			PerfLog("列表枚举 x" + snap.FileCount + (snap.FromCache ? "（缓存命中）" : "（未缓存）"), snap.EnumerateMs);
+			ApplyPlanFilter();   // 填 _listMatch → 渲染前 200 行
+			PerfLog("列表首屏 x" + _listShown + " 行（共 " + snap.FileCount + "，缓存" + (snap.FromCache ? "命中" : "未命中") + "）", perfList.ElapsedMilliseconds);
+		});
+	}
+
+	private string CrumbText()
+	{
 		string crumb = "方案组";
 		if (!string.IsNullOrEmpty(_rel))
 		{
 			crumb += " > " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '>').Replace(">", " > ");
 		}
-		_crumb.Text = crumb;
+		return crumb;
+	}
 
-		string[] dirs = new string[0];
-		string[] files = new string[0];
+	private void ResetPlanRows()
+	{
+		_planRowPaths.Clear();
+		_planRowGrids.Clear();
+		_planRowBars.Clear();
+		_planRowIcons.Clear();
+		_planRowNames.Clear();
+	}
+
+	/// <summary>搜索框：200ms 防抖后再过滤（输入时不一个一个字符地重建行）。</summary>
+	private void QueuePlanFilter()
+	{
 		try
 		{
-			if (Directory.Exists(dir))
+			if (Dispatcher == null)
 			{
-				dirs = Directory.GetDirectories(dir);
-				files = Directory.GetFiles(dir, "*.fan");
+				ApplyPlanFilter();
+				return;
 			}
+			if (_listFilterTimer == null)
+			{
+				_listFilterTimer = Dispatcher.CreateTimer();
+				_listFilterTimer.Interval = TimeSpan.FromMilliseconds(200);
+				_listFilterTimer.Tick += delegate
+				{
+					_listFilterTimer.Stop();
+					ApplyPlanFilter();
+				};
+			}
+			_listFilterTimer.Stop();
+			_listFilterTimer.Start();
 		}
 		catch
 		{
+			ApplyPlanFilter();
 		}
-		Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
-		Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+	}
 
-		// 当前正在编辑的方案（按文件名匹配，换目录也认得出）→ 列表里整行高亮
-		string curName = "";
-		try { curName = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""); } catch { }
-
-		foreach (string d in dirs)
+	/// <summary>
+	/// 按搜索词过滤（文件名或去扩展名的文件名，忽略大小写），最多取 5000 条匹配；
+	/// 过滤只在本机内存里的路径表上做（几万条 IndexOf 只要几毫秒），不重新读盘。
+	/// </summary>
+	private void ApplyPlanFilter()
+	{
+		System.Diagnostics.Stopwatch perfFilter = System.Diagnostics.Stopwatch.StartNew();
+		_listPumpSeq++;
+		_listBusyAll = false;
+		string q = (_planSearch.Text ?? "").Trim();
+		_listQuery = q;
+		_listMatch = new List<DirEntry>();
+		_listCapped = false;
+		if (_listSnap != null && _listSnap.Files != null)
 		{
-			string name = System.IO.Path.GetFileName(d);
-			string capturedDir = d;
+			DirEntry[] files = _listSnap.Files;
+			for (int i = 0; i < files.Length; i++)
+			{
+				DirEntry f = files[i];
+				if (f == null) continue;
+				if (q.Length > 0)
+				{
+					string name = f.Name ?? "";
+					string stem = System.IO.Path.GetFileNameWithoutExtension(name);
+					if (stem.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
+						&& name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+				}
+				_listMatch.Add(f);
+				// 「最多取 5000 个用于过滤」：只在有搜索词时截住；空搜索要能一直翻到「共 N」
+				if (q.Length > 0 && _listMatch.Count >= PlanFilterCap)
+				{
+					_listCapped = true;
+					break;
+				}
+			}
+		}
+		_listShown = Math.Min(PlanListPageSize, _listMatch.Count);
+		RenderPlanList();
+		PerfLog("列表过滤 q=\"" + q + "\" 匹配 " + _listMatch.Count + (_listCapped ? "(截断)" : "") + " 显示 " + _listShown, perfFilter.ElapsedMilliseconds);
+	}
+
+	/// <summary>整块重画列表（只在换目录/过滤/缓存刷新时调；「加载更多」只追加）。</summary>
+	private void RenderPlanList()
+	{
+		_list.Children.Clear();
+		ResetPlanRows();
+		if (_listSnap == null)
+		{
+			// 枚举还没回来：最近方案 + 状态行（用户此时输入过滤词会走到这里）
+			if (_listQuery.Length == 0) RenderRecents();
+			SetFootButtons(false, false);
+			_list.Children.Add(_listFooter);
+			return;
+		}
+		if (_listQuery.Length == 0) RenderRecents();
+		RenderDirRows();
+		RenderFileRows(0, _listShown);
+		RenderEmptyStateIfNeeded(CurDir);
+		UpdateListFooter();
+		_list.Children.Add(_listFooter);
+		RefreshListSelection();
+	}
+
+	/// <summary>首屏「最近打开 / 常用」：点一行直接打开，和本目录里的文件行完全一样。</summary>
+	private void RenderRecents()
+	{
+		if (_recents == null || _recents.Count == 0) return;
+		_list.Children.Add(new Label
+		{
+			Text = "🕘 最近打开 / 常用（" + _recents.Count + "）",
+			FontSize = 12,
+			TextColor = SubColor,
+			Padding = new Thickness(12, 8, 12, 4)
+		});
+		for (int i = 0; i < _recents.Count; i++)
+		{
+			RecentPlan r = _recents[i];
+			if (r == null) continue;
+			string path = r.Path;
+			string size = r.Count > 1 ? r.Count + " 次" : "";
+			Grid row = Row("▮", r.Name, size, Color.FromArgb("#2E9E7B"),
+				delegate { LoadPlan(path); }, Color.FromArgb("#2E9E7B"), false, path);
+			_list.Children.Add(row);
+			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
+		}
+		_list.Children.Add(new Label
+		{
+			Text = "本目录的方案（" + (string.IsNullOrEmpty(_rel) ? "方案组" : _rel) + "）",
+			FontSize = 12,
+			TextColor = SubColor,
+			Padding = new Thickness(12, 10, 12, 4)
+		});
+	}
+
+	private void RenderDirRows()
+	{
+		if (_listSnap == null || _listSnap.Dirs == null) return;
+		for (int i = 0; i < _listSnap.Dirs.Length; i++)
+		{
+			DirEntry d = _listSnap.Dirs[i];
+			if (d == null) continue;
+			string name = d.Name;
+			string targetRel = string.IsNullOrEmpty(_rel) ? name : System.IO.Path.Combine(_rel, name);
 			Grid row = Row("📁", name, "", Color.FromArgb("#2F6BFF"), delegate
 			{
-				_rel = string.IsNullOrEmpty(_rel) ? name : System.IO.Path.Combine(_rel, name);
+				_rel = targetRel;
 				LoadList();
 			});
 			_list.Children.Add(row);
 			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
+	}
 
-		foreach (string f in files)
+	/// <summary>渲染 [_listMatch] 的 [from, to) 行（分页/追加共用）。</summary>
+	private void RenderFileRows(int from, int to)
+	{
+		string curName = "";
+		try { curName = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""); } catch { }
+		if (from < 0) from = 0;
+		if (to > _listMatch.Count) to = _listMatch.Count;
+		for (int i = from; i < to; i++)
 		{
-			string path = f;
-			string name = System.IO.Path.GetFileNameWithoutExtension(f);
-			long kb = 0;
-			try { kb = new FileInfo(f).Length / 1024; } catch { }
+			DirEntry f = _listMatch[i];
+			if (f == null) continue;
+			string path = f.Path;
+			string name = System.IO.Path.GetFileNameWithoutExtension(f.Name ?? "");
+			long kb = f.Size / 1024;
 			bool selected = curName.Length > 0 && string.Equals(name, curName, StringComparison.OrdinalIgnoreCase);
 			// 选中：浅蓝底 + 左 3pt 蓝竖条 + 名字加粗（▮ 也从绿变蓝）；未选中保持原来的白底 + 绿 ▮
 			Color accent = selected ? Color.FromArgb("#2F6BFF") : Color.FromArgb("#2E9E7B");
@@ -2474,22 +2745,176 @@ public class PlanPage : ContentPage
 			_list.Children.Add(row);
 			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
+	}
 
-		if (dirs.Length == 0 && files.Length == 0)
+	private void RenderEmptyStateIfNeeded(string dir)
+	{
+		if (_listSnap == null) return;
+		if (_listSnap.DirCount > 0 || _listSnap.FileCount > 0) return;
+		if (_listQuery.Length > 0)
 		{
-			VerticalStackLayout empty = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12) };
-			empty.Children.Add(new Label { Text = "这个目录里没有 .fan 文件。", FontSize = 12, TextColor = SubColor });
-			empty.Children.Add(new Label { Text = "状态：" + (XyDirs.LastImportInfo ?? ""), FontSize = 11, TextColor = SubColor });
-			empty.Children.Add(new Label { Text = dir, FontSize = 10, TextColor = SubColor });
-			Button again = new Button { Text = "重新导入自带方案", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
-			again.Clicked += delegate { _ = ReimportAsync(); };
-			empty.Children.Add(again);
-			Button imp = new Button { Text = "从文件导入 .fan", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
-			imp.Clicked += delegate { _ = ImportAsync(); };
-			empty.Children.Add(imp);
-			_list.Children.Add(empty);
+			_list.Children.Add(new Label
+			{
+				Text = "没有文件名包含「" + _listQuery + "」的方案。",
+				FontSize = 12,
+				TextColor = SubColor,
+				Margin = new Thickness(16, 12)
+			});
+			return;
 		}
-		PerfLog("LoadList x" + _planRowPaths.Count, perfList.ElapsedMilliseconds);
+		VerticalStackLayout empty = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12) };
+		empty.Children.Add(new Label { Text = "这个目录里没有 .fan 文件。", FontSize = 12, TextColor = SubColor });
+		empty.Children.Add(new Label { Text = "状态：" + (XyDirs.LastImportInfo ?? ""), FontSize = 11, TextColor = SubColor });
+		empty.Children.Add(new Label { Text = dir, FontSize = 10, TextColor = SubColor });
+		Button again = new Button { Text = "重新导入自带方案", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White };
+		again.Clicked += delegate { _ = ReimportAsync(); };
+		empty.Children.Add(again);
+		Button imp = new Button { Text = "从文件导入 .fan", FontSize = 12, HeightRequest = 36, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
+		imp.Clicked += delegate { _ = ImportAsync(); };
+		empty.Children.Add(imp);
+		_list.Children.Add(empty);
+	}
+
+	/// <summary>给状态行用的数字（35,769 这种带千分位，肉眼好读）。</summary>
+	private static string NumText(int n)
+	{
+		return n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+	}
+
+	/// <summary>底部状态行 + 「加载更多 / 全部加载」按钮（只在有更多行时出现）。</summary>
+	private void UpdateListFooter()
+	{
+		int total = _listSnap == null ? 0 : _listSnap.FileCount;
+		if (_listBusyAll)
+		{
+			_listFoot.Text = "正在加载 " + NumText(_listShown) + " / " + NumText(_listMatch.Count) + "…（可继续滚动；嫌慢可点 ✕ 清空搜索或换目录）";
+		}
+		else if (_listQuery.Length > 0)
+		{
+			_listFoot.Text = (_listCapped
+					? "匹配超过 " + NumText(PlanFilterCap) + " 条，只取前 " + NumText(PlanFilterCap) + " 条（多输几个字缩小范围）"
+					: "匹配 " + NumText(_listMatch.Count) + " 条")
+				+ " · 已显示 " + NumText(_listShown) + (_listTiming.Length > 0 ? " · " + _listTiming : "");
+		}
+		else
+		{
+			_listFoot.Text = "已显示 " + NumText(_listShown) + " / 共 " + NumText(total) + (_listTiming.Length > 0 ? " · " + _listTiming : "");
+		}
+		bool more = _listShown < _listMatch.Count;
+		SetFootButtons(more && !_listBusyAll, more && !_listBusyAll);
+		if (_listMoreBtn != null) _listMoreBtn.Text = "加载更多（再 " + PlanListPageSize + "）";
+		if (_listAllBtn != null) _listAllBtn.Text = "全部加载 (" + NumText(_listMatch.Count) + ")";
+	}
+
+	private void SetFootButtons(bool more, bool all)
+	{
+		if (_listFootButtons == null) return;
+		_listFootButtons.IsVisible = more || all;
+		if (_listMoreBtn != null) _listMoreBtn.IsVisible = more;
+		if (_listAllBtn != null) _listAllBtn.IsVisible = all;
+	}
+
+	private void BuildListFooter()
+	{
+		_listMoreBtn = new Button
+		{
+			Text = "加载更多（再 " + PlanListPageSize + "）",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = Color.FromArgb("#1E4FD8")
+		};
+		_listMoreBtn.Clicked += delegate { AppendMorePlanRows(PlanListPageSize); };
+		_listAllBtn = new Button
+		{
+			Text = "全部加载",
+			FontSize = 12,
+			HeightRequest = 34,
+			CornerRadius = 8,
+			BackgroundColor = Color.FromArgb("#FFF4E5"),
+			TextColor = Color.FromArgb("#B26A00")
+		};
+		_listAllBtn.Clicked += delegate { _ = LoadAllPlanRowsAsync(); };
+		_listFootButtons = new Grid
+		{
+			ColumnSpacing = 8,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Auto },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		_listFootButtons.Add(_listMoreBtn, 0, 0);
+		_listFootButtons.Add(_listAllBtn, 1, 0);
+		_listFootButtons.IsVisible = false;
+		_listFooter.Children.Add(_listFoot);
+		_listFooter.Children.Add(_listFootButtons);
+	}
+
+	/// <summary>「加载更多」：只追加新行，不重建已经显示的行（footer 先摘下来再放回最后）。</summary>
+	private void AppendMorePlanRows(int count)
+	{
+		if (_listSnap == null || count <= 0) return;
+		if (_listShown >= _listMatch.Count)
+		{
+			UpdateListFooter();
+			return;
+		}
+		int to = Math.Min(_listMatch.Count, _listShown + count);
+		bool footerThere = _list.Children.Contains(_listFooter);
+		if (footerThere) _list.Children.Remove(_listFooter);
+		RenderFileRows(_listShown, to);
+		_listShown = to;
+		if (footerThere) _list.Children.Add(_listFooter);
+		UpdateListFooter();
+		RefreshListSelection();
+	}
+
+	/// <summary>
+	/// 「全部加载」：用户明确要求时一次铺完，但要先提示可能卡。
+	/// 为了别一次性把主线程钉死，按 500 行一块用 Dispatcher 分批追加（界面还能滚）。
+	/// </summary>
+	private async System.Threading.Tasks.Task LoadAllPlanRowsAsync()
+	{
+		if (_listBusyAll || _listSnap == null) return;
+		int remain = _listMatch.Count - _listShown;
+		if (remain <= 0)
+		{
+			UpdateListFooter();
+			return;
+		}
+		bool ok = await DisplayAlert(
+			"全部加载",
+			"要一次显示 " + NumText(_listMatch.Count) + " 行（还有 " + NumText(remain) + " 行没显示）。\n"
+			+ "行数很多时可能卡几秒、也占内存；只想找某个方案的话，用上面的搜索框更快。\n\n仍要继续吗？",
+			"继续", "取消");
+		if (!ok) return;
+		_listBusyAll = true;
+		int token = ++_listPumpSeq;
+		UpdateListFooter();
+		PumpAllPlanRows(token);
+	}
+
+	private void PumpAllPlanRows(int token)
+	{
+		if (token != _listPumpSeq || !_listBusyAll) return;
+		if (_listShown >= _listMatch.Count)
+		{
+			_listBusyAll = false;
+			UpdateListFooter();
+			return;
+		}
+		AppendMorePlanRows(500);
+		try
+		{
+			if (Dispatcher != null) Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(16), delegate { PumpAllPlanRows(token); });
+			else PumpAllPlanRows(token);
+		}
+		catch
+		{
+			PumpAllPlanRows(token);
+		}
 	}
 
 	/// <summary>
@@ -3192,6 +3617,8 @@ public class PlanPage : ContentPage
 		}
 		// 写盘后缓存必须失效：同一秒内 mtime 可能不变，否则重载会拿到旧树
 		InvalidatePlanCache();
+		// 列表里这一行的大小/时间也可能变了（目录 mtime 在部分文件系统上不随文件内容变）
+		try { DirIndex.ClearDir(System.IO.Path.GetDirectoryName(_currentPath)); } catch { }
 		LoadPlan(_currentPath);
 		if (selectIndex >= 0 && selectIndex < _current.Steps.Count) SelectStep(selectIndex);
 		if (!string.IsNullOrEmpty(okMsg)) Toast(okMsg);
@@ -3419,6 +3846,8 @@ public class PlanPage : ContentPage
 				_cacheScheme = _tree;
 			}
 			_currentPath = path;
+			// 「最近打开 / 常用」：记到 XY\最近方案.txt。方案列表首屏先摆这 20 个，页面立刻有内容。
+			try { RecentPlans.Touch(XyDirs.Root, path); } catch { }
 			// 属性库：方案目录（或上一级）自带 XY\自定属性.sh5 的就用它（和逍遥读方案那套一致）；
 			// 没有才回落到 XY 根目录 / 内置属性表。必须在逐步校验之前切，否则 ✗ 判得和计算不一致。
 			try { XyInstalledAttr.UseForPlan(path); } catch { }

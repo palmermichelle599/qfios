@@ -884,7 +884,11 @@ internal static class W1Kit
 		return value.ToString("00");
 	}
 
-	/// <summary>方案执行时由 .fan 的 1024 字节「查询参数表」指定的参数下标（null = 用界面参数池）。</summary>
+	/// <summary>
+	/// 方案执行时由 .fan 的 1024 字节「查询参数表」指定的参数下标（null = 方案里没有这张表）。
+	/// 注意：它只是**兜底**那一档 —— 池的实际来源见 ParamCsx.ResolvePlan：
+	/// 默认选择.csx → 方案引用的 csx → 这张表 → 界面池。
+	/// </summary>
 	public static int[] CanshuOverride;
 
 	/// <summary>
@@ -971,15 +975,20 @@ internal static class W1Kit
 	public static IEnumerable<W1F> PoolFormulas(W1D d, int mode)
 	{
 		List<int> act = new List<int>();
-		// .fan 里的「1024 字节查询参数表」（选择公式查询参数 动作码 0）优先：
-		// 原来这里只看 ParamPool.Selected，CanshuOverride 虽然被赋值却没有任何地方读，
-		// 于是所有方案都用同一个默认参数池 —— 参数表不同的方案会算出一样的结果。
+		// 参数池来源（三端同一套优先级，见 ParamCsx）：
+		//   ① XY\参数选择\默认选择.csx —— 逍遥现场勾选文件（最高）；
+		//   ② 方案里显式指定/引用的 .csx；
+		//   ③ .fan 里的「1024 字节查询参数表」（选择公式查询参数 动作码 0）—— 仅兜底。
+		// 原来这里只看 ParamPool.Selected / CanshuOverride，csx 根本没读，
+		// 于是三端各用各的池：手机端永远 48 项，桌面版也用不上现场勾选。
 		int[] over = CanshuOverride;
-		if (over != null && over.Length > 0)
+		ParamCsx.Pick pool = ParamCsx.ResolvePlan(over);
+		if (pool != null)
 		{
-			for (int i = 0; i < over.Length; i++)
+			for (int i = 0; i < pool.Ids.Length; i++)
 			{
-				if (over[i] >= 0 && over[i] < MxyEngine.CanshuMax) act.Add(over[i]);
+				int id = pool.Ids[i];
+				if (id >= 0 && id < MxyEngine.CanshuMax) act.Add(id);
 			}
 		}
 		else
@@ -990,7 +999,7 @@ internal static class W1Kit
 			}
 		}
 		act.Sort();
-		string src = (over != null && over.Length > 0) ? "方案表" : "界面池";
+		string src = pool != null ? pool.Label : "界面池";
 		if (act.Count == 0)
 		{
 			src = "全量";
@@ -1751,6 +1760,13 @@ internal static class W1Engine
 				int segs = p.Level - 3;
 				for (int s = 2; s <= segs; s++)
 				{
+					// 段长 = 阈值（anJieDuan 相邻差）。阈值为 0 时源码那个 for 一次都不进、
+					// nFit 保持 0，随后只判 `nFit < 本段阈值`（36483 / 36529 / 36575 / 36621 …），
+					// 0 < 0 为假 ⇒ 这一级恒通过。原来把「空段」当不通过（RunAtLeast 的
+					// `to <= from` 直接 return false），于是凡是「N 级 + 后 0 期」的方案
+					// （杀一尾 就是「连错 18 期后连准 0 期」，[41]=18、[42]=0）每一条候选
+					// 都在二级段被判掉，命中公式恒 0、结果十尾全 0 次。
+					if (p.Thr[s] <= 0) continue;
 					if (!RunAtLeast(d, f, dd[s - 1], dd[s], !p.Cuo[s + 3], p.Thr[s], mode)) return false;
 				}
 				return true;
@@ -1762,6 +1778,9 @@ internal static class W1Engine
 				int fit, wu;
 				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
 				if (!(fit == p.Thr[2] && wu < 2)) return false;
+				// 第二段的段长 = 本段阈值；阈值为 0 时源码同样只判 `nFit < 阈值`（37090/37095），
+				// 空段恒通过，不能按「不通过」处理（同 5..15 级那条注释）。
+				if (p.Thr[3] <= 0) return true;
 				return RunAtLeast(d, f, dd[1], dd[2], p.Level == 16, p.Thr[3], mode);
 			}
 			case 18:
@@ -1771,6 +1790,7 @@ internal static class W1Engine
 				int fit, wu;
 				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
 				if (!(fit >= p.Thr[2] && fit <= p.Thr[3] && wu < 2)) return false;
+				if (p.Thr[4] <= 0) return true;
 				return RunAtLeast(d, f, dd[1], dd[2], p.Level == 18, p.Thr[4], mode);
 			}
 			default:
