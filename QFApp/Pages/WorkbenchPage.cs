@@ -105,6 +105,9 @@ public class WorkbenchPage : ContentPage
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
 	/// <summary>从公式库导入的公式（窗口1 用；非空时查询只算这些，不再用参数池）。</summary>
 	private string _imported = "";
+	/// <summary>开跑前那次概率估算的 log10(期望命中数)；不估算时为 NaN。</summary>
+	private double _lastSanityLog10E = double.NaN;
+	private int _lastSanityWindowN, _lastSanityModN;
 
 	// ---------- 界面记忆（统一走 Services/UiState.cs，键 = ui.window{N}.xxx） ----------
 	/// <summary>本页负责的窗口编号（query=1、verify=2 … group=6）。六个窗口各记一份，互不串味。</summary>
@@ -1405,6 +1408,46 @@ public class WorkbenchPage : ContentPage
 		return (i >= 0 && i < MxyEngine.ClassNames.Length) ? MxyEngine.ClassNames[i] : "单特类";
 	}
 
+	/// <summary>
+	/// 窗口1 开跑前的概率预警（只提示，不改计算）。
+	/// 只对真正按「级别」筛候选的查询类功能估算：级别 0/1 的候选 = 参数池组合 × 数值项档数，
+	/// 与引擎 PoolFormulas 的枚举口径一致；导入公式 / 其它级别不估（口径不同，硬估会误导）。
+	/// </summary>
+	private string QuerySanity(string func, out double log10E)
+	{
+		log10E = double.NaN;
+		if (_mode != "query") return null;
+		if (!string.IsNullOrEmpty(_imported)) return null;        // 导入公式：候选数是公式行数，不是组合数
+		if (func != "查询" && func != "球模查询" && func != "区域查询") return null;
+		int level = _level.SelectedIndex;                          // [2] 公式级别
+		int terms = _terms.SelectedIndex + 1;                      // [6]+1 公式项数
+		// 阶段期数 = [41] 第 1 段阈值；级别 1 的命中数 [42] 界面只按源码默认 1 走（见 ApplyLevelRange）。
+		return XyPlanSanity.Warn(ClassName(), terms, level, s_stageN, 1,
+			ParamPool.Count, ClassMod(), s_stageKind == 1, out log10E);
+	}
+
+	/// <summary>内核输出里「一条公式都没找到」的特征（照 XyFuncs_Window1 的收尾文本）。</summary>
+	private static bool LooksEmptyResult(string s)
+	{
+		if (string.IsNullOrWhiteSpace(s)) return true;
+		return s.IndexOf("本次没有符合条件的公式", StringComparison.Ordinal) >= 0
+			|| s.IndexOf("共找到符合条件的公式0条", StringComparison.Ordinal) >= 0;
+	}
+
+	/// <summary>
+	/// 空结果补一句：只有「开跑前估算过 E&lt;1」且本次结果确实为空才追加，
+	/// 免得把正常的空结果当成程序没跑。
+	/// </summary>
+	private string AddSanityHint(string shown, bool empty)
+	{
+		if (!empty || double.IsNaN(_lastSanityLog10E) || _lastSanityLog10E >= 0.0) return shown;
+		string line = "提示：本次设置期望命中约 " + XyPlanSanity.FormatE(_lastSanityLog10E)
+			+ " 条，空结果属正常；可把级别改为「" + _lastSanityWindowN + "期内命中"
+			+ XyPlanSanity.SuggestHitM(_lastSanityWindowN, _lastSanityModN) + "期」或降低连续期数。";
+		if (string.IsNullOrEmpty(shown)) return line;
+		return shown.TrimEnd() + "\r\n" + line;
+	}
+
 	private List<FormulaParser.Formula> ResolveFormulas(out string note)
 	{
 		string text = _imported ?? "";
@@ -1494,6 +1537,22 @@ public class WorkbenchPage : ContentPage
 		}
 		string funcPickerName = WindowSpec.CleanName(func);
 
+		// 「这个设置几乎算不出公式」预警（只提示，不改计算）：窗口1 的级别 0/1 按概率估一次，
+		// 期望命中数 <0.01 强提示、<1 弱提示，先让用户确认再开跑，避免白等几分钟拿空结果。
+		_lastSanityLog10E = double.NaN;
+		double sanityLog10E;
+		string sanity = QuerySanity(funcPickerName, out sanityLog10E);
+		if (!string.IsNullOrEmpty(sanity))
+		{
+			_lastSanityLog10E = sanityLog10E;
+			_lastSanityWindowN = s_stageN;
+			_lastSanityModN = ClassMod();
+			bool go = await DisplayAlertAsync(
+				sanityLog10E < Math.Log10(XyPlanSanity.StrongBelow) ? "这个设置可能算不出公式" : "设置提醒",
+				sanity, "继续", "取消");
+			if (!go) return;
+		}
+
 		// 原版功能注册表优先（按源码移植的实现），后面才是历史兜底。
 		// 一定要丢到后台线程：查询组合量可达千万级，跑在 UI 线程上就是「卡死」。
 		if (XyFuncRegistry.Has(funcPickerName))
@@ -1508,7 +1567,10 @@ public class WorkbenchPage : ContentPage
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, runCtx, 180000);
+				bool empty = LooksEmptyResult(outp);
 				outp = ApplyDisplayChoice(outp);
+				// 跑空结果后补一句：之前估算 E<1 时说明「空属正常」，避免用户以为程序没跑
+				outp = AddSanityHint(outp, empty);
 				ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + outp));
 			}
 			catch (OperationCanceledException)
@@ -1593,7 +1655,9 @@ public class WorkbenchPage : ContentPage
 		}
 		try
 		{
+			bool empty = _mode == "query" && LooksEmptyResult(work.Result);
 			string res = _mode == "query" ? ApplyDisplayChoice(work.Result) : work.Result;
+			if (empty) res = AddSanityHint(res, true);
 			ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + res));
 			_calcCard.Finish("计算完成");
 		}

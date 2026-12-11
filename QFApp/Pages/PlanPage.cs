@@ -201,6 +201,9 @@ public class PlanPage : ContentPage
 	private CalcProgressCard _calcCard;
 	private bool _running;
 	private System.Threading.CancellationTokenSource _cts;
+	/// <summary>开跑前概率估算的 log10(期望命中数)；不估算时为 NaN，用于空结果补一句。</summary>
+	private double _planSanityLog10E = double.NaN;
+	private int _planSanityWindowN, _planSanityModN;
 
 	// ---------------------------------------------------------------- 设置记忆（窗口7）
 	// 统一走 Services/UiState.cs：键 = ui.window7.xxx（通用档）/ ui.window7.plan{hash}.xxx（按方案一档）。
@@ -352,7 +355,7 @@ public class PlanPage : ContentPage
 	/// 页头「▶ 开始 / ⏹ 停止」：空闲 → 按「计算方案」下拉启动计算；计算中 → 走 StopRun 取消
 	/// （XyProgress.RequestCancel，结果区显示「已中断：已算 N/M」）。
 	/// </summary>
-	private void ToggleRun()
+	private async void ToggleRun()
 	{
 		if (_running)
 		{
@@ -362,7 +365,64 @@ public class PlanPage : ContentPage
 		string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
 		// 「目录连算」和「更多功能」里那一项是同一件事：走 RunMoreAsync 才按源码写 XY\方案连算
 		if (f == "目录连算") { _ = RunMoreAsync("目录连算"); return; }
+		// 「这个设置几乎算不出公式」预警：按当前方案里窗口1 的设置表先估一次，
+		// 期望命中数 <0.01/ <1 都先弹确认框；只提示，不改方案、不改计算。
+		_planSanityLog10E = double.NaN;
+		try
+		{
+			double le;
+			string warn = QFApp.Services.XyPlanSanity.WarnPlan(_tree, out le);
+			if (!string.IsNullOrEmpty(warn))
+			{
+				_planSanityLog10E = le;
+				_planSanityWindowN = PlanSanityWindowN();
+				_planSanityModN = PlanSanityModN();
+				bool go = await DisplayAlertAsync(
+					le < Math.Log10(QFApp.Services.XyPlanSanity.StrongBelow) ? "这个设置可能算不出公式" : "设置提醒",
+					warn, "继续", "取消");
+				if (!go) return;
+			}
+		}
+		catch
+		{
+			// 估算失败绝不能挡住正常开跑
+		}
 		_ = RunAsync(f, _opTerms.Text);
+	}
+
+	/// <summary>方案里窗口1「设置窗口控件值」的连续期数（估不出来返回 0，只影响补句文案）。</summary>
+	private int PlanSanityWindowN()
+	{
+		try
+		{
+			for (int i = 0; i < _tree.Flat.Count; i++)
+			{
+				XyFanStep st = _tree.Flat[i];
+				if (st != null && st.Window == 1 && st.WorkType == 1)
+					return (int)PlanStepCheck.SetValuesOf(_tree, st)[41];
+			}
+		}
+		catch { }
+		return 0;
+	}
+
+	/// <summary>方案里窗口1 设置表的公式类模数（估不出来按 49）。</summary>
+	private int PlanSanityModN()
+	{
+		try
+		{
+			for (int i = 0; i < _tree.Flat.Count; i++)
+			{
+				XyFanStep st = _tree.Flat[i];
+				if (st != null && st.Window == 1 && st.WorkType == 1)
+				{
+					int cls = (int)PlanStepCheck.SetValuesOf(_tree, st)[3];
+					return (cls >= 0 && cls < MxyEngine.ClassMods.Length) ? MxyEngine.ClassMods[cls] : 49;
+				}
+			}
+		}
+		catch { }
+		return 49;
 	}
 
 	/// <summary>刷新页头按钮状态：计算中红「⏹ 停止」，空闲蓝「▶ 开始」（位置不变）。</summary>
@@ -1326,7 +1386,7 @@ public class PlanPage : ContentPage
 		}
 		_infoPanel.Children.Add(new Label
 		{
-			Text = "判定级别照源码：有效 = m_nValidFangan=2；有错 = 1（有规则本地判不了，源码这条路径不产生 1）；无效 = 0（任一步骤 return 0 就整个方案无效）。还没实现的规则：① 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；② 文本参数（m_iPosPathfile）为空或本机目录不存在——逍遥运行时会从窗口/默认值取，.fan 里读不到。GetValidXyWindowtext(19057) 只做文本框编号映射、不查运行时内容，所以不再据此标「有错」；属性下标超过内置类别数的按自定属性处理，只记说明不算无效。",
+			Text = "判定级别照源码：有效 = m_nValidFangan=2；有错 = 1（有规则本地判不了，源码这条路径不产生 1）；无效 = 0（任一步骤 return 0 就整个方案无效）。无效即中止计算，结果区只出逍遥原文「方案检验无效,计算过程中止.」——桌面版 XyRunner.Run 也是同一道闸。还没实现的规则：① 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；② 文本参数（m_iPosPathfile）为空或本机目录不存在——逍遥运行时会从窗口/默认值取，.fan 里读不到。GetValidXyWindowtext(19057) 只做文本框编号映射、不查运行时内容，所以不再据此标「有错」；属性类下标的上界用运行时真实值 内置 25 + 本机自定属性条数，超出即无效（例如别的机器存的 [3]=260，本机属性类不够就判无效，和逍遥一致）。",
 			FontSize = 10,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap,
@@ -3518,6 +3578,8 @@ public class PlanPage : ContentPage
 		Stopwatch sw = Stopwatch.StartNew();
 		string outp = "";
 		string baseLine = "";
+		bool planRejected = false;
+		string planWhy = "";
 		try
 		{
 			if (DrawStore.Rows.Count == 0 || DrawStore.LoadedType != DrawRepo.Current) await DrawStore.LoadAsync(true);
@@ -3567,10 +3629,38 @@ public class PlanPage : ContentPage
 			// 只靠「停止」按钮中断（StopRun → XyProgress.RequestCancel）。
 			// 进度总数按「步骤数 × 连算期数」估（内核每个步骤 Bump 一次，见 XyFuncs_Window7.cs 561 行）
 			int steps = _current != null ? Math.Max(1, _current.Steps.Count) : 1;
-			_calcCard.Start("方案运算", steps * terms);
-			outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx, 0);
-			if (token.IsCancellationRequested) outp = "已停止。";
-			_progress.Progress = 1.0;
+
+			// ---- 方案有效性预检：照逍遥 MakeFanganComputer(BaseData.cpp:40358) ----
+			// 先跑 JudgeCanshuValid（逐步骤 PlanStepCheck.CheckStep），任一 Invalid 就只输出逍遥原文
+			// 「方案检验无效,计算过程中止.」，一步都不算。桌面版 XyRunner.Run 是同一道闸（同一份逻辑）；
+			// 手机端以前缺这一步，才会出现「逍遥判无效、我们照算并出结果」
+			// （数字循环验证30组合 的 [3]=260 就是这么漏过去的）。
+			if (_tree != null)
+			{
+				try
+				{
+					PlanStepCheck.PlanCheckResult pv = PlanStepCheck.CheckPlan(_tree);
+					if (!pv.Ok) planWhy = pv.Detail;
+				}
+				catch
+				{
+					// 校验器自己出错绝不能挡住正常开跑（和桌面版 CheckPlanValid 同一口径）
+				}
+			}
+			if (planWhy.Length > 0)
+			{
+				planRejected = true;
+				_progress.Progress = 1.0;
+				// 第一行 = 逍遥原文（逐字一致）；后面列出第几步、哪条规则、值多少，方便对方案
+				outp = PlanStepCheck.InvalidPlanText + "\r\n" + planWhy;
+			}
+			else
+			{
+				_calcCard.Start("方案运算", steps * terms);
+				outp = await XyFuncRegistry.RunOffThreadAsync(func, ctx, 0);
+				if (token.IsCancellationRequested) outp = "已停止。";
+				_progress.Progress = 1.0;
+			}
 		}
 		catch (OperationCanceledException)
 		{
@@ -3591,6 +3681,11 @@ public class PlanPage : ContentPage
 				if (!outp.StartsWith("已中断"))
 					outp = (string.IsNullOrEmpty(head) ? "已中断。" : head) + "\r\n" + outp;
 			}
+			else if (planRejected)
+			{
+				// 校验没过：没启动计算，进度卡不显示「计算完成」，直接报「检验未通过」
+				_calcCard.Finish("检验未通过");
+			}
 			else
 			{
 				_calcCard.Finish("计算完成");
@@ -3602,12 +3697,35 @@ public class PlanPage : ContentPage
 			_busy.IsVisible = false;
 			_progress.IsVisible = false;
 		}
-		// 执行说明：方案里有无效步骤时照原版「整个方案无效」，结果开头先提醒，别让人把它当有效方案用
-		if (_flowHasInvalid && !string.IsNullOrEmpty(outp) && !outp.StartsWith("已停止"))
+		// 执行说明：方案里有无效步骤时照原版「整个方案无效」，结果开头先提醒，别让人把它当有效方案用。
+		// 校验没过那条路已经把逍遥原文放在第一行了，不再往前面加这行，免得把原文挤走。
+		if (_flowHasInvalid && !planRejected && !string.IsNullOrEmpty(outp) && !outp.StartsWith("已停止"))
 		{
 			outp = "[注意] 方案含无效步骤（见「管理」页 ✗），按原版规则整个方案无效，以下结果仅供参考。\n" + outp;
 		}
-		ResultPanel.Set(_result, "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + DrawStore.StaleSuffix() + "\n") + ResultFormat.Tidy(outp));
+		string shown = "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + DrawStore.StaleSuffix() + "\n") + ResultFormat.Tidy(outp);
+		// 跑空结果后补一句：开跑前估过 E<1、这次确实一条公式都没有，就说明「空属正常」
+		if (!double.IsNaN(_planSanityLog10E) && _planSanityLog10E < 0.0 && PlanLooksEmpty(outp))
+		{
+			shown = shown.TrimEnd() + "\r\n提示：本次设置期望命中约 " + QFApp.Services.XyPlanSanity.FormatE(_planSanityLog10E)
+				+ " 条，空结果属正常；可把级别改为「" + _planSanityWindowN + "期内命中"
+				+ QFApp.Services.XyPlanSanity.SuggestHitM(_planSanityWindowN, _planSanityModN) + "期」或降低连续期数。";
+		}
+		ResultPanel.Set(_result, shown);
+		// 校验没过：除了结果区，再弹一次（逍遥原文 + 哪一步哪条），别让人以为「跑完了没结果」
+		if (planRejected)
+		{
+			try { await DisplayAlertAsync("方案检验无效", PlanStepCheck.InvalidPlanText + "\r\n" + planWhy, "好"); }
+			catch { }
+		}
+	}
+
+	/// <summary>方案输出里「一条公式都没找到」的特征（照窗口1 查询的收尾文本）。</summary>
+	private static bool PlanLooksEmpty(string s)
+	{
+		if (string.IsNullOrWhiteSpace(s)) return true;
+		return s.IndexOf("本次没有符合条件的公式", StringComparison.Ordinal) >= 0
+			|| s.IndexOf("共找到符合条件的公式0条", StringComparison.Ordinal) >= 0;
 	}
 
 

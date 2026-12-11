@@ -302,6 +302,53 @@ public static class DrawRepo
 	public static bool OfflineSwitched;
 
 	/// <summary>
+	/// 刷新当前彩种（自动更新/手动刷新都走这里）：
+	///   新澳门私 → 统一更新器 DrawUpdater（多源自动切换、12 秒超时、只增不减合并、
+	///              写前备份、原子替换、失败静默 + 5 分钟退避，全程不弹窗）；
+	///   其它彩种 → 各自的 FetchUrl / 仓库地址（原管线）。
+	/// 永不抛异常；返回 true = 这次真的写进了新数据。
+	/// </summary>
+	public static async Task<bool> UpdateCurrentAsync()
+	{
+		if (!DrawUpdater.Supports(Cur))
+		{
+			try { return await UpdateAsync(); }
+			catch { return false; }
+		}
+
+		// 用户明确切到「离线」时不联网（和原来的语义一致），只提示一行
+		if (!AppMode.Online)
+		{
+			LastDetail = "离线模式：不联网更新，使用本地缓存/包内数据（首页切到「在线」可更新）";
+			LastFailText = "";
+			return false;
+		}
+
+		DrawUpdateResult r = null;
+		try { r = await DrawUpdater.RunAsync(LocalPath(Cur), null, false); }
+		catch { r = null; }
+		if (r == null)
+		{
+			LastDetail = "更新失败：更新器返回空";
+			return false;
+		}
+
+		LastDetail = "统一更新器：" + r.Summary();
+		if (r.Ok)
+		{
+			LastFailText = "";
+			return r.Wrote;
+		}
+		// 失败只留一行文字（界面显示 DrawUpdater.StatusLine()），不弹框
+		if (!r.Skipped)
+		{
+			LastFailText = "开奖数据更新失败（" + r.Reason + "），仍用本地数据。";
+			LogEvent("[开奖更新失败] " + (Cur != null ? Cur.Name : ""), new List<string> { r.Reason });
+		}
+		return false;
+	}
+
+	/// <summary>
 	/// 联网更新当前彩种；有新数据返回 true。
 	/// forceOnline=true 时忽略离线模式（用户明确点了「刷新/抓取/补齐到最新」，那就是要联网）。
 	/// </summary>

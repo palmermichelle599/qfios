@@ -126,15 +126,39 @@ public class DrawListPage : ContentPage
 		}
 		FillYears();
 		Render();
+		RefreshStatusText();
 	}
 
 	private async System.Threading.Tasks.Task RefreshAsync()
 	{
-		_status.Text = "正在联网更新…";
-		try { await DrawRepo.UpdateAsync(); } catch { }
+		_status.Text = "数据：正在联网更新…";
+		_status.TextColor = SubColor;
+		try { await DrawRepo.UpdateCurrentAsync(); } catch { }
 		await DrawStore.LoadAsync(true);
 		FillYears();
 		Render();
+	}
+
+	/// <summary>
+	/// 顶部状态条：一行文字（不是弹窗）。
+	///   成功 →「数据：第 344 期（今日 21:36 更新）」
+	///   失败 →「数据：第 344 期（更新失败，使用本地）」
+	/// </summary>
+	private void RefreshStatusText()
+	{
+		try
+		{
+			string line = DrawUpdater.StatusLine(DrawRepo.LocalPath(DrawRepo.Cur));
+			if (DrawStore.Rows.Count > 0)
+				line += " · 共 " + DrawStore.Rows.Count + " 期";
+			_status.Text = line;
+			_status.TextColor = line.IndexOf("失败", StringComparison.Ordinal) >= 0
+				? Color.FromArgb("#C46A00")
+				: Color.FromArgb("#2E9E7B");
+		}
+		catch
+		{
+		}
 	}
 
 	private void FillYears()
@@ -169,8 +193,8 @@ public class DrawListPage : ContentPage
 			return;
 		}
 
-		Draw latest = rows[rows.Count - 1];
-		_status.Text = "数据完整 · 共 " + rows.Count + " 期 · 最新 " + latest.Date;
+		// 顶部状态条只显示「数据：第 N 期（…更新）」这一行文字，不弹框
+		RefreshStatusText();
 
 		string yearFilter = null;
 		if (_year.SelectedIndex >= 0 && _year.SelectedIndex < _year.Items.Count)

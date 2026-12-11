@@ -14,6 +14,13 @@ public class HomePage : ContentPage
 	private readonly VerticalStackLayout _drawSlots = new VerticalStackLayout { Spacing = 0 };
 	private Button _switchBtn;
 	private IDispatcherTimer _autoTimer;
+	/// <summary>「数据：第 344 期（今日 21:36 更新）」——一行文字，不是弹窗。</summary>
+	private readonly Label _drawStatus = new Label
+	{
+		Text = "",
+		FontSize = 11,
+		TextColor = Color.FromArgb("#CFE7DE")
+	};
 	private readonly Label _drawTitle = new Label
 	{
 		Text = "正在加载开奖数据…",
@@ -188,8 +195,28 @@ public class HomePage : ContentPage
 		_drawTitle.TextColor = Color.FromArgb("#CFE7DE");
 		col.Children.Add(_drawTitle);
 		col.Children.Add(_drawSlots);
+		col.Children.Add(_drawStatus);
 		card.Content = col;
 		return card;
+	}
+
+	/// <summary>
+	/// 刷新那一行状态文字（**文字，不弹窗**）：
+	///   成功 →「数据：第 344 期（今日 21:36 更新）」
+	///   失败 →「数据：第 344 期（更新失败，使用本地）」
+	/// </summary>
+	private void RefreshStatusText()
+	{
+		try
+		{
+			string text = DrawUpdater.StatusLine(DrawRepo.LocalPath(DrawRepo.Cur));
+			_drawStatus.Text = text;
+			bool bad = text.IndexOf("失败", StringComparison.Ordinal) >= 0;
+			_drawStatus.TextColor = bad ? Color.FromArgb("#FFD08A") : Color.FromArgb("#CFE7DE");
+		}
+		catch
+		{
+		}
 	}
 
 	/// <summary>按当前彩种间隔启动/停止自动更新（高频彩种用）。</summary>
@@ -213,12 +240,13 @@ public class HomePage : ContentPage
 			{
 				try
 				{
-					bool ch = await DrawRepo.UpdateAsync();
+					bool ch = await DrawRepo.UpdateCurrentAsync();
 					if (ch)
 					{
 						await DrawStore.LoadAsync(true);
 						FillDraws();
 					}
+					RefreshStatusText();
 				}
 				catch
 				{
@@ -242,7 +270,7 @@ public class HomePage : ContentPage
 		{
 			if (DrawRepo.Cur != null && DrawRepo.Cur.AutoRefreshSeconds > 0)
 			{
-				await DrawRepo.UpdateAsync();
+				await DrawRepo.UpdateCurrentAsync();
 			}
 		}
 		catch
@@ -250,6 +278,7 @@ public class HomePage : ContentPage
 		}
 		await DrawStore.LoadAsync(true);
 		FillDraws();
+		RefreshStatusText();
 		if (_switchBtn != null) _switchBtn.Text = DrawRepo.Cur.Name + "  ⇄";
 		RestartAutoRefresh();
 	}
@@ -326,51 +355,50 @@ public class HomePage : ContentPage
 		{
 			await DrawStore.LoadAsync(false);
 			FillDraws();
-			// 进页面就后台联网更新，有新数据再刷新（实时到最新一期）
+			RefreshStatusText();
+			// 进页面就后台联网更新，有新数据再刷新（实时到最新一期）；不阻塞、不弹窗
 			_ = AutoUpdateAsync();
 		}
 		catch (Exception)
 		{
 			_drawTitle.Text = "开奖数据未就绪";
 			_drawSlots.Children.Clear();
+			RefreshStatusText();
 		}
 	}
 
-	/// <summary>后台自动更新；有变化就重载并重绘。</summary>
+	/// <summary>后台自动更新；有变化就重载并重绘（状态文字跟着刷新，永不弹框）。</summary>
 	private async System.Threading.Tasks.Task AutoUpdateAsync()
 	{
 		try
 		{
-			bool changed = await DrawRepo.UpdateAsync();
-			if (!changed) return;
-			await DrawStore.LoadAsync(true);
-			FillDraws();
+			bool changed = await DrawRepo.UpdateCurrentAsync();
+			if (changed)
+			{
+				await DrawStore.LoadAsync(true);
+				FillDraws();
+			}
+			RefreshStatusText();
 		}
 		catch
 		{
+			RefreshStatusText();
 		}
 	}
 
-	/// <summary>手动「更新到最新」：强制联网 + 重读本地记录并重新解析。</summary>
+	/// <summary>
+	/// 手动「更新到最新」：强制联网 + 重读本地记录并重新解析。
+	/// 按用户要求改成**只更新状态文字**，不弹任何框（失败也是一行文字 + 日志）。
+	/// </summary>
 	private async System.Threading.Tasks.Task RefreshNowAsync(bool toast)
 	{
 		_drawTitle.Text = "正在更新…";
-		bool changed = false;
-		try { changed = await DrawRepo.UpdateAsync(true); }
+		_drawStatus.Text = "数据：正在联网更新…";
+		try { await DrawRepo.UpdateCurrentAsync(); }
 		catch (Exception ex) { DrawRepo.LastFailText = "刷新开奖数据异常：" + ex.GetType().Name + " " + ex.Message; }
 		try { await DrawStore.ReloadLocalAsync(); } catch { }
 		FillDraws();
-		if (toast)
-		{
-			Draw newest = DrawStore.Latest(DrawStore.Rows);
-			string body = "拉到第 " + (newest != null ? newest.Period.ToString() : "?") + " 期"
-				+ (newest != null ? "（" + newest.Date + "）" : "")
-				+ "\n当前显示：" + DrawStore.Rows.Count + " 期"
-				+ "\n" + DrawRepo.LastDetail;
-			// 失败原因（含地址）也摆出来，不再静默
-			if (!string.IsNullOrEmpty(DrawRepo.LastFailText)) body += "\n\n" + DrawRepo.LastFailText;
-			await DisplayAlert(changed ? "已更新" : "没有新数据", body, "好");
-		}
+		RefreshStatusText();
 	}
 
 	/// <summary>首页的 AI 入口：显示最新一期 + Key 状态，点一下切到 AI 页签。</summary>

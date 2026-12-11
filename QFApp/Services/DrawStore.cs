@@ -150,9 +150,6 @@ public static class DrawStore
 	public static bool AutoStale;
 
 	private static bool _ensuring;
-	private static string _autoTriedKey = "";
-	private static DateTime _autoLastTry = DateTime.MinValue;
-	private static bool _autoLastFailed;
 	/// <summary>自动抓取最多让调用方等这么久（毫秒），超时就让它在后台继续，别把界面卡死。</summary>
 	private const int AutoWaitMs = 12000;
 
@@ -199,7 +196,10 @@ public static class DrawStore
 	/// <summary>
 	/// 开奖时间之后自动读最新：过了 21:35（或该彩种自己的开奖时间），
 	/// 库里最新一期还不到「应开的那一期」时，自动抓一次最新开奖并落库，让查询/统计/方案运算直接拿到新数据。
-	/// 节流：同一次启动内同一期只尝试一次；失败后 5 分钟内不重复抓（避免卡界面、避免猛轰源站）。
+	///
+	/// 抓取统一交给 DrawUpdater：多源自动切换、12 秒超时、只增不减合并、写前备份、原子替换，
+	/// 并且**全程不弹窗**——失败只留一行日志 + 5 分钟退避（退避由 DrawUpdater 统一管），
+	/// 状态文字由 DrawUpdater.StatusLine() 给界面显示。
 	/// 返回 true = 这次真的补到了新数据（调用方要重读）；false = 不需要补、或没补上（原因在 AutoNote）。
 	/// </summary>
 	public static async Task<bool> EnsureAfterDrawTimeAsync()
@@ -215,39 +215,30 @@ public static class DrawStore
 			return false;
 		}
 
-		// 节流：同一期一次启动内只试一次；失败过的话 5 分钟内不再试
-		string key = expected.ToString("yyyy-MM-dd") + "|" + DrawRepo.Current;
-		double mins = (Now - _autoLastTry).TotalMinutes;
-		if (key == _autoTriedKey && (!_autoLastFailed || mins < 5))
-		{
-			StaleText(latest, expected);
-			return false;
-		}
-		if (_autoLastFailed && mins < 5)
+		// 5 分钟退避统一由 DrawUpdater 记（避免两边各算一套时间）
+		if (DrawUpdater.InCooldown)
 		{
 			StaleText(latest, expected);
 			return false;
 		}
 
 		_ensuring = true;
-		_autoTriedKey = key;
-		_autoLastTry = Now;
-		bool finished = false;
 		try
 		{
 			// 抓取整体丢到线程池跑：即使调用方在 UI 线程同步等待，也不会死锁
-			Task<DrawRepo.FetchResult> job = Task.Run(delegate () { return DrawRepo.FillToLatestAsync(null); });
+			Task<bool> job = Task.Run(delegate () { return DrawRepo.UpdateCurrentAsync(); });
 			Task done = await Task.WhenAny(job, Task.Delay(AutoWaitMs)).ConfigureAwait(false);
-			finished = (done == job);
-			if (finished)
+			if (done != job)
 			{
-				try { await job.ConfigureAwait(false); } catch { }
+				// 超过 12 秒还没抓完：让它在后台继续跑，界面照常用本地数据，下次进来再看状态
+				StaleText(latest, expected);
+				return false;
 			}
+			try { await job.ConfigureAwait(false); } catch { }
 
 			List<Draw> fresh = await ReadLocalAsync().ConfigureAwait(false);
 			Draw nowLatest = Latest(fresh);
 			bool reached = !IsOlder(nowLatest, expected);
-			_autoLastFailed = !reached;
 			AutoStale = !reached;
 			if (reached) AutoNote = "";
 			else StaleText(nowLatest, expected);
@@ -255,7 +246,6 @@ public static class DrawStore
 		}
 		catch (Exception ex)
 		{
-			_autoLastFailed = true;
 			AutoStale = true;
 			AutoNote = "开奖数据自动更新失败：" + ex.GetType().Name + " " + ex.Message;
 			return false;

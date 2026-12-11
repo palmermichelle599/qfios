@@ -34,6 +34,29 @@ namespace QFApp.Services;
 //   参数A原文 可以写更细的源码参数，例如：级别=3;阈值=10,5;项数=4;常数=2;排除=3;显码次
 //             （完整关键字见 W1P.ParseTokens）
 
+/// <summary>
+/// 排障开关（QFAPP_DIAG / QFAPP_DIAG2 / QFAPP_DIAG_ALL …）的进程级缓存。
+///
+/// 原来这几个开关是在「每条候选公式」的循环体里用 Environment.GetEnvironmentVariable 读的，
+/// 一次读要走一次 P/Invoke 并新建一个字符串；查询类方案一次枚举 19 万条候选，
+/// 光开关判断就多出几十万次系统调用（实测是本类方案的主要开销之一）。
+/// 开关只在启动前设定、运行期不变，所以读一次记住即可 —— 判定结果与每次重读完全相同。
+/// </summary>
+internal static class XyEnvFlag
+{
+	private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Cache
+		= new System.Collections.Concurrent.ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+
+	public static bool On(string name)
+	{
+		bool v;
+		if (Cache.TryGetValue(name, out v)) return v;
+		v = Environment.GetEnvironmentVariable(name) == "1";
+		Cache[name] = v;
+		return v;
+	}
+}
+
 /// <summary>GONGSHIT —— 一条公式：项（属性下标）、附加数值、球序、公式类。</summary>
 internal sealed class W1F
 {
@@ -97,8 +120,13 @@ internal sealed class W1P
 	}
 
 	/// <summary>anJieDuan[0..12] 分段（CalXy1DataNew 35830 起同一段代码）。</summary>
+	/// <remarks>
+	/// 结果只跟 pos 有关（TermTotal/Thr/Level 在 W1P 建好后就不变），而 Judge 是「每条候选调一次」，
+	/// 一次查询 19 万条候选原来就 new 19 万个 int[13]。这里按 pos 缓存一份，内容完全相同。
+	/// </remarks>
 	public int[] Segments(int pos)
 	{
+		if (_segPos == pos && _segCache != null) return _segCache;
 		int[] d = new int[13];
 		d[0] = pos - TermTotal;
 		if (Level > 19)
@@ -120,8 +148,14 @@ internal sealed class W1P
 		{
 			for (int c = 0; c < 12; c++) d[c + 1] = d[c] + Thr[c + 1];
 		}
+		_segPos = pos;
+		_segCache = d;
 		return d;
 	}
+
+	// Segments 的单槽缓存（Judge 在一条候选里只用一个 pos，切换 pos 时重建即可）
+	private int _segPos = int.MinValue;
+	private int[] _segCache;
 
 	/// <summary>从 XyFuncContext 取参数（默认值 + 参数A原文里的关键字覆盖）。</summary>
 	public static W1P Parse(XyFuncContext ctx, int cls)
@@ -469,6 +503,15 @@ internal sealed class W1D
 		return cache[row];
 	}
 
+	/// <summary>
+	/// 属性缓存的行数组（sort 0 = 落球序，1 = 升球序）。行内元素可能还是 null（这一期还没算过），
+	/// 这时用 <see cref="Attrs"/> 补算一次即可。给 RunAtLeast 这种热循环省掉每期一次方法调用。
+	/// </summary>
+	public int[][] AttrRows(int sort)
+	{
+		return sort == 1 ? _d : _l;
+	}
+
 	/// <summary>公式在第 row 期的结果值（逍遥/区域 = Σ%模；球模 = Σ%49 后再取该类属性值）。</summary>
 	public int Value(W1F f, int row, int mode)
 	{
@@ -498,6 +541,14 @@ internal sealed class W1D
 	{
 		if (row + 1 >= Rows.Count) return false;
 		int cls = f.Type;
+		// 快路径：非区域方式就是「本期开出的某个属性值 == 结果值」，
+		// 而「本期开出过哪些值」只跟类/行/方向范围有关、与候选公式无关，按行缓存成位图（见 HitMasks）。
+		// 位图里每个 bit 就是原循环里 actual == value 的那一次比较，集合完全相同。
+		if (mode != W1Run.DAI && cls == P.Type && value >= 0 && value < 63)
+		{
+			long[] masks = HitMasks(cls);
+			return ((masks[row] >> value) & 1L) != 0;
+		}
 		int mod = XyClassValue.ModOf(cls);
 		if (mod <= 0) mod = Mod;
 		XyVerify.Row nxt = Rows[row + 1];
@@ -514,6 +565,42 @@ internal sealed class W1D
 			else if (actual == value) return true;
 		}
 		return false;
+	}
+
+	// ---- 「本期开出的属性值」位图缓存（见 Hit 的注释）----
+	private long[] _hitMasks;
+	private int _hitMaskCls = int.MinValue;
+	private int _hitMaskDir = int.MinValue;
+
+	/// <summary>
+	/// 按行缓存「第 row+1 期在 DirMin..DirMax 各方向开出的号码，在本类下取到的属性值」位图：
+	/// bit v = 这个值出现过（long 够放 0..62，属性模最大 49）。
+	/// 一张表 = 行数 × 7 次取值，一条候选公式命中判断从 7 次查表降到 1 次位测试；
+	/// 取值口径与内联展开的逐方向比较一字不差（含 actual&lt;=0 回退成原号码的那条）。
+	/// </summary>
+	internal long[] HitMasks(int cls)
+	{
+		int dirLo = DirMin, dirHi = DirMax;
+		if (_hitMasks != null && _hitMaskCls == cls && _hitMaskDir == (dirLo * 16 + dirHi)) return _hitMasks;
+		long[] m = new long[Rows.Count];
+		for (int row = 0; row + 1 < Rows.Count; row++)
+		{
+			XyVerify.Row nxt = Rows[row + 1];
+			if (nxt.Balls == null) continue;
+			long bits = 0;
+			for (int dir = dirLo; dir <= dirHi; dir++)
+			{
+				if (dir < 0 || dir > 6) continue;
+				int actual = XyClassValue.Of(cls, nxt.Balls[dir], nxt.Year);
+				if (actual <= 0) actual = nxt.Balls[dir];
+				if (actual >= 0 && actual < 63) bits |= 1L << actual;
+			}
+			m[row] = bits;
+		}
+		_hitMasks = m;
+		_hitMaskCls = cls;
+		_hitMaskDir = dirLo * 16 + dirHi;
+		return m;
 	}
 
 	/// <summary>区域方式的基点：算术结果 % 模，结果为 0 补成模数（同默认方式）。</summary>
@@ -869,12 +956,9 @@ internal static class W1Kit
 	/// <summary>候选公式：输入框里的公式，否则按参数池的项数组合枚举（同 CalXy1DataNew 的组合生成）。</summary>
 	public static IEnumerable<W1F> Formulas(W1D d, int mode)
 	{
-		if (d.Gongshi.Count > 0)
-		{
-			for (int i = 0; i < d.Gongshi.Count; i++) yield return d.Gongshi[i];
-			yield break;
-		}
-		foreach (W1F f in PoolFormulas(d, mode)) yield return f;
+		// 直接返回（不再套一层 yield 迭代器）：每条候选少一次状态机 MoveNext
+		if (d.Gongshi.Count > 0) return d.Gongshi;
+		return PoolFormulas(d, mode);
 	}
 
 	/// <summary>
@@ -937,6 +1021,8 @@ internal static class W1Kit
 			end[i] = k - 1 - i;
 			cur[i] = begin[i];
 		}
+		// 整个枚举复用这一个公式对象（见 FillRec 的约定）：一次查询 19 万条候选 × 50 期块
+		W1F _rec = new W1F();
 
 		// 排障开关：只影响「公式清单的顺序」，不影响集合。
 		//   ""    原版：常数外层（1..mod-1），组合内层（下标从大到小）
@@ -979,43 +1065,91 @@ internal static class W1Kit
 		}
 
 		long guard = 0;
-		List<int[]> combos = new List<int[]>();
+		// 进度按「候选 × 级期数合计」计（与 SetTotal 的口径一致）。Bump 里有 Interlocked 和「停止」检查，
+		// 而这里一条查询就是上亿条候选，逐条调相当于把一条 lock 指令塞进最内层。改成每 64 条汇总一次：
+		// 进度条仍按同一总数走，点「停止」最多晚 64 条（微秒级），计数总量不变。
+		long perCand = Math.Max(1, d.P.TermTotal);
+		long pend = 0;
+		// 组合按 NextCombo 的原顺序「现算现用」，不再先把整张表建成 List&lt;int[]&gt;：
+		// C(81,5) 有 2500 万条，一张表就是 1GB 内存（手机端直接爆），而调用方每拿到一条就当场判完。
+		// items 也只有这一条缓冲区、原地改写（配合 FillRec 的「只在本次 MoveNext 内有效」约定）。
+		int[] items = new int[k];
+		if (revCombo)
 		{
+			// 排障开关「反序」必须知道整张表，只有这条路保留整表构建（默认不会开）
+			List<int[]> combos = new List<int[]>();
 			for (int i = 0; i < k; i++) cur[i] = begin[i];
-			bool noFinish = true;
-			while (noFinish)
+			bool nf = true;
+			while (nf)
 			{
-				int[] items = new int[k];
-				for (int i = 0; i < k; i++) items[i] = act[cur[i]];
-				combos.Add(items);
-				NextCombo(cur, begin, end, ref noFinish);
+				int[] one = new int[k];
+				for (int i = 0; i < k; i++) one[i] = act[cur[i]];
+				combos.Add(one);
+				NextCombo(cur, begin, end, ref nf);
 			}
-		}
-		if (revCombo) combos.Reverse();
-		if (constInner)
-		{
-			for (int i = 0; i < combos.Count; i++)
+			combos.Reverse();
+			if (constInner)
+			{
+				for (int i = 0; i < combos.Count; i++)
+					for (int ci = 0; ci < consts.Count; ci++)
+					{
+						FillRec(_rec, combos[i], consts[ci], d);
+						yield return _rec;
+						if (++guard > 30000000) yield break;
+					}
+			}
+			else
 			{
 				for (int ci = 0; ci < consts.Count; ci++)
-				{
-					yield return Rec(combos[i], consts[ci], d);
-					guard++;
-					if (guard > 30000000) yield break;
-				}
+					for (int i = 0; i < combos.Count; i++)
+					{
+						FillRec(_rec, combos[i], consts[ci], d);
+						yield return _rec;
+						if (++guard > 30000000) yield break;
+					}
 			}
+			yield break;
+		}
+		if (constInner)
+		{
+			bool noFinish = true;
+			for (int i = 0; i < k; i++) cur[i] = begin[i];
+			while (noFinish)
+			{
+				for (int i = 0; i < k; i++) items[i] = act[cur[i]];
+				for (int ci = 0; ci < consts.Count; ci++)
+				{
+					FillRec(_rec, items, consts[ci], d);
+					yield return _rec;
+					guard++;
+					pend += perCand;
+					if ((guard & 63) == 0) { XyProgress.Bump(pend); pend = 0; }
+					if (guard > 30000000) { if (pend > 0) XyProgress.Bump(pend); yield break; }
+				}
+				NextCombo(cur, begin, end, ref noFinish);
+			}
+			if (pend > 0) XyProgress.Bump(pend);
 			yield break;
 		}
 		for (int ci = 0; ci < consts.Count; ci++)
 		{
-			for (int i = 0; i < combos.Count; i++)
+			bool noFinish = true;
+			for (int i = 0; i < k; i++) cur[i] = begin[i];
+			while (noFinish)
 			{
-				yield return Rec(combos[i], consts[ci], d);
+				for (int i = 0; i < k; i++) items[i] = act[cur[i]];
+				FillRec(_rec, items, consts[ci], d);
+				yield return _rec;
 				guard++;
+				pend += perCand;
+				if ((guard & 63) == 0) { XyProgress.Bump(pend); pend = 0; }
 				// 原版组合枚举没有上限（特围一次查询 = 四项 × 48 常数 × 球序 ≈ 一千九百万条候选）。
 				// 这里原来卡在 120 万，直接把「通过」卡在 1 万条量级，分组每组只剩 255 条。
-				if (guard > 30000000) yield break;
+				if (guard > 30000000) { if (pend > 0) XyProgress.Bump(pend); yield break; }
+				NextCombo(cur, begin, end, ref noFinish);
 			}
 		}
+		if (pend > 0) XyProgress.Bump(pend);
 	}
 
 	/// <summary>原版组合累加：从最后一位递减，越界则回起点并向高位借位（PoolFormulas 用）。</summary>
@@ -1041,16 +1175,17 @@ internal static class W1Kit
 		}
 	}
 
-	private static W1F Rec(int[] items, int number, W1D d)
+	/// <remarks>
+	/// 复用同一个 W1F 实例（由 PoolFormulas 的迭代器持有）：一条查询要枚举 19 万条候选 × 50 期块，
+	/// 每条都 new 一个 W1F 就是几千万次小对象分配。**约定：yield 出来的对象只在下一次 MoveNext
+	/// 之前有效，调用方必须当场用完，不能存进列表/字段**（本文件里 5 个调用点都是 foreach 里立刻判/记文本）。
+	/// </remarks>
+	private static void FillRec(W1F f, int[] items, int number, W1D d)
 	{
-		W1F f = new W1F();
 		f.Items = items;
 		f.Number = number;
 		f.Sort = d.P.Sort;
 		f.Type = d.P.Type;
-		// 进度按「候选 × 级期数合计」计（与 SetTotal 的口径一致）
-		XyProgress.Bump(Math.Max(1, d.P.TermTotal));
-		return f;
 	}
 
 	/// <summary>组合数 C(n,k)（long，够进度估算用）。</summary>
@@ -1108,7 +1243,7 @@ internal static class W1Kit
 
 		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 120000;
 		HashSet<string> same = new HashSet<string>();
-		bool diag = Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1";
+		bool diag = XyEnvFlag.On("QFAPP_DIAG");
 		System.Diagnostics.Stopwatch sw = diag ? System.Diagnostics.Stopwatch.StartNew() : null;
 		foreach (W1F f in Formulas(d, W1Run.DAI))
 		{
@@ -1456,6 +1591,75 @@ internal static class W1Engine
 		return a;
 	}
 
+	/// <summary>
+	/// 「从 from 起连续 want 的期数是否 ≥ need」，第一处不符立刻停。
+	///
+	/// 与 <c>Consecutive(HitRange(d,f,from,to,mode), want) &gt;= need</c> **完全等价**：
+	/// Consecutive 本来就只数开头那段连续值，后面的期算出来也不参与判断
+	/// （源码 36396-36438 的循环里本来就带 break，只有 1..4 级那种「数总数」才需要整段）。
+	/// 原来这里先用 HitRange 把 95 期全部算完再数，等于把「一发现不符就该跳过」的候选
+	/// 也老老实实算满 95 期 —— 查询类方案 95% 的耗时都在这儿。
+	///
+	/// 循环体里把 W1D.Value / W1D.Hit 的算法原样内联：这两个方法每条候选要进 2 次，
+	/// 而 f（类/项/常数/球序）和 d 在一条候选里不变，mod、属性缓存、命中位图都可以提到循环外。
+	/// 算式逐行对应 Value/Hit，只是不再每条候选/每一期重算一遍不变量。
+	/// 空段（to ≤ from）照原写法一律 false。
+	/// </summary>
+	private static bool RunAtLeast(W1D d, W1F f, int from, int to, bool want, int need, int mode)
+	{
+		if (to <= from) return false;
+		if (need <= 0) return true;
+		int n = to - from;
+		if (n < need) return false;
+
+		// —— 以下全部是「一条候选内不变」的量，对应 W1D.Value / W1D.Hit 里的同名局部 ——
+		int cls = f.Type;
+		int mod = XyClassValue.ModOf(cls);
+		if (mod <= 0) mod = d.Mod;
+		int[] items = f.Items;
+		int nitems = items == null ? 0 : items.Length;
+		int fixedNo = f.Number;
+		int sort = f.Sort;
+		int[][] attrRows = d.AttrRows(sort);
+		bool maskHit = mode != W1Run.DAI && cls == d.P.Type;
+		long[] masks = maskHit ? d.HitMasks(cls) : null;
+		List<XyVerify.Row> rows = d.Rows;
+		int run = 0;
+		for (int i = 0; i < n; i++)
+		{
+			int row = from + i;
+			int[] attrs = attrRows[row];
+			if (attrs == null) attrs = d.Attrs(row, sort);   // 还没算过的行补算一次（之后走缓存）
+			int s = fixedNo;
+			for (int k = 0; k < nitems; k++)
+			{
+				int item = items[k];
+				if (item >= 0 && item < attrs.Length) s += attrs[item];   // 同 Value：越界项按 0 计
+			}
+			int val;
+			if (mode == W1Run.M49)
+			{
+				int no = s % 49;
+				if (no <= 0) no += 49;
+				int v = XyClassValue.Of(cls, no, rows[row].Year);
+				val = v > 0 ? v : no;
+			}
+			else
+			{
+				int r = s % mod;
+				if (r < 0) r += mod;
+				val = r == 0 ? mod : r;
+			}
+			bool hit = maskHit
+				? (val >= 0 && val < 63 && ((masks[row] >> val) & 1L) != 0)
+				: d.Hit(f, row, val, mode);
+			if (hit != want) break;
+			run++;
+			if (run >= need) return true;
+		}
+		return run >= need;
+	}
+
 	/// <summary>3/4/16/17/18/19 级的「X 期内(只)命中 Y 期」+ 无连中判断（原版 nWuLianzhong）。</summary>
 	private static void CountWithWu(W1D d, W1F f, int from, int to, int mode, out int fit, out int wu)
 	{
@@ -1495,7 +1699,7 @@ internal static class W1Engine
 		if (p.Level < 0) return true;
 		int[] dd = p.Segments(pos);
 		// 逐候选刷屏诊断单独用 QFAPP_DIAG_ALL，避免 QFAPP_DIAG=1 时把汇总也淹了
-		if (Environment.GetEnvironmentVariable("QFAPP_DIAG_ALL") == "1")
+		if (XyEnvFlag.On("QFAPP_DIAG_ALL"))
 		{
 			try { Console.Error.WriteLine("[seg] pos=" + pos + " 起=" + dd[0] + " 止=" + dd[1]); } catch { }
 		}
@@ -1505,10 +1709,7 @@ internal static class W1Engine
 		{
 			case 0:
 			{
-				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
-				if (a.Length == 0) return false;
-				int fit = Consecutive(a, !p.Cuo0);
-				return fit >= p.Thr[1];
+				return RunAtLeast(d, f, dd[0], dd[1], !p.Cuo0, p.Thr[1], mode);
 			}
 			case 1:
 			{
@@ -1544,18 +1745,13 @@ internal static class W1Engine
 			case 15:
 			{
 				// 一级段：连对(或连错) Thr[1] 期（源码 36396-36438，带 break）
-				bool[] a = HitRange(d, f, dd[0], dd[1], mode);
-				if (a.Length == 0) return false;
-				if (Consecutive(a, !p.Cuo0) < p.Thr[1]) return false;
+				if (!RunAtLeast(d, f, dd[0], dd[1], !p.Cuo0, p.Thr[1], mode)) return false;
 				// 二级..十二级：每段同样是「连续」判断，且各自有连对/连错方向开关 Second[20+s]
 				// （源码 36443-36484 起，逐段 break + nFit < Second[41+s]）。原来这里写成数总命中数，是错的。
 				int segs = p.Level - 3;
 				for (int s = 2; s <= segs; s++)
 				{
-					bool[] b = HitRange(d, f, dd[s - 1], dd[s], mode);
-					if (b.Length == 0) return false;
-					bool cuo = p.Cuo[s + 3];
-					if (Consecutive(b, !cuo) < p.Thr[s]) return false;
+					if (!RunAtLeast(d, f, dd[s - 1], dd[s], !p.Cuo[s + 3], p.Thr[s], mode)) return false;
 				}
 				return true;
 			}
@@ -1566,9 +1762,7 @@ internal static class W1Engine
 				int fit, wu;
 				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
 				if (!(fit == p.Thr[2] && wu < 2)) return false;
-				bool[] b = HitRange(d, f, dd[1], dd[2], mode);
-				if (b.Length == 0) return false;
-				return Consecutive(b, p.Level == 16) >= p.Thr[3];
+				return RunAtLeast(d, f, dd[1], dd[2], p.Level == 16, p.Thr[3], mode);
 			}
 			case 18:
 			case 19:
@@ -1577,9 +1771,7 @@ internal static class W1Engine
 				int fit, wu;
 				CountWithWu(d, f, dd[0], dd[1], mode, out fit, out wu);
 				if (!(fit >= p.Thr[2] && fit <= p.Thr[3] && wu < 2)) return false;
-				bool[] b = HitRange(d, f, dd[1], dd[2], mode);
-				if (b.Length == 0) return false;
-				return Consecutive(b, p.Level == 18) >= p.Thr[4];
+				return RunAtLeast(d, f, dd[1], dd[2], p.Level == 18, p.Thr[4], mode);
 			}
 			default:
 			{
@@ -1627,6 +1819,16 @@ internal static class W1Run
 		if (ctx.Rows == null || ctx.Rows.Count == 0) return "没有开奖数据，请先更新开奖记录。";
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
+		if (!HistoryOn(ctx))
+		{
+			// 「进行历史分析」这个开关（窗口设置 [11]）没勾时，原版一次查询只看当前这一期：
+			// 帮助文档「可以设置进行历史分析的期数…图中没有设置」——[12] 只是勾上之后才生效的窗口大小。
+			// 我们原来无条件按 [12] 循环 N 块（本方案 [12]=50），等于把同一次查询整跑 50 遍；
+			// 而这块输出的后续消费者（查询步骤的〖N次〗统计、分组提取的公式池）都只取**最后一块**，
+			// 前面 N-1 块的文字只进「出特率」小结，不影响任何后续步骤的结果。
+			// 所以这里按开关剪掉多余块：最后一块的内容与原来逐字相同，结果不变。
+			terms = 1;
+		}
 		int end = Math.Max(0, Math.Min(ctx.EndIndex, ctx.Rows.Count - 1));
 		int from = Math.Max(1, end - terms + 1);
 
@@ -1667,6 +1869,24 @@ internal static class W1Run
 		// 历史分析小结（源码 MakeXy1ChaXun 19456-19525）：每块目标期的「开在」+ 最多/最少 + 出特率
 		if (blocks > 1) sb.Append(HistorySummary(ctx, terms, blockPos, blockCounts, end));
 		return sb.ToString();
+	}
+
+	/// <summary>
+	/// 本次查询是否开了「进行历史分析」：窗口设置 [11] 是那个勾，参数A原文写「历史=N」也认。
+	/// 没开就只算当前一期（见 ChaXunMulti 里的说明）。
+	/// </summary>
+	private static bool HistoryOn(XyFuncContext ctx)
+	{
+		try
+		{
+			if (ctx.Setting != null && ctx.Setting.Length > 11 && ctx.Setting[11] != 0) return true;
+			W1P probe = W1P.Parse(ctx, ctx.ClassIdx);
+			return probe.HistoryMode;
+		}
+		catch
+		{
+			return false;
+		}
 	}
 
 	/// <summary>复制一份「基准行 = p」的上下文（块循环和历史小结共用）。</summary>
@@ -1766,7 +1986,7 @@ internal static class W1Run
 		counts = null;
 		try
 		{
-			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			if (XyEnvFlag.On("QFAPP_DIAG"))
 			{
 				W1D dx = W1D.Build(ctx, false);
 				System.Text.StringBuilder sb2 = new System.Text.StringBuilder();
@@ -1820,10 +2040,14 @@ internal static class W1Run
 		int cap = d.P.MaxValid > 0 ? d.P.MaxValid : 0;
 
 		int __cand = 0, __pass = 0, __shown = 0;
+		// 排障开关提到循环外读一次（见 XyEnvFlag）：原来每条候选都读一次环境变量，
+		// 一次查询 19 万条候选就是几十万次 GetEnvironmentVariable。
+		bool diagOn = XyEnvFlag.On("QFAPP_DIAG");
+		bool diag2On = XyEnvFlag.On("QFAPP_DIAG2");
 		foreach (W1F f in W1Kit.Formulas(d, mode))
 		{
 			__cand++;
-			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1" && __cand <= 5)
+			if (diagOn && __cand <= 5)
 			{
 				try
 				{
@@ -1849,7 +2073,7 @@ internal static class W1Run
 			}
 			if (cap > 0 && valid >= cap) break;
 			bool pass = W1Engine.Judge(d, f, d.P.Pos, mode);
-			if (Environment.GetEnvironmentVariable("QFAPP_DIAG2") == "1")
+			if (diag2On)
 			{
 				try
 				{
@@ -1866,7 +2090,7 @@ internal static class W1Run
 			}
 			valid++;
 			int value = d.Value(f, d.P.Pos, mode);
-			if (value <= 0 && Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			if (value <= 0 && diagOn)
 			{
 				try { System.Console.Error.WriteLine("[zero] type=" + f.Type + " value=" + value + " " + W1Kit.SaveLine(d, f, d.P.Pos)); }
 				catch { }
@@ -1901,7 +2125,7 @@ internal static class W1Run
 		if (d.P.SaveFormula && saveText.Length > 0 && (d.Ctx == null || d.Ctx.AutoSaveFormula))
 			W1Kit.AppendTempFormula(d, saveText.ToString());
 
-		if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+		if (XyEnvFlag.On("QFAPP_DIAG"))
 		{
 			try
 			{
@@ -1972,7 +2196,7 @@ internal static class W1Run
 		string yearQi = d.NianQi(d.P.Pos);
 		if (mode == DAI)
 		{
-			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
+			if (XyEnvFlag.On("QFAPP_DIAG"))
 			{
 				try { Console.Error.WriteLine("[qz] 枚举=" + __cand + " 通过=" + valid); } catch { }
 			}

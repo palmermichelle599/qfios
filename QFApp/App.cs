@@ -92,8 +92,10 @@ public class App : Application
 
 		try
 		{
-			int changed = await DrawRepo.UpdateAllAsync();
-			if (changed > 0) await DrawStore.LoadAsync(true);
+			// 启动即更新开奖数据：走统一更新器（多源自动切换 / 只增不减 / 写前备份 / 5 分钟退避），
+			// 后台跑、不阻塞 UI、失败只在状态栏留一行文字，绝不弹窗。
+			bool wrote = await DrawRepo.UpdateCurrentAsync();
+			if (wrote) await DrawStore.LoadAsync(true);
 		}
 		catch
 		{
