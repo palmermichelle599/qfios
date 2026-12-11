@@ -1527,13 +1527,26 @@ internal static class XyFanStepExec
 		XyZhu z = null;
 		bool fromFan = step != null && run != null && run.Scheme != null
 			&& step.PosXySetValue > 0 && step.PosXySetValue < run.Scheme.SetValues.Count;
-		if (fromFan)
+		// ① 本步之前已经用「设置窗口N的控件值」（动作1）载入过这个窗口：
+		//    源码里 m_anXyNThird 就是**按步骤顺序**维护的活状态（动作1 整份覆盖，
+		//    动作 20..45 就地改它），后续步骤只读它，**不会再去看自己那份 .fan 设置块**。
+		//    原来这里先看步骤自带块，等于把「还没轮到的设置」提前拿来用，
+		//    已载入块里的取值（尤其是属性类/期数）反而被顶掉。
+		bool loaded = run != null && run.State != null && step != null
+			&& step.Window >= 0 && step.Window < run.State.WinSet.Length
+			&& run.LoadedWindows.Contains(step.Window);
+		if (loaded)
+		{
+			z = run.State.WinSet[step.Window].Clone();
+			run.State.SetSource = "窗口" + step.Window + "继承";
+		}
+		if (z == null && fromFan)
 		{
 			// .fan 里这个步骤自己的「窗口设置」
 			z = run.Scheme.SetValues[step.PosXySetValue].Clone();
 			if (run != null && run.State != null) run.State.SetSource = "步骤自带设置#" + step.PosXySetValue;
 		}
-		else if (run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length
+		else if (z == null && run != null && step != null && step.Window >= 0 && step.Window < run.State.WinSet.Length
 			&& run.LoadedWindows.Contains(step.Window))
 		{
 			// 方案里「窗口设置」步骤写进来的那份（同样来自 .fan）
@@ -1581,21 +1594,14 @@ internal static class XyFanStepExec
 				run.State.SetSource = "←方案还没载入窗口" + step.Window + "设置，用源码默认值";
 			}
 		}
-		if (z == null && run != null && run.Scheme != null && run.Scheme.SetValues.Count > 1)
+		if (z == null && run != null && run.State != null && step != null
+			&& step.Window >= 0 && step.Window < run.State.WinSet.Length)
 		{
-			// 再兜底：该窗口在源码里没有默认值表（只有窗口1 有），只能沿用一份有效设置
-			for (int i = run.Scheme.SetValues.Count - 1; i >= 1; i--)
-			{
-				XyZhu s = run.Scheme.SetValues[i];
-				if (s == null) continue;
-				int c = (int)s.F[3];
-				if (XyFanText.ValidClass(c))
-				{
-					z = s.Clone();
-					run.State.SetSource = "←回落最后一份设置#" + i + "（这步没有自己的设置）";
-					break;
-				}
-			}
+			// 最终兜底：用本期的窗口默认状态（ChushihuaDuizanCaozuo 1505-1739），
+			// 不再「回落方案里最后一份有效设置块」——源码里没有这种回落，
+			// 那会把后面步骤的设置提前套到前面的步骤上（属性类/期数/排除相同都会错位）。
+			z = run.State.WinSet[step.Window].Clone();
+			run.State.SetSource = "←本期窗口" + step.Window + "默认状态（源码默认值）";
 		}
 		if (z == null) z = new XyZhu();
 		z.F[1] = run.State.Dir;
@@ -1644,7 +1650,7 @@ internal static class XyFanStepExec
 		run.State.WinSet[step.Window] = z;
 		run.LoadedWindows.Add(step.Window);
 		run.Notes.Add(Desc(step) + "：窗口" + step.Window + "设置已载入（设置#"
-			+ step.PosXySetValue + "，属性=" + (int)z.F[3] + "）");
+			+ step.PosXySetValue + "，属性=" + (int)z.F[ClassFieldOf(step.Window) > 0 ? ClassFieldOf(step.Window) : 3] + "）");
 		return true;
 	}
 
@@ -1659,17 +1665,32 @@ internal static class XyFanStepExec
 	public static int ClassOf(XyFanRun run, XyFanStep step, XyZhu sv)
 	{
 		int cls = -1;
+		// 属性类在源码里是「窗口设置状态」的一个字段，各窗口位置不同（都是 m_anXyNThird[m]）：
+		//   窗口1 m_anXy1Third[3]  —— 1513 判断自定义属性；动作 23/43 写它（40641/40649）
+		//   窗口4 m_anXy4Third[4]  —— 1632 转换属性；41186-41196 写它
+		//   窗口8 m_anXy8Third[3]  —— 1702 公式计算属性
+		// 窗口2/3/5/6/7/9 的设置块里**没有**结果属性类：
+		//   窗口2 的 [21] 是「属性组合框」，只用于生成公式（25449 gongshit.m_nType），
+		//   公式挑选/验证的结果类来自被挑公式自己的标注 + HebinXyDuoleixingTongji 42874。
+		// 优先级（用户口径 + 源码状态模型）：
+		//   ① 本步之前最近一次「设置公式属性」写进状态的值（动作 23 写的就是 WinSet[1][3]）
+		//   ② 当前已载入的窗口设置块（动作 1 把 .fan 设置块整份写进 WinSet[N]）
+		//   ③ 源码默认（ChushihuaDuizanCaozuo 1505-1739）
+		// ①②在源码里是同一个对象（先载入块、再被设置动作改），所以「活状态」优先读，其次才是
+		// 步骤自带的 .fan 块，最后才是窗口1 的显式设置；不再因为没有显式步骤就提前丢状态退默认。
+		int wfield = ClassFieldOf(step.Window);
+		if (wfield > 0 && run != null && run.State != null && step.Window >= 0
+			&& step.Window < run.State.WinSet.Length && run.State.WinSet[step.Window] != null)
+		{
+			int v = (int)run.State.WinSet[step.Window].F[wfield];
+			if (XyFanText.ValidClass(v)) cls = v;
+		}
 		if (sv != null)
 		{
-			if (step.Window == 1)
+			if (wfield > 0)
 			{
-				int v = (int)sv.F[3];
-				if (XyFanText.ValidClass(v)) cls = v;
-			}
-			else if (step.Window == 4)
-			{
-				int v = (int)sv.F[4];
-				if (XyFanText.ValidClass(v)) cls = v;
+				int v = (int)sv.F[wfield];
+				if (XyFanText.ValidClass(v) && !XyFanText.ValidClass(cls)) cls = v;
 			}
 		}
 		if (!XyFanText.ValidClass(cls) && run != null && run.State != null && run.State.WinSet[1] != null)
@@ -1685,15 +1706,24 @@ internal static class XyFanStepExec
 			string note0 = "公式属性：本期设置没给出，沿用上次的类 " + cls;
 			if (!run.Notes.Contains(note0)) run.Notes.Add(note0);
 		}
+		// 公式挑选的类不看设置块：源码 54604→42874 由被挑公式的类合并决定（HebinXyDuoleixingTongji）。
+		// 这一步自己已经算出了那个类（XyW2Pick.LastResultClass，就在本次 Func 调用里），
+		// 诊断和解析提示都该用它：否则窗口2 前面没有「窗口1设置」时这里会显示成「单特类」，
+		// 看起来像退回了默认（公式挑选2.fan 的 4/6/8… 步就是这个显示）。
+		if (step != null && step.Window == 2 && XyW2Pick.LastResultClass >= 0
+			&& XyFanText.ValidClass(XyW2Pick.LastResultClass) && IsPickFormulaAction(step.ActionName))
+		{
+			cls = XyW2Pick.LastResultClass;
+		}
 		if (!XyFanText.ValidClass(cls))
 		{
 			// 方案里一处设置都没给出属性类：按源码默认（DefaultWinSet [3]=0 = 单特类）。
 			// **不再退到 run.ClassIdx / 界面记忆**：方案运算只认方案自己的设置。
 			cls = 0;
 		}
-		if (run != null && run.Notes != null && run.PlanClass < 0 && cls == 0)
+		if (run != null && run.Notes != null && run.PlanClass < 0 && cls == 0 && wfield > 0)
 		{
-			// 方案里根本没有「设置公式属性」步骤（或它给的值无效），最终又落在单特类：
+			// 只有「设置块里有属性类字段」的窗口才可能真的算错类（窗口1 [3] / 窗口4 [4] / 窗口8 [3]）。
 			// 明确说一句，避免「明明想算生肖/肖位，结果悄悄按 49 码算」。
 			string head1 = "公式属性：方案里没有「设置公式属性」步骤";
 			bool said = false;
@@ -1715,9 +1745,52 @@ internal static class XyFanStepExec
 			string src = run.State != null ? run.State.SetSource : null;
 			string dn = "第" + (step.Index + 1) + "步 " + XyClassValue.NameOf(cls)
 				+ "（设置#" + step.PosXySetValue + (string.IsNullOrEmpty(src) ? "" : "，" + src) + "）";
+			// 同一步可能被问两次（公式挑选先按设置块给一次「单特类」、算完再按公式自身类给「肖位类」），
+			// 只对「公式挑选」这类步骤留最后那条；其它步骤每次的说明可能对应不同设置状态，不能删。
+			if (IsPickFormulaAction(step.ActionName))
+			{
+				string prefix = "第" + (step.Index + 1) + "步 ";
+				for (int i = run.Notes.Count - 1; i >= 0; i--)
+				{
+					if (run.Notes[i] != null && run.Notes[i] != dn
+						&& run.Notes[i].StartsWith(prefix, StringComparison.Ordinal))
+					{
+						run.Notes.RemoveAt(i);
+					}
+				}
+			}
 			if (!run.Notes.Contains(dn)) run.Notes.Add(dn);
 		}
 		return cls;
+	}
+
+	/// <summary>
+	/// 各窗口设置块（m_anXyNThird）里「属性类」的下标；0 = 该窗口没有这个字段。
+	/// 源码出处：窗口1 [3] 判断自定义属性（1513，动作 23 写 40641/40649）；
+	/// 窗口4 [4] 转换属性（1632，动作 41186-41196）；窗口8 [3] 公式计算属性（1702）。
+	/// 窗口2 [21] 是「属性组合框」，只用于**生成**公式（25449 gongshit.m_nType），
+	/// 不是公式挑选/验证的结果类。
+	/// </summary>
+	public static int ClassFieldOf(int window)
+	{
+		switch (window)
+		{
+			case 1: return 3;
+			case 4: return 4;
+			case 8: return 3;
+			default: return 0;
+		}
+	}
+
+	/// <summary>这一步是不是「公式挑选」三档（动作码 2015/2016/2017）。</summary>
+	private static bool IsPickFormulaAction(string name)
+	{
+		if (string.IsNullOrEmpty(name)) return false;
+		// FanNames 里的动作名带前导点（例：".公式挑选(%s) "），先去掉再比
+		string s = name.Trim().TrimStart('.', ' ', '　');
+		return s.StartsWith("公式挑选", StringComparison.Ordinal)
+			|| s.StartsWith("球模公式挑选", StringComparison.Ordinal)
+			|| s.StartsWith("区域公式挑选", StringComparison.Ordinal);
 	}
 
 	/// <summary>期数：按窗口的设置值取（窗口1 [12]、窗口2 [37]、窗口3 [9]、窗口6 [12]）。</summary>
