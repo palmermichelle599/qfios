@@ -99,7 +99,10 @@ internal static class XyLegacyCore
 		for (int pos = start; pos <= end && ctx.Rows != null && pos < ctx.Rows.Count; pos++)
 		{
 			XyVerify.Row r = ctx.Rows[pos];
-			int[] attrs = MxyEngine.Attributes(r.Balls, true, r.Period, 0, r.Year, 1, 1);
+			// 月/日取这一期真实的开奖日期：原来写死 1,1，带「开奖月/开奖日」项的公式会算错
+			int month, day;
+			XyVerify.ResolveMonthDay(r, out month, out day);
+			int[] attrs = MxyEngine.Attributes(r.Balls, true, r.Period, 0, r.Year, month, day);
 			foreach (FormulaParser.Formula f in list)
 			{
 				int mod = f.Mod > 0 ? f.Mod : 49;

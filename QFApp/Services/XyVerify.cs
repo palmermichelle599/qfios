@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace QFApp.Services;
@@ -20,14 +21,128 @@ public static class XyVerify
 	public sealed class Row
 	{
 		public int Year;
-		/// <summary>开奖月（1..12）。原来只有年，导致「开奖月/开奖日」类属性一律按 1/1 算。</summary>
-		public int Month = 1;
-		/// <summary>开奖日（1..31）。</summary>
-		public int Day = 1;
+		/// <summary>开奖月（1..12）。0 = 数据行没提供，算属性时按 Date 解析、解析不出才回落 1/1（并打日志）。
+		/// 原来是 1，和「真的 1 月」分不开，才会把开奖月/开奖日一律按 1/1 算。</summary>
+		public int Month;
+		/// <summary>开奖日（1..31）。0 = 没提供，同 <see cref="Month"/>。</summary>
+		public int Day;
 		public int Period;
-		/// <summary>开奖日期原文（2026-12-08），只用于错误提示/诊断，不参与计算。</summary>
+		/// <summary>开奖日期原文（2026-12-08）。行里没填月/日时用它解析，见 <see cref="ResolveMonthDay"/>。</summary>
 		public string Date = "";
 		public int[] Balls = new int[7];   // 落球序 6 平码 + 特码
+	}
+
+	// ---------------------------------------------------------------- 开奖月/日
+
+	/// <summary>
+	/// 取一行给属性表用的开奖月/日（「开奖月 / 开奖日」两项属性靠它）：
+	///   ① 行里带有效 Month/Day（1..12 / 1..31）且不是 1/1 → 直接用（1/1 还要再看 Date，防止是「没填」）；
+	///   ② 其余情况先按 <see cref="Row.Date"/> 解析（2026-12-08 / 2026/12/08 / 2026年12月8日）；
+	///   ③ 还是拿不到才回落 1/1，并往 stderr 打一条日志（同一期只打一次、最多 20 行）。
+	/// 以前这些调用点一律写死 1,1，带这两项的公式会整体算错（查询窗口按真实月日、别的窗口按 1/1）。
+	/// </summary>
+	public static void ResolveMonthDay(Row r, out int month, out int day)
+	{
+		month = r != null ? r.Month : 0;
+		day = r != null ? r.Day : 0;
+		bool valid = month >= 1 && month <= 12 && day >= 1 && day <= 31;
+		// 1/1 可能是真·元旦，也可能是别的调用方按老习惯填的 1/1；能解析出日期就以 Date 为准
+		// （真·元旦解析出来还是 1/1，结果不会变）。
+		if (valid && !(month == 1 && day == 1)) return;
+
+		int pm, pd;
+		if (TryParseDate(r != null ? r.Date : null, out pm, out pd))
+		{
+			if (r != null) { r.Month = pm; r.Day = pd; }
+			month = pm;
+			day = pd;
+			return;
+		}
+		if (valid) return;              // 就是 1/1 且没有可解析的日期：保持原样，不刷日志
+
+		month = 1;                      // 真正的回落：解析不出月日
+		day = 1;
+		if (r != null) { r.Month = 1; r.Day = 1; }
+		LogMonthDayFallback(r);
+	}
+
+	/// <summary>开奖库一行 → 验证行：年/月/日都从 Date 取，取不到的留给 <see cref="ResolveMonthDay"/> 兜底。</summary>
+	public static Row FromDraw(Draw d)
+	{
+		Row r = new Row();
+		if (d == null) return r;
+		r.Date = d.Date ?? "";
+		r.Period = d.Period;
+		r.Balls = d.Balls;
+		int y = 0;
+		if (r.Date.Length >= 4) int.TryParse(r.Date.Substring(0, 4), out y);
+		r.Year = y;
+		int m, dd;
+		if (TryParseDate(r.Date, out m, out dd))
+		{
+			r.Month = m;
+			r.Day = dd;
+		}
+		else
+		{
+			r.Month = 0;                // 0 = 不知道；算属性时再兜底成 1/1 并打日志
+			r.Day = 0;
+		}
+		return r;
+	}
+
+	/// <summary>从日期原文取月/日：2026-12-08 / 2026/12/08 / 2026.12.08 / 2026年12月8日。</summary>
+	private static bool TryParseDate(string text, out int month, out int day)
+	{
+		month = 0;
+		day = 0;
+		if (string.IsNullOrEmpty(text)) return false;
+		string s = text.Trim();
+		DateTime dt;
+		if (DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+		{
+			month = dt.Month;
+			day = dt.Day;
+			return true;
+		}
+		int yi = s.IndexOf('年'), mi = s.IndexOf('月'), di = s.IndexOf('日');
+		if (yi > 0 && mi > yi && di > mi)
+		{
+			int m, d;
+			if (int.TryParse(s.Substring(yi + 1, mi - yi - 1), out m)
+				&& int.TryParse(s.Substring(mi + 1, di - mi - 1), out d)
+				&& m >= 1 && m <= 12 && d >= 1 && d <= 31)
+			{
+				month = m;
+				day = d;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static readonly HashSet<string> MonthDayLogged = new HashSet<string>();
+	private static int MonthDayLogCount;
+
+	/// <summary>「这期没有开奖月/日」只提示一次（同一期），最多 20 行，避免批量计算刷屏。</summary>
+	private static void LogMonthDayFallback(Row r)
+	{
+		try
+		{
+			lock (MonthDayLogged)
+			{
+				string key = r == null ? "?" : r.Year + "-" + r.Period;
+				if (!MonthDayLogged.Add(key)) return;
+				if (MonthDayLogCount >= 20) return;
+				MonthDayLogCount++;
+				Console.Error.WriteLine("[monthday] " + (r == null ? "未知期" : r.Year + "年第" + r.Period + "期")
+					+ " 没有可用的开奖月/日（Date=\"" + (r != null ? r.Date : "") + "\"），按 1/1 计算"
+					+ (MonthDayLogCount == 20 ? "（达到 20 条上限，后续不再打印）" : ""));
+			}
+		}
+		catch
+		{
+		}
 	}
 
 	public sealed class Result
@@ -91,8 +206,10 @@ public static class XyVerify
 		for (int i = start; i <= endIndex && i < rows.Count; i++)
 		{
 			Row r = rows[i];
-			// 当期各参数值（落球序 / 大小序）
-			int[] attrs = MxyEngine.Attributes(r.Balls, formula.SizeOrder, r.Period, 0, r.Year, 1, 1);
+			// 当期各参数值（落球序 / 大小序）；月/日取这一期真实开奖日期，不再写死 1/1
+			int mdMonth, mdDay;
+			ResolveMonthDay(r, out mdMonth, out mdDay);
+			int[] attrs = MxyEngine.Attributes(r.Balls, formula.SizeOrder, r.Period, 0, r.Year, mdMonth, mdDay);
 
 			int sum = formula.Const;
 			StringBuilder col = new StringBuilder("[");

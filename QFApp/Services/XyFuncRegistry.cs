@@ -26,7 +26,12 @@ public sealed class XyFuncContext
 	/// <summary>期数 N（验证/统计窗口）。</summary>
 	public int Terms = 10;
 
-	/// <summary>公式类下标 0..24。</summary>
+	/// <summary>
+	/// 公式类下标 0..24（-1 = 不提供）。
+	/// 只有单窗口页面（窗口1「公式查询」等）把界面下拉/记忆值放这里；
+	/// 方案运算（XyFanganOps.ComputeInner）**不读它**，属性类只认方案自己的设置
+	/// （「设置公式属性」步骤 / 窗口设置块），见 XyFanStepExec.ClassOf。
+	/// </summary>
 	public int ClassIdx;
 
 	/// <summary>计算方向：0..5 平码一~六，6 特别号。</summary>

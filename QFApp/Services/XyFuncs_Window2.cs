@@ -224,7 +224,13 @@ internal static class XyW2Engine
 			bool tongjiValid = i < endIndex;      // nTongjiValid
 
 			// m_SiXyCanshuDA1[nRow].m_SiXyCanshu[sort].m_XyCanshu[item]
-			int[] attrs = MxyEngine.Attributes(r.Balls, sizeOrder, r.Period, 0, r.Year, 1, 1);
+			// 月/日必须取这一期自己的开奖日期：原来写死 1/1，带「开奖月/开奖日」项的公式
+			// 折算出来的值和查询窗口（XyFuncs_Window1 用 r.Month/r.Day）不一致，
+			// 2级容错--004 第 23 步因此多挑了一条（10920→2730，逍遥是 2184）。
+			// 2026-12-11：统一走 XyVerify.ResolveMonthDay（行里没月日时按 Date 解析，解析不出才 1/1 并打日志）。
+			int mdMonth, mdDay;
+			XyVerify.ResolveMonthDay(r, out mdMonth, out mdDay);
+			int[] attrs = MxyEngine.Attributes(r.Balls, sizeOrder, r.Period, 0, r.Year, mdMonth, mdDay);
 
 			int result = 0;
 			StringBuilder col = new StringBuilder("[");
@@ -817,36 +823,41 @@ internal static class XyW2Pick
 			if (!st.Valid) continue;
 			ZuheData data = FromHits(st.Hits);
 			if (!conds.Eval(data)) continue;
-			picked++;
+			if (rows[end] == null) continue;
 
-			if (rows[end] != null)
+			// 源码顺序（BaseData.cpp:54552→54560）：组合条件通过后先算「本期结果值」，
+			// 值必须落在 1..本条公式所属类的模数 才 nHuodeGongshi++（计入「挑选了 N 条」），
+			// 值越界的公式既不上屏也不计数。原来我们把 picked++ 放在值判定之前、且只判 v<1，
+			// 结果比逍遥多计（2级容错--004：2730 对 2184，每轮多 1 条）。
+			int fcls = XyClassValue.IndexOf(f.Tag);
+			if (fcls < 0) fcls = cls;
+			int fmog = XyClassValue.ModOf(fcls);
+			if (fmog <= 0) continue;
+			// 汇总口径必须和验证口径一致：球模先 %49 再折属性值，区域展开成一段；
+			// 原来这里写死逍遥，球模/区域挑选出来的公式会汇总成另一套号码。
+			List<int> vals;
+			string vkey = fkey + "|" + fcls;
+			if (!valCache.TryGetValue(vkey, out vals))
 			{
-				int fcls = XyClassValue.IndexOf(f.Tag);
-				if (fcls < 0) fcls = cls;
+				vals = PredictedValues(f, rows, end, fcls, mode, left, right);
+				valCache[vkey] = vals;
+			}
+			bool valueValid = false;
+			for (int vi = 0; vi < vals.Count; vi++)
+			{
+				int v = vals[vi];
+				if (v < 1 || v > fmog) continue;   // 54560：nValue > 0 && nValue <= nGongshiMo
+				valueValid = true;
 				if (fcls == cls)
 				{
-					// 汇总口径必须和验证口径一致：球模先 %49 再折属性值，区域展开成一段；
-					// 原来这里写死逍遥，球模/区域挑选出来的公式会汇总成另一套号码。
-					List<int> vals;
-					if (!valCache.TryGetValue(fkey, out vals))
-					{
-						vals = PredictedValues(f, rows, end, cls, mode, left, right);
-						valCache[fkey] = vals;
-					}
-					for (int vi = 0; vi < vals.Count; vi++)
-					{
-						int v = vals[vi];
-						if (v < 1) continue;
-						int n;
-						dist.TryGetValue(v, out n);
-						dist[v] = n + 1;
-					}
-				}
-				else
-				{
-					otherCls++;
+					int n;
+					dist.TryGetValue(v, out n);
+					dist[v] = n + 1;
 				}
 			}
+			if (!valueValid) continue;
+			picked++;
+			if (fcls != cls) otherCls++;
 
 			if (shown < ShowLimit)
 			{
@@ -968,7 +979,9 @@ internal static class XyW2Pick
 		XyVerify.Row row = rows[end];
 		if (row == null) return list;
 		int[] items = f.Terms == null ? new int[0] : f.Terms;
-		int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, 1, 1);
+		int mdMonth, mdDay;
+		XyVerify.ResolveMonthDay(row, out mdMonth, out mdDay);
+		int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, mdMonth, mdDay);
 		int result = f.Const;
 		for (int i = 0; i < items.Length; i++)
 		{

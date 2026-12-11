@@ -1863,9 +1863,8 @@ public class AiPage : ContentPage
 				List<XyVerify.Row> rows = new List<XyVerify.Row>();
 				foreach (Draw d in DrawStore.Rows)
 				{
-					int y;
-					int.TryParse(d.Date.Substring(0, 4), out y);
-					rows.Add(new XyVerify.Row { Year = y, Period = d.Period, Balls = d.Balls });
+					// 年/月/日都从开奖日期取：只填年份的话，带「开奖月/开奖日」项的公式会按 1/1 算
+					rows.Add(XyVerify.FromDraw(d));
 				}
 				if (rows.Count == 0) return "开奖数据为空，先更新数据。";
 				string dirText = a?["dir"]?.GetValue<string>() ?? "特别号";

@@ -771,7 +771,10 @@ internal static class XyW3Core
 
 	internal static int[] Attrs(XyVerify.Row r, bool sizeOrder)
 	{
-		return MxyEngine.Attributes(r.Balls, sizeOrder, r.Period, 0, r.Year, 1, 1);
+		// 月/日取这一期真实的开奖日期：原来写死 1,1，带「开奖月/开奖日」项的批量公式会算错
+		int month, day;
+		XyVerify.ResolveMonthDay(r, out month, out day);
+		return MxyEngine.Attributes(r.Balls, sizeOrder, r.Period, 0, r.Year, month, day);
 	}
 
 	internal static int Wrap(int val, int mod)

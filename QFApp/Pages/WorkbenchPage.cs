@@ -1847,6 +1847,9 @@ public class WorkbenchPage : ContentPage
 			Rows = rows,
 			EndIndex = Math.Max(0, Math.Min(to, rows.Count - 1)),
 			Terms = Math.Max(0, to - from + 1),
+			// 单窗口「公式查询」：属性类型就用界面下拉（记忆键 ui.window1.class）。
+			// 这是**唯一**允许把界面值当属性类用的地方；方案运算（PlanPage → XyFanganOps.ComputeInner）
+			// 一律忽略这个值，只认方案里的「设置公式属性」/窗口设置。
 			ClassIdx = _class.SelectedIndex < 0 ? 0 : _class.SelectedIndex,
 			Dir = s_dir,
 			ParamA = _mode == "query" ? 0 : (_limitFind.IsChecked ? ParseInt(_findN.Text, 200) : ParseInt(_paramA.Text, 0)),

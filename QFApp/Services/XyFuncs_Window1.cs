@@ -497,8 +497,10 @@ internal sealed class W1D
 			}
 			// 开奖年/月/日来自数据里的日期；月日以前被硬编码成 1/1，「开奖月/开奖日」类属性会算错
 			int prevPeriod = row > 0 ? Rows[row - 1].Period : 0;
+			int mdMonth, mdDay;
+			XyVerify.ResolveMonthDay(r, out mdMonth, out mdDay);
 			cache[row] = MxyEngine.Attributes(r.Balls, sort == 1, r.Period, prevTotal, r.Year,
-				r.Month > 0 ? r.Month : 1, r.Day > 0 ? r.Day : 1, prevPeriod);
+				mdMonth, mdDay, prevPeriod);
 		}
 		return cache[row];
 	}

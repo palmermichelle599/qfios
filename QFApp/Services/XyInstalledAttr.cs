@@ -64,6 +64,13 @@ public static class XyInstalledAttr
 	/// <summary>按方案找到的「方案自带属性库」目录（方案组\方案集合\X\XY 那种）；"" = 只用 XY 根目录。</summary>
 	private static string _libDir = "";
 
+	/// <summary>
+	/// 兜底目录：XY 根目录（含 XY\XY）里都没有 sh5/ca5 时再到这个目录找。
+	/// 电脑版把 XY 根指向逍遥目录、而逍遥 XY 根没装这两个文件时，指到包内 Raw\qf，
+	/// 这样既按老口径读 368 条属性，又不用往逍遥目录写任何文件。
+	/// </summary>
+	public static string FallbackRoot = "";
+
 	/// <summary>本机自定属性条数（源码 nMaxRow）。没装 = 0。</summary>
 	public static int AttrCount { get { Ensure(); return _attrs.Count; } }
 
@@ -324,6 +331,7 @@ public static class XyInstalledAttr
 		catch
 		{
 		}
+		try { add(FallbackRoot); } catch { }
 		return list.ToArray();
 	}
 

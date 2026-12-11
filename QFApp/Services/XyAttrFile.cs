@@ -33,6 +33,15 @@ public static class XyAttrFile
 	public const string AttrFileName = "自定属性.sh5";
 	public const string ParamFileName = "自定参数.ca5";
 
+	/// <summary>
+	/// 落地目标根目录（不写就落到 XyDirs.Root）。电脑版把 XY 根指向逍遥目录时，
+	/// 这里指回本程序自己的 XY\，免得往逍遥目录里写文件。
+	/// </summary>
+	public static string InstallRoot;
+
+	/// <summary>false = 一律不落地（--readonly 时用，保证不写盘）。</summary>
+	public static bool InstallAllowed = true;
+
 	/// <summary>App 包内置的相对路径（iOS = MauiAsset LogicalName，电脑版 = exe 旁 Raw\ 下的相对路径）。</summary>
 	public const string AttrAssetName = "qf/" + AttrFileName;
 	public const string ParamAssetName = "qf/" + ParamFileName;
@@ -68,6 +77,7 @@ public static class XyAttrFile
 	/// </summary>
 	public static string EnsureInstalled()
 	{
+		if (!InstallAllowed) return "";
 		lock (InstallGate)
 		{
 			StringBuilder log = new StringBuilder();
@@ -97,7 +107,7 @@ public static class XyAttrFile
 		string target;
 		try
 		{
-			string root = XyDirs.Root;
+			string root = string.IsNullOrEmpty(InstallRoot) ? XyDirs.Root : InstallRoot;
 			if (string.IsNullOrEmpty(root)) return false;
 			target = Path.Combine(root, fileName);
 		}

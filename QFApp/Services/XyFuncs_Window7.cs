@@ -417,6 +417,34 @@ internal sealed class XyFanScheme
 			Error = "条件组合（步骤树）读取失败：在偏移 " + off + " 处读不出 100 字节的步骤记录";
 			return;
 		}
+		// ---- 完整性校验：步数 × 100 必须正好等于步骤区字节数 ----
+		// 步骤区后面紧跟一个 long 0（SectionGap），再是字符串区，所以上界 = anHead[5]-4；
+		// anHead[5] 不可用时依次退到参数区（anHead[7]）/设置区（anHead[9]）起点 —— 它们都排在步骤区之后。
+		// 以前只有「off+100 > 文件长」就 return，尾部被截断的步骤会静默少读（ext\bad\trunc.fan：
+		// 步骤区 1200 字节应 12 步，只读出 4 步还照常显示）。这里宁可显式失败，也不静默少读。
+		int stepAfter = 0;
+		if (strCount > 0 && strOff > stepOff + SectionGap) stepAfter = strOff;
+		else if (parCount > 0 && parOff > stepOff + SectionGap) stepAfter = parOff;
+		else if (setCount > 0 && setOff > stepOff + SectionGap) stepAfter = setOff;
+		if (stepAfter > 0)
+		{
+			int span = stepAfter - SectionGap - stepOff;
+			int expect = span / XyFanStep.Size;
+			if (span % XyFanStep.Size != 0 || Flat.Count != expect)
+			{
+				throw new InvalidOperationException("步骤区长度校验失败：步骤区 " + span + " 字节 = "
+					+ (span / (double)XyFanStep.Size).ToString("0.##") + " 步（每条 " + XyFanStep.Size
+					+ " 字节），树里只读出 " + Flat.Count + " 步。文件可能被截断或来自未知版本"
+					+ "（步骤树起点 anHead[11]=" + stepOff + "，字符串区 anHead[5]=" + strOff
+					+ "，参数区 anHead[7]=" + parOff + "，设置区 anHead[9]=" + setOff + "）");
+			}
+			Notes.Add("步骤区校验：步骤区 " + span + " 字节 = " + expect + " 步 × " + XyFanStep.Size
+				+ "，树里读出 " + Flat.Count + " 步，正好走完");
+		}
+		else
+		{
+			Notes.Add("步骤区校验：拿不到步骤区上界（anHead[5]/[7]/[9] 都无效），跳过完整性校验");
+		}
 		if (Format == XyFanFormat.Extended) MapExtendedPointers();
 
 		if (strCount > 0 && (strOff <= 0 || strOff >= data.Length))
@@ -547,7 +575,11 @@ internal sealed class XyFanScheme
 
 	private XyFanStep ReadNode(byte[] data, ref int off, int depth, ref int guard, int selfAddr)
 	{
-		if (depth > 200 || guard > 50000) return null;
+		// guard 只防递归失控：每读一条 off 只前进 100，所以读取条数天然 ≤ 文件长度/100。
+		// 以前写死 50000，14MB 的真实方案（小金个人版本金字塔样板方案，62649 步）会被截断在
+		// 50001 步还不报错；现在按文件大小给上限，既不会失控也不会少读。
+		int guardCap = data.Length / XyFanStep.Size + 16;
+		if (depth > 200 || guard > guardCap) return null;
 		if (off + XyFanStep.Size > data.Length) return null;
 		XyFanStep s = new XyFanStep();
 		s.Index = Flat.Count;
@@ -662,7 +694,12 @@ internal sealed class XyFanRun
 	public int Dir = 6;
 	public bool SizeOrder = true;
 	public int Terms = 10;
-	public int ClassIdx;
+
+	/// <summary>
+	/// 【已删除】外部（界面/记忆）传入的属性类。方案运算的属性类只从方案的窗口设置和
+	/// 「设置公式属性」步骤里取（见 XyFanStepExec.ClassOf），不再有「外部默认」这条退路。
+	/// 单窗口「公式查询」页的界面下拉仍然走 XyFuncContext.ClassIdx（WorkbenchPage.BuildContext）。
+	/// </summary>
 
 	/// <summary>超时计时器（TimeoutMs &gt; 0 时才用）。</summary>
 	public System.Diagnostics.Stopwatch Deadline;
@@ -1765,7 +1802,9 @@ internal static class XyFanganOps
 		run.EndIndex = end;
 		run.Dir = dir;
 		run.Terms = totalTerms;
-		run.ClassIdx = ctx.ClassIdx;
+		// 方案运算**不使用** ctx.ClassIdx：属性类只从方案窗口设置 + 「设置公式属性」步骤取
+		// （XyFanStepExec.ClassOf）。ctx.ClassIdx 是单窗口「公式查询」页的界面下拉值，
+		// 以前在这里抄给 run 当「外部默认」，方案没写类时会被它覆盖 → 12 肖算成 49 码。
 		run.Scheme = scheme;
 		run.PlanClass = XyFanStepExec.DeclaredClass(scheme);
 

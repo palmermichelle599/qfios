@@ -55,7 +55,7 @@ internal sealed class XyFanState
 
 	/// <summary>最近一次确定过的公式类（0..24，-1 表示还没定）；窗口设置没给出时沿用它。</summary>
 	public int LastClass = -1;
-	// 本次取值用的是哪份窗口设置：步骤自带 / 窗口继承 / 回落最后一份
+	// 本次取值用的是哪份窗口设置：步骤自带 / 窗口继承 / 回落最后一份 / 源码默认值
 	public string SetSource;
 
 	/// <summary>当前期次位置（对应 XyVerify.Row 下标，1 起；0 是方案基准）。</summary>
@@ -137,6 +137,7 @@ internal sealed class XyFanState
 		Shuzi = 0;
 		AllowWriteTemp11 = false;
 		LastClass = -1;
+		SetSource = null;
 		for (int i = 0; i < WinSet.Length; i++) WinSet[i] = new XyZhu();
 
 		// ---- 窗口1（1505-1557）----
@@ -1561,9 +1562,10 @@ internal static class XyFanStepExec
 				}
 			}
 		}
-		// 方案还没跑到「设置窗口N的控件值」（动作1）时，走**源码的默认值**，不能拿方案里
-		// 后面那份设置块顶替：桌面每个窗口的「窗口设置」是一份运行状态（m_anXy1Third），
-		// 只有动作1 才会用 m_XySetValueDA1[m_iPosXySetValue] 覆盖它
+		// 方案还没跑到「设置窗口N的控件值」（动作1）、也没有任何动作20..45 改过窗口N 的状态时，
+		// 走**源码的默认值**，不能拿方案里后面那份设置块顶替：桌面每个窗口的「窗口设置」是一份
+		// 运行状态（m_anXy1Third），只有动作1 会用 m_XySetValueDA1[m_iPosXySetValue] 覆盖它，
+		// 动作20..45（含 23 设置公式属性）改的也是这份运行状态
 		// （FanganXy.cpp:2044-2058 设置状态；FanganXy.cpp:2065-2066 其它动作才把状态抄进
 		//  m_anXy1Second；初始值是 FanganXy.cpp:1505-1557 ChushihuaDuizanCaozuo 的默认值）。
 		// 例：查询分公式分12肖排列模型的第 3 步「幸运妹妹同位」排在设置#1（第 4 步）之前，
@@ -1648,8 +1650,11 @@ internal static class XyFanStepExec
 
 	/// <summary>
 	/// 公式属性类：窗口1 取 [3]、窗口4 取 [4]；两者都没有时，取方案里已载入的窗口1 设置
-	/// （那也是方案自己的参数，不是界面默认值）；只有方案完全没给才退回外部默认，并记执行说明，
-	/// 避免「悄悄按界面默认值算」。
+	/// （那也是方案自己的参数，不是界面默认值）；方案完全没给时才按**源码默认值**
+	/// （DefaultWinSet 的 [3]=0 = 单特类）算，并记一条执行说明——绝不退到界面下拉/记忆值。
+	///
+	/// 「界面 → ctx.ClassIdx」只属于单窗口「公式查询」页（WorkbenchPage.BuildContext），
+	/// 方案运算这条链（XyFanganOps.ComputeInner）不接收外部属性类。
 	/// </summary>
 	public static int ClassOf(XyFanRun run, XyFanStep step, XyZhu sv)
 	{
@@ -1682,9 +1687,25 @@ internal static class XyFanStepExec
 		}
 		if (!XyFanText.ValidClass(cls))
 		{
-			cls = run.ClassIdx;
-			string note = "公式属性：方案里没有给出，退用外部默认（类 " + cls + "）";
-			if (!run.Notes.Contains(note)) run.Notes.Add(note);
+			// 方案里一处设置都没给出属性类：按源码默认（DefaultWinSet [3]=0 = 单特类）。
+			// **不再退到 run.ClassIdx / 界面记忆**：方案运算只认方案自己的设置。
+			cls = 0;
+		}
+		if (run != null && run.Notes != null && run.PlanClass < 0 && cls == 0)
+		{
+			// 方案里根本没有「设置公式属性」步骤（或它给的值无效），最终又落在单特类：
+			// 明确说一句，避免「明明想算生肖/肖位，结果悄悄按 49 码算」。
+			string head1 = "公式属性：方案里没有「设置公式属性」步骤";
+			bool said = false;
+			for (int i = 0; i < run.Notes.Count && !said; i++)
+			{
+				if (run.Notes[i] != null && run.Notes[i].StartsWith(head1, StringComparison.Ordinal)) said = true;
+			}
+			if (!said)
+			{
+				run.Notes.Add(head1 + "，属性类只能按方案窗口1设置/源码默认（单特类 0，49 码）计算"
+					+ "；要按生肖/肖位算，请在方案里加这一步");
+			}
 		}
 		if (!XyFanText.ValidClass(cls)) cls = 0;
 		if (run != null && run.State != null && XyFanText.ValidClass(cls)) run.State.LastClass = cls;
@@ -3143,6 +3164,11 @@ internal static class XyFanStepExec
 		sv.F[1] = run.State.Dir;
 		sv.F[10] = run.State.Pos;
 		run.State.WinSet[1] = sv;
+		// 动作 20..45 改的是「运行中的窗口1设置」（源码 m_anXy1Third），不是 .fan 里的设置块：
+		// 从这一步起，后面的步骤必须看到改过的这份状态。以前只写 WinSet[1] 不算「已载入」，
+		// Settings() 只认动作1 载入的窗口 → 方案里「设置公式属性=肖位类」之后紧跟的查询
+		// 仍按设置块/源码默认（单特类）算，12 肖会算成 49 码。
+		run.LoadedWindows.Add(1);
 		return true;
 	}
 

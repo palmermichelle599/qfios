@@ -1037,8 +1037,9 @@ internal sealed class Xy6FenzuEngine
 				// 调的就是 GetXy1GongshiValueText，和查询步骤同一个取值函数）。查询那边用的是
 				// 该行真实的开奖 月/日（XyFuncs_Window1 W1Kit.Attrs）；这里原来写死 1,1，
 				// 只要公式里出现「开奖月 / 开奖日」，分组统计出来的次数就和查询结果对不上。
-				int attrMonth = row.Month > 0 ? row.Month : 1;
-				int attrDay = row.Day > 0 ? row.Day : 1;
+				// 2026-12-11：统一走 XyVerify.ResolveMonthDay（行里没月日时按 Date 解析，解析不出才 1/1 并打日志）。
+				int attrMonth, attrDay;
+				XyVerify.ResolveMonthDay(row, out attrMonth, out attrDay);
 				int[] attrs = MxyEngine.Attributes(row.Balls, f.SizeOrder, row.Period, 0, row.Year, attrMonth, attrDay, prevP);
 				int sum = f.Const;
 				for (int k = 0; k < f.Terms.Length; k++)

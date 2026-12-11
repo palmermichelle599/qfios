@@ -1335,8 +1335,8 @@ public class PlanPage : ContentPage
 		{
 			InfoRow("根步骤窗口：", root.Sub.ToString());
 			InfoRow("根步骤类型：", root.Act.ToString());
-			InfoRow("根步骤结果提取：", (root.Params.Length > 2 ? root.Params[2] : 0).ToString());
-			InfoRow("根步骤上交方式：", (root.Params.Length > 3 ? root.Params[3] : 0).ToString());
+			InfoRow("根步骤结果提取：", root.ResultMake.ToString());
+			InfoRow("根步骤上交方式：", root.ResultSaveTo.ToString());
 		}
 		// 校验结果：级别照源码 FanganXy.cpp:1100-1104 / 1334-1338 ——
 		//   m_nValidFangan == 2 → 「有效」，== 1 → 「有错」，< 1 → 「无效」。
@@ -1408,8 +1408,8 @@ public class PlanPage : ContentPage
 			row.Add(new Label { Text = i.ToString(), FontSize = 11, TextColor = TitleColor }, 0, 0);
 			row.Add(new Label { Text = st.Sub.ToString(), FontSize = 11, TextColor = TitleColor }, 1, 0);
 			row.Add(new Label { Text = ActionText(i), FontSize = 11, TextColor = TitleColor, LineBreakMode = LineBreakMode.TailTruncation }, 2, 0);
-			row.Add(new Label { Text = (st.Params.Length > 0 ? st.Params[0] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
-			row.Add(new Label { Text = (st.Params.Length > 1 ? st.Params[1] : 0).ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
+			row.Add(new Label { Text = st.WorkHelp1.ToString(), FontSize = 11, TextColor = TitleColor }, 3, 0);
+			row.Add(new Label { Text = st.WorkHelp2.ToString(), FontSize = 11, TextColor = TitleColor }, 4, 0);
 			_infoPanel.Children.Add(row);
 			_infoPanel.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
 		}
@@ -1650,10 +1650,11 @@ public class PlanPage : ContentPage
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[index];
-		int p1 = st.Params.Length > 0 ? st.Params[0] : 0;
-		int p2 = st.Params.Length > 1 ? st.Params[1] : 0;
-		int rm = st.Params.Length > 2 ? st.Params[2] : 0;
-		int rs = st.Params.Length > 3 ? st.Params[3] : 0;
+		// 照 STEPOFFANGAN 的真实字段取（旧代码是 Params[0..3]，碰巧对；现在模型换了，直接读字段）
+		int p1 = st.WorkHelp1;      // +20 m_nWorkHelp1
+		int p2 = st.WorkHelp2;      // +24 m_nWorkHelp2
+		int rm = st.ResultMake;     // +28 m_bResultMake
+		int rs = st.ResultSaveTo;   // +32 m_nResultSaveTo
 		// 历史分析期数（窗口1 动作37）：空/0 时按默认 100 期回显（不点保存不会落盘）
 		if (st.Sub == 1 && st.Act == 37 && p1 <= 0) p1 = 100;
 		string text = "";
@@ -1925,12 +1926,11 @@ public class PlanPage : ContentPage
 			return;
 		}
 		FanFile.Step st = _current.Steps[idx];
-		int[] p = st.Params;
-		int rm = p.Length > 2 ? p[2] : 0;
-		int rs = p.Length > 3 ? p[3] : 0;
+		int rm = st.ResultMake;     // +28 m_bResultMake
+		int rs = st.ResultSaveTo;   // +32 m_nResultSaveTo
 		_opTreeInfo.Text = "第 " + (idx + 1) + " 步 · " + st.ClassName + "." + ActionText(idx)
 			+ "\n窗口 " + st.Sub + " · 动作 " + st.Act
-			+ " · 数字参数1=" + (p.Length > 0 ? p[0] : 0) + " · 数字参数2=" + (p.Length > 1 ? p[1] : 0)
+			+ " · 数字参数1=" + st.WorkHelp1 + " · 数字参数2=" + st.WorkHelp2
 			+ "\n结果提取：" + MakeName(rm) + " · 上交：" + (rs > 0 ? "暂存器" + rs : "父步骤");
 	}
 
@@ -3023,8 +3023,8 @@ public class PlanPage : ContentPage
 	{
 		List<StepField> f = new List<StepField>();
 		if (st == null) return f;
-		int h1 = st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0;
-		int h2 = st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0;
+		int h1 = st.WorkHelp1;      // +20 m_nWorkHelp1
+		int h2 = st.WorkHelp2;      // +24 m_nWorkHelp2
 		string[] tongwei = { "同位", "最高同位", "最低同位", "绝对同位", "最高绝对同位", "最低绝对同位" };
 		switch (st.Sub)
 		{
@@ -3207,8 +3207,8 @@ public class PlanPage : ContentPage
 	{
 		if (_current == null || index < 0 || index >= _current.Steps.Count) return;
 		FanFile.Step st = _current.Steps[index];
-		int rm = st.Params != null && st.Params.Length > 2 ? st.Params[2] : 0;
-		int save = st.Params != null && st.Params.Length > 3 ? st.Params[3] : 0;
+		int rm = st.ResultMake;     // +28 m_bResultMake
+		int save = st.ResultSaveTo; // +32 m_nResultSaveTo
 		string oldText = "";
 		bool hasTextSlot = false;
 		try
@@ -3472,15 +3472,14 @@ public class PlanPage : ContentPage
 	private void ShowStepDetail(int index)
 	{
 		FanFile.Step st = _current.Steps[index];
-		int[] p = st.Params;
 		string msg = "步骤：" + (index + 1) + "\n"
 			+ "类型：" + st.ClassName + "（" + st.Sub + "）\n"
 			+ "动作：" + ActionText(index) + "（" + st.Act + "）\n"
-			+ "数字参数1：" + (p.Length > 0 ? p[0] : 0) + "\n"
-			+ "数字参数2：" + (p.Length > 1 ? p[1] : 0) + "\n"
-			+ "结果提取：" + (p.Length > 2 ? MakeName(p[2]) : "0") + "\n"
-			+ "上交方式：" + (p.Length > 3 && p[3] > 0 ? "添加暂存器" + p[3] : "上交父步骤") + "\n"
-			+ "数据空间：" + (p.Length > 19 ? p[19] : 0);
+			+ "数字参数1：" + st.WorkHelp1 + "\n"
+			+ "数字参数2：" + st.WorkHelp2 + "\n"
+			+ "结果提取：" + MakeName(st.ResultMake) + "\n"
+			+ "上交方式：" + (st.ResultSaveTo > 0 ? "添加暂存器" + st.ResultSaveTo : "上交父步骤") + "\n"
+			+ "数据空间：" + st.DataSpace;
 		if (index >= 0 && index < _stepChecks.Count)
 		{
 			StepCheckResult cr = _stepChecks[index];
@@ -3691,8 +3690,8 @@ public class PlanPage : ContentPage
 		// 免得拼成「目录循环类..数字循环」
 		tpl = (tpl ?? "").TrimStart('.');
 		if (string.IsNullOrEmpty(tpl) || tpl.IndexOf('%') < 0) return tpl.Trim();
-		int h1 = fs != null ? fs.WorkHelp1 : (st != null && st.Params != null && st.Params.Length > 0 ? st.Params[0] : 0);
-		int h2 = fs != null ? fs.WorkHelp2 : (st != null && st.Params != null && st.Params.Length > 1 ? st.Params[1] : 0);
+		int h1 = fs != null ? fs.WorkHelp1 : (st != null ? st.WorkHelp1 : 0);
+		int h2 = fs != null ? fs.WorkHelp2 : (st != null ? st.WorkHelp2 : 0);
 		string text = sc != null && fs != null ? PlanStepCheck.StepTextOf(sc, fs) : "";
 
 		List<int> nums = new List<int>(3);
@@ -4057,6 +4056,10 @@ public class PlanPage : ContentPage
 				Terms = terms,
 				Dir = _opDir.SelectedIndex <= 0 ? 6 : _opDir.SelectedIndex - 1,
 				ParamAText = System.IO.Path.GetFileNameWithoutExtension(_currentPath ?? ""),
+				// 方案运算的属性类只看方案里的「设置公式属性」/窗口设置（XyFanganOps.ComputeInner +
+				// XyFanStepExec.ClassOf）。这里显式 -1：不拿界面下拉/记忆（ui.window1.class）当默认值；
+				// 界面值只在单窗口「公式查询」页用（WorkbenchPage.BuildContext）。
+				ClassIdx = -1,
 			};
 
 			System.Threading.CancellationToken token = _cts.Token;
@@ -4778,7 +4781,7 @@ public class PlanPage : ContentPage
 		FanFile.Step st = _current.Steps[index];
 		_ = DisplayAlert("结果数据",
 			"这一步的结果在「运算」页执行后显示。\n\n步骤：" + st.ClassName + "." + ActionText(index)
-			+ "\n数据空间：" + (st.Params.Length > 19 ? st.Params[19] : 0), "好");
+			+ "\n数据空间：" + st.DataSpace, "好");
 	}
 
 	private void CopyStep(int index)
