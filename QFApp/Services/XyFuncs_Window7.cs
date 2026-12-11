@@ -107,15 +107,19 @@ internal sealed class XyFanStep
 	public int DataSpace;
 
 	/// <summary>
-	/// 记录头 16 字节（+0/+4/+8/+12）的**原始值**。
-	/// 老格式：只写 0/1，含义是「有没有左子树/右子树」；
-	/// 扩展格式：写的是内存里的绝对地址（m_pPrevious/m_pParent/m_pLChild/m_pRChild），
-	/// 同一个字段非 0 就代表指针存在，所以「是否非 0」这套读法两种格式通用。
+	/// 记录头 16 字节（+0/+4/+8/+12）的**原始值**，字段就是 STEPOFFANGAN 的前四个指针
+	/// （BaseData.h 508）：+0 m_pParent、+4 m_pParentTrue、+8 m_pLChild、+12 m_pRChild。
+	/// 逍遥的 SaveTermItem 是 `fileSave.Write(pTI,sizeof(STEPOFFANGAN))`，所以**两种格式里
+	/// 这 16 字节都是内存绝对地址**（老格式样本 q00013.fan 的 +8=117,608,704）；
+	/// 只有我们自己写的老格式才是 0/1。四种字段都只判「非 0 = 指针存在」。
 	/// </summary>
-	public int RawPrev, RawParent, RawLChild, RawRChild;
+	public int RawParent, RawParentTrue, RawLChild, RawRChild;
+
+	/// <summary>指向本记录的绝对地址（读树时由父结点的 LChild 或上一个兄弟的 RChild 带下来）。</summary>
+	public int SelfAddr;
 
 	/// <summary>扩展格式下把上面的绝对地址换算成的步骤下标（-1 = 没有/没认出来）。</summary>
-	public int PrevIndex = -1, ParentIndex = -1, LChildIndex = -1, RChildIndex = -1;
+	public int ParentIndex = -1, ParentTrueIndex = -1, LChildIndex = -1, RChildIndex = -1;
 
 	public XyFanStep LChild;
 	public XyFanStep RChild;
@@ -193,8 +197,9 @@ internal static class XyFanNames
 /// 两种磁盘布局（Ini\config.ini 的 [Compatibility] ForceOldFormat 决定存哪种）：
 ///   老格式 ForceOldFormat=1：头 80 → 步骤 100*n → 4 零 → 字符串 260*m → 4 零 →
 ///       参数表 1024*k → 4 零 → 窗口设置 220*s → 4 零
-///   扩展格式 ForceOldFormat=0：参数表和窗口设置之间多出一大块「扩展区」（本文件里 79,872 字节），
-///       步骤记录头 16 字节从「0/1 标志」变成「内存绝对地址」。详见 ReadExtendedArea/MapExtendedPointers。
+///   扩展格式 ForceOldFormat=0：参数槽记录被撑大（anHead[3] 写槽跨距，如 80,000），
+///       槽里前 1024 字节仍是勾选表、其余全 0；步骤记录头 16 字节在两种格式里都是内存绝对地址
+///       （m_pParent/m_pParentTrue/m_pLChild/m_pRChild），详见 MapExtendedPointers。
 /// </summary>
 public enum XyFanFormat
 {
@@ -223,20 +228,28 @@ internal sealed class XyFanScheme
 	public string Path = "";
 	public string Error = "";
 
-	// ---------- 格式判别与扩展区（ForceOldFormat=0）----------
+	// ---------- 格式判别与参数槽 ----------
+	// 两种格式的区段布局是**同一套** anHead 字段，区别只在「参数槽记录有多大」：
+	//   anHead[3] = 参数槽跨距（新版本才写；老版本 = 0）
+	//   anHead[4]/[5] = 字符串条数/偏移（每条 260）
+	//   anHead[6]/[7] = 参数槽条数/偏移（每槽 ParamStride 字节，槽的第一块 1024 字节是勾选表）
+	//   anHead[8]/[9] = 窗口设置条数/偏移（每条 220）
+	//   anHead[11]    = 条件组合（步骤树）偏移，一般 80
+	// 老格式：槽跨距 = 1024（参数槽紧接设置表）；扩展格式：槽跨距 > 1024（多出来的是全 0）。
+	// 例：85KB 那份 2 槽 × 40,960；249KB/179KB 这两份 anHead[3]=80,000。
 	public XyFanFormat Format = XyFanFormat.Old;
 	public string FormatName { get { return Format == XyFanFormat.Extended ? "扩展格式" : "老格式"; } }
 	public bool IsExtended { get { return Format == XyFanFormat.Extended; } }
-	/// <summary>扩展区字节范围（绝对偏移）：参数表之后、窗口设置之前的 4 字节分隔符之前。</summary>
-	public int ExtBlockOffset;
-	public int ExtBlockLength;
-	/// <summary>扩展区里每个参数槽占的字节数（ExtBlockLength/参数槽数，能整除才算出来；推不出来 = 0）。</summary>
-	public int ExtTableStride;
-	/// <summary>扩展区里实际找到的「非空参数表」的绝对偏移（按出现顺序）。</summary>
-	public readonly List<int> ExtTableOffsets = new List<int>();
+	/// <summary>参数槽跨距（字节）：anHead[3] 有值就用它，否则 1024（老格式）/ 由参数区长度除以槽数算出。</summary>
+	public int ParamStride = ParamSize;
+	/// <summary>参数区起点/总长度（parOff .. parOff + parCount*ParamStride）。</summary>
+	public int ParamAreaOffset;
+	public int ParamAreaLength;
+	/// <summary>各参数槽（勾选表）的绝对偏移，下标 = m_iPosCanshu。</summary>
+	public readonly List<int> ParamTableOffsets = new List<int>();
 	/// <summary>扩展格式里 A(0)=记录 0 的自身地址；下标 =（addr-A(0)）/StepStride。0 = 没认出来。</summary>
 	public int AddressBase;
-	/// <summary>扩展格式里记录之间的地址步长（= 内存里 sizeof(STEPOFFANGAN)：本方案 100，主参肖 120）。</summary>
+	/// <summary>扩展格式里记录之间的地址步长（= 内存里 sizeof(STEPOFFANGAN)：特围 100，主参肖/多期分析 120）。</summary>
 	public int StepStride;
 	/// <summary>扩展格式的绝对地址→步骤下标映射是否全部对上（老格式恒 true）。</summary>
 	public bool PointerMapOk = true;
@@ -278,10 +291,11 @@ internal sealed class XyFanScheme
 	}
 
 	/// <summary>
-	/// 只判格式：扩展格式 = 参数表区和窗口设置区之间多出一块（ForceOldFormat=0 保存）。
-	/// 注意**不能用「步骤头是不是绝对地址」来判**：逍遥的 SaveTermItem 是把 STEPOFFANGAN 原样
-	/// 写盘的，指针字段在老格式文件里也是绝对地址（例如仓库里 q00013.fan 的 +8=117608704，
-	/// 但它的扩展区长度是 0）；我们自己的写入器才写 0/1。
+	/// 只判格式：参数区按「每槽 1024 字节」算，如果设置表还排在后面更远的地方
+	/// （即参数槽里有多出来的字节），就是扩展格式（ForceOldFormat=0）。
+	/// **不能用「步骤头是不是绝对地址」来判**：逍遥的 SaveTermItem 是把 STEPOFFANGAN 原样
+	/// 写盘的，指针字段在老格式文件里也是绝对地址（例如仓库里 q00013.fan 的 +8=117,608,704，
+	/// 但它的参数槽跨距是 1024）；我们自己的写入器才写 0/1。
 	/// </summary>
 	public static XyFanFormat DetectFormat(byte[] data, out string why)
 	{
@@ -296,22 +310,28 @@ internal sealed class XyFanScheme
 			why = "文件头不是 TGFN/80";
 			return XyFanFormat.Old;
 		}
+		int stride = BitConverter.ToInt32(data, 12);        // anHead[3] 参数槽跨距
 		int parCount = BitConverter.ToInt32(data, 24);
 		int parOff = BitConverter.ToInt32(data, 28);
 		int setOff = BitConverter.ToInt32(data, 36);
 		if (parOff <= 0 || parCount < 0)
 		{
-			why = "参数表区头无效（anHead[6]/[7]=" + parCount + "/" + parOff + "）";
+			why = "参数区头无效（anHead[6]/[7]=" + parCount + "/" + parOff + "）";
 			return XyFanFormat.Old;
 		}
-		int parEnd = parOff + parCount * ParamSize;
-		int gap = setOff - (parEnd + SectionGap);
-		if (gap > 0)
+		if (stride > ParamSize)
 		{
-			why = "参数表区之后多出 " + gap + " 字节扩展区（窗口设置区从 " + setOff + " 开始）";
+			why = "参数槽跨距 anHead[3]=" + stride + " 字节（老格式是 " + ParamSize + "），判为扩展格式";
 			return XyFanFormat.Extended;
 		}
-		why = "参数表紧接窗口设置区（扩展区长度 " + Math.Max(0, gap) + "）";
+		if (stride <= 0) stride = ParamSize;
+		int gap = setOff - (parOff + parCount * stride + SectionGap);
+		if (gap > 0)
+		{
+			why = "参数区按 " + stride + " 字节/槽算完还多出 " + gap + " 字节（设置表在 " + setOff + "），判为扩展格式";
+			return XyFanFormat.Extended;
+		}
+		why = "参数槽跨距 " + stride + " 字节，参数区紧接窗口设置区（设置表在 " + setOff + "）";
 		return XyFanFormat.Old;
 	}
 
@@ -323,7 +343,7 @@ internal sealed class XyFanScheme
 		Strings.Clear();
 		Params.Clear();
 		SetValues.Clear();
-		ExtTableOffsets.Clear();
+		ParamTableOffsets.Clear();
 		Root = null;
 		Data = null;
 		if (data == null || data.Length < HeaderSize + XyFanStep.Size)
@@ -343,6 +363,7 @@ internal sealed class XyFanScheme
 			return;
 		}
 
+		int strideHdr = BitConverter.ToInt32(data, 12);     // anHead[3]
 		int strCount = BitConverter.ToInt32(data, 16);      // anHead[4]
 		int strOff = BitConverter.ToInt32(data, 20);        // anHead[5]
 		int parCount = BitConverter.ToInt32(data, 24);      // anHead[6]
@@ -354,7 +375,6 @@ internal sealed class XyFanScheme
 			Error = "文件头里的区段数量是负数（" + strCount + "/" + parCount + "/" + setCount + "），文件已损坏";
 			return;
 		}
-		int parEnd = parOff + parCount * ParamSize;
 		if (setCount > 0)
 		{
 			if (setOff <= 0 || setOff + setCount * ZhuSize > data.Length)
@@ -364,11 +384,22 @@ internal sealed class XyFanScheme
 				return;
 			}
 		}
-		if (parCount > 0 && (parOff <= 0 || parEnd > data.Length))
+		// 参数槽跨距：新版本直接写在 anHead[3]；老版本是 0，此时槽跨距 = 1024；
+		// 85KB 那批「anHead[3]=0 但参数区被撑大了」的文件，用参数区总长/槽数反推。
+		ParamStride = strideHdr > 0 ? strideHdr : ParamSize;
+		if (parCount > 0)
 		{
-			Error = "查询参数表区越界：anHead[7]=" + parOff + "，" + parCount + " 条 × " + ParamSize
-				+ " 字节，文件长度 " + data.Length;
-			return;
+			int span = setOff - SectionGap - parOff;
+			if (strideHdr <= 0 && span > parCount * ParamSize && span % parCount == 0)
+				ParamStride = span / parCount;
+			ParamAreaOffset = parOff;
+			ParamAreaLength = parCount * ParamStride;
+			if (parOff <= 0 || (long)parOff + ParamAreaLength > data.Length)
+			{
+				Error = "查询参数表区越界：anHead[7]=" + parOff + "，" + parCount + " 槽 × " + ParamStride
+					+ " 字节，文件长度 " + data.Length;
+				return;
+			}
 		}
 
 		string why;
@@ -380,7 +411,7 @@ internal sealed class XyFanScheme
 		//      子树字段只判非 0，所以一套递归读法通吃；扩展格式的绝对地址另外映射成下标做校验。
 		int off = stepOff;
 		int guard = 0;
-		Root = ReadNode(data, ref off, 0, ref guard);
+		Root = ReadNode(data, ref off, 0, ref guard, 0);
 		if (Root == null)
 		{
 			Error = "条件组合（步骤树）读取失败：在偏移 " + off + " 处读不出 100 字节的步骤记录";
@@ -400,17 +431,21 @@ internal sealed class XyFanScheme
 			}
 		}
 
-		if (parCount > 0)
+		// ---- 参数槽：第 k 槽 = parOff + k*ParamStride 起的前 1024 字节（勾选表）。
+		//      m_iPosCanshu 就是 k（0 号在老格式里是空表占位；新格式里 0 号也可能是真的空槽）。
+		for (int i = 0; i < parCount; i++)
 		{
-			for (int i = 0; i < parCount; i++)
-			{
-				int p = parOff + i * ParamSize;
-				if (p + ParamSize > data.Length) break;
-				byte[] buf = new byte[ParamSize];
-				Array.Copy(data, p, buf, 0, ParamSize);
-				Params.Add(buf);
-			}
+			int p = parOff + i * ParamStride;
+			byte[] buf = new byte[ParamSize];
+			if (p >= 0 && p + ParamSize <= data.Length) Array.Copy(data, p, buf, 0, ParamSize);
+			Params.Add(buf);
+			ParamTableOffsets.Add(p);
 		}
+		int pickedTotal = 0;
+		for (int i = 0; i < Params.Count; i++) pickedTotal += CountNonZero(Params[i]);
+		if (parCount > 0)
+			Notes.Add("参数区 " + parCount + " 槽 × " + ParamStride + " 字节（" + parOff + ".." + (parOff + ParamAreaLength)
+				+ "），每槽前 " + ParamSize + " 字节是勾选表；非 0 勾选位合计 " + pickedTotal);
 
 		if (setCount > 0)
 		{
@@ -423,97 +458,9 @@ internal sealed class XyFanScheme
 				SetValues.Add(z);
 			}
 		}
-
-		if (Format == XyFanFormat.Extended) ReadExtendedArea(data, parEnd, setOff);
 	}
 
 	// ================================================================== 扩展区（ForceOldFormat=0）
-	/// <summary>
-	/// 扩展区（差分得出的结构，**推测**）：
-	///   位置：参数表区之后（parOff + parCount*1024）、窗口设置区之前，去掉末尾那个 4 字节区段分隔符。
-	///   本方案（特围方案.fan）：4896 .. 84768，共 79,872 字节 = 78 × 1024。
-	///   内容：极稀疏，只有一张 1024 字节的「参数勾选表」有数据（偏移 43,808，即扩展区 +38,912）；
-	///        其余全 0。同一张表在老格式里就是参数表槽里的那 1024 字节（逐字节同样的勾选布局），
-	///        所以扩展格式是把参数表搬到了这里，文件头 anHead[6]/[7] 那 k 个槽留空。
-	///   每张表占多长、表与表之间的间隔（本文件 39,936 / 动态肖 30,720 / 主参肖 80,000 字节）随文件变化——
-	///        只有全 0 的填充，暂时只能确定「表本身是 1024 字节、按 128 字节对齐」，间隔的语义未解。
-	/// </summary>
-	private void ReadExtendedArea(byte[] data, int parEnd, int setOff)
-	{
-		ExtBlockOffset = parEnd;
-		ExtBlockLength = setOff - SectionGap - parEnd;
-		if (ExtBlockLength <= 0)
-		{
-			Notes.Add("判成扩展格式，但扩展区长度是 " + ExtBlockLength + " 字节");
-			return;
-		}
-		int parCount = BitConverter.ToInt32(data, 24);
-		if (parCount > 0 && ExtBlockLength % parCount == 0)
-			ExtTableStride = ExtBlockLength / parCount;
-
-		// 先保证 Params 有 0 号占位槽（源码 m_Stru1024ByteDA1 初始化时就是 SetSize(1)，0 号不用）
-		if (Params.Count == 0) Params.Add(new byte[ParamSize]);
-		int need = Params.Count;
-		foreach (XyFanStep s in Flat)
-			if (s.PosCanshu > 0 && s.PosCanshu + 1 > need) need = s.PosCanshu + 1;
-		while (Params.Count < need) Params.Add(new byte[ParamSize]);
-
-		List<int> starts = FindParamTables(data, ExtBlockOffset, ExtBlockLength);
-		if (starts.Count == 0)
-		{
-			Notes.Add("扩展区 " + ExtBlockLength + " 字节里没有找到任何非空的参数表（全 0）");
-			return;
-		}
-
-		List<int> used = new List<int>();
-		foreach (XyFanStep s in Flat)
-			if (s.PosCanshu > 0 && !used.Contains(s.PosCanshu)) used.Add(s.PosCanshu);
-		used.Sort();
-
-		for (int k = 0; k < starts.Count; k++)
-		{
-			int abs = ExtBlockOffset + starts[k];
-			ExtTableOffsets.Add(abs);
-			int slot;
-			if (used.Count == starts.Count)
-			{
-				// 扩展区里每张非空表对应一步用到的槽，按出现顺序对上（推断；特围/鸿泰/主参肖这几个文件都成立）
-				slot = used[k];
-			}
-			else
-			{
-				// 数量对不上时按下标放（动态肖那种 86 槽只存了 83 张表的情况会落到这里）
-				slot = k;
-			}
-			byte[] buf = new byte[ParamSize];
-			int n = Math.Min(ParamSize, ExtBlockLength - starts[k]);
-			if (n > 0) Array.Copy(data, abs, buf, 0, n);
-			while (Params.Count <= slot) Params.Add(new byte[ParamSize]);
-			Params[slot] = buf;
-		}
-
-		int picked = 0;
-		foreach (int s in used) picked += CountNonZero(Params[s]);
-		Notes.Add("扩展区找到 " + starts.Count + " 张参数表（" + ExtBlockLength + " 字节"
-			+ (ExtTableStride > 0 ? "，每槽 " + ExtTableStride + " 字节" : "") + "），"
-			+ (used.Count == starts.Count ? "按使用顺序对上 m_iPosCanshu" : "数量与用到的槽不符，按下标放")
-			+ "；勾选非 0 的参数字节合计 " + picked);
-	}
-
-	/// <summary>在一段二进制里找 1024 字节参数表的起点：按「非 0 字节的簇」切，簇之间隔 &gt;1024 字节算另一张表。</summary>
-	private static List<int> FindParamTables(byte[] data, int start, int length)
-	{
-		List<int> starts = new List<int>();
-		int last = -1;
-		for (int i = 0; i < length; i++)
-		{
-			if (data[start + i] == 0) continue;
-			if (last < 0 || i - last > ParamSize) starts.Add(i);
-			last = i;
-		}
-		return starts;
-	}
-
 	private static int CountNonZero(byte[] b)
 	{
 		int n = 0;
@@ -524,102 +471,62 @@ internal sealed class XyFanScheme
 	}
 
 	/// <summary>
-	/// 扩展格式的步骤记录头 16 字节是内存里的绝对地址：
-	///   +0 m_pPrevious（前一条记录） +4 m_pParent +8 m_pLChild +12 m_pRChild
-	/// 同一批分配出来的记录地址是 A(i) = A(0) + 步长*i，所以下标 =（addr - A(0)）/ 步长，
-	/// A(0) = 记录 1 的 m_pPrevious（= 记录 0 的自身地址）。
-	/// 步长**不一定是 100**：它是内存里 sizeof(STEPOFFANGAN)，本方案/鸿泰/动态肖 是 100，
-	/// 主参肖13次、多期分析 这几个是 120。这里按「记录 1 的 +0 与记录 2 的 +0 之差」现算。
-	/// 另外跨分配的记录不一定连续：本方案 12 步里前 10 条在 175,987,508+100*i，后两条在
-	/// 175,985,444 / 175,985,544（自己之间差 100，但和前面差 2,064，不是步长整数倍），
-	/// 所以先用公式铺一张表，再把「记录 i 的 +0」当成 A(i-1) 补进去，最后剩下的唯一地址算最后一条。
-	/// 这一整套只用于**校验/诊断/以后写回**；读树只看字段非 0，依旧是「本结点 → 左子树 → 右子树」。
+	/// 扩展格式的步骤记录头 16 字节是内存里的绝对地址（STEPOFFANGAN 前四个指针）：
+	///   +0 m_pParent  +4 m_pParentTrue  +8 m_pLChild  +12 m_pRChild
+	/// 同一批分配出来的记录地址是 A(i) = A(0) + 步长*i，下标 =（addr - A(0)）/ 步长。
+	/// 步长 = 内存里 sizeof(STEPOFFANGAN)，不一定是 100：特围/鸿泰/动态肖 是 100，
+	/// 主参肖13次、多期分析 是 120。这里用「前两条记录的自身地址之差」现算。
+	/// 记录的自身地址不单独存盘，但读树时可以顺手带下来：node 的地址等于父结点的 LChild，
+	/// 或者上一个兄弟的 RChild；根结点的地址取「第 1 条记录的 m_pParent」。
+	/// 跨分配的记录不一定连续（特围最后两条在另一段堆里），这套映射只用于**校验/诊断/以后写回**；
+	/// 读树只看字段非 0，顺序永远是「本结点 → 左子树 → 右子树」。
 	/// </summary>
 	private void MapExtendedPointers()
 	{
 		int n = Flat.Count;
 		if (n == 0) return;
-		AddressBase = n > 1 ? Flat[1].RawPrev : 0;
-		StepStride = 0;
-		if (n > 2)
+		Dictionary<int, int> map = new Dictionary<int, int>();
+		for (int i = 0; i < n; i++)
 		{
-			long d = (long)Flat[2].RawPrev - Flat[1].RawPrev;
+			int a = Flat[i].SelfAddr;
+			if (a != 0 && !map.ContainsKey(a)) map[a] = i;
+		}
+		// 根结点的自身地址：第 1 条记录的 m_pParent
+		if (n > 1 && Flat[1].RawParent != 0 && !map.ContainsKey(Flat[1].RawParent))
+			map[Flat[1].RawParent] = 0;
+		AddressBase = 0;
+		foreach (KeyValuePair<int, int> kv in map) if (kv.Value == 0) { AddressBase = kv.Key; break; }
+
+		// 步长：前两条记录自身地址之差（地址是 32 位有符号，用 long 防溢出）
+		StepStride = 0;
+		if (n > 2 && Flat[1].SelfAddr != 0 && Flat[2].SelfAddr != 0)
+		{
+			long d = (long)Flat[2].SelfAddr - Flat[1].SelfAddr;
 			if (d > 0 && d <= 4096) StepStride = (int)d;
 		}
 		if (StepStride == 0) StepStride = XyFanStep.Size;
-
-		Dictionary<int, int> map = new Dictionary<int, int>();
-		// 主链：记录 i 的 +0 = 记录 i-1 的自身地址（保存顺序 = 先序，所以这条链 1..n-1 一定有）
-		for (int i = 1; i < n; i++)
-		{
-			int addr = Flat[i].RawPrev;
-			if (addr != 0 && !map.ContainsKey(addr)) map[addr] = i - 1;
-		}
-		// 最后一条记录没有「后一条」替它登记地址：先按 A(0)+步长*(n-1) 试，能被别人指到就认
-		if (n > 1 && AddressBase > 0)
-		{
-			long cand = (long)AddressBase + (long)StepStride * (n - 1);
-			if (cand <= int.MaxValue && cand >= int.MinValue && !map.ContainsKey((int)cand)
-				&& IsReferenced(Flat, (int)cand))
-				map[(int)cand] = n - 1;
-		}
-		// 剩下唯一一个「有人指向、但还没登记」的地址，就是最后一条（跨块分配时常见）
-		List<int> leftover = new List<int>();
-		foreach (XyFanStep s in Flat)
-		{
-			int[] vals = { s.RawPrev, s.RawParent, s.RawLChild, s.RawRChild };
-			foreach (int v in vals)
-			{
-				if (v == 0 || map.ContainsKey(v) || leftover.Contains(v)) continue;
-				leftover.Add(v);
-			}
-		}
-		if (leftover.Count == 1)
-		{
-			bool hasLast = false;
-			foreach (KeyValuePair<int, int> kv in map) if (kv.Value == n - 1) hasLast = true;
-			if (!hasLast) map[leftover[0]] = n - 1;
-		}
-
-		// 统计有多少条记录落在 A(0)+步长*i 的连续序列上（只用于说明，不参与读树）
-		int linear = 0;
-		for (int i = 0; i < n; i++)
-		{
-			long a = (long)AddressBase + (long)StepStride * i;
-			if (a > int.MaxValue || a < int.MinValue) continue;
-			if (map.ContainsKey((int)a) && map[(int)a] == i) linear++;
-		}
 
 		int unresolved = 0;
 		PointerMapOk = true;
 		foreach (XyFanStep s in Flat)
 		{
-			s.PrevIndex = Idx(map, s.RawPrev);
 			s.ParentIndex = Idx(map, s.RawParent);
+			s.ParentTrueIndex = Idx(map, s.RawParentTrue);
 			s.LChildIndex = Idx(map, s.RawLChild);
 			s.RChildIndex = Idx(map, s.RawRChild);
-			if ((s.RawLChild != 0 && s.LChildIndex < 0) || (s.RawRChild != 0 && s.RChildIndex < 0)
-				|| (s.RawParent != 0 && s.ParentIndex < 0))
+			if ((s.RawLChild != 0 && s.LChildIndex < 0) || (s.RawRChild != 0 && s.RChildIndex < 0))
 			{
 				PointerMapOk = false;
 				unresolved++;
 			}
-			// 交叉校验：地址映射出来的父子/兄弟下标，应该和「按非 0 顺序递归」读出来的树完全一致
+			// 交叉校验：地址映射出来的子/兄弟下标，应该和顺序读出来的树完全一致
 			if (s.LChildIndex >= 0 && (s.LChild == null || s.LChild.Index != s.LChildIndex)) PointerMapOk = false;
 			if (s.RChildIndex >= 0 && (s.RChild == null || s.RChild.Index != s.RChildIndex)) PointerMapOk = false;
 			if (s.ParentIndex >= 0 && !IsUnder(Flat[s.ParentIndex], s)) PointerMapOk = false;
 		}
-		Notes.Add("扩展格式步骤指针：" + n + " 条记录，A(0)=" + AddressBase + "，步长 " + StepStride
-			+ "（下标 =（地址-A(0)）/步长；" + linear + "/" + n + " 条落在连续序列上），地址映射 "
-			+ (PointerMapOk ? "全部对上（含跨块补链）" : "有 " + unresolved + " 个地址对不上（树仍按出现顺序读，不受影响）"));
-	}
-
-	/// <summary>有没有任何指针字段等于 addr（用来认最后一条记录的自身地址）。</summary>
-	private static bool IsReferenced(List<XyFanStep> flat, int addr)
-	{
-		foreach (XyFanStep s in flat)
-			if (s.RawPrev == addr || s.RawParent == addr || s.RawLChild == addr || s.RawRChild == addr) return true;
-		return false;
+		Notes.Add("步骤指针：共 " + n + " 条，A(0)=" + AddressBase + "，地址步长 " + StepStride
+			+ "（下标=（地址-A(0)）/步长），地址映射 "
+			+ (PointerMapOk ? "全部对上" : "有 " + unresolved + " 个地址对不上（树按出现顺序读，不受影响）"));
 	}
 
 	private static int Idx(Dictionary<int, int> map, int addr)
@@ -638,15 +545,16 @@ internal sealed class XyFanScheme
 	}
 
 
-	private XyFanStep ReadNode(byte[] data, ref int off, int depth, ref int guard)
+	private XyFanStep ReadNode(byte[] data, ref int off, int depth, ref int guard, int selfAddr)
 	{
 		if (depth > 200 || guard > 50000) return null;
 		if (off + XyFanStep.Size > data.Length) return null;
 		XyFanStep s = new XyFanStep();
 		s.Index = Flat.Count;
 		s.Offset = off;
-		s.RawPrev = BitConverter.ToInt32(data, off + 0);
-		s.RawParent = BitConverter.ToInt32(data, off + 4);
+		s.SelfAddr = selfAddr;
+		s.RawParent = BitConverter.ToInt32(data, off + 0);
+		s.RawParentTrue = BitConverter.ToInt32(data, off + 4);
 		s.RawLChild = BitConverter.ToInt32(data, off + 8);
 		s.RawRChild = BitConverter.ToInt32(data, off + 12);
 		s.HasLChild = s.RawLChild != 0;
@@ -693,8 +601,9 @@ internal sealed class XyFanScheme
 		// 源码 SaveTermItem：本结点 → 左子树 → 右子树；LoadLChild 同样顺序递归。
 		// 右子树是**同一个层级**的兄弟链，递归深度不能 +1：动态肖那种 854 步的兄弟链以前会在
 		// depth>40 处被截断，只读出前 294 步（扩展格式验收时发现）。
-		if (s.HasLChild) s.LChild = ReadNode(data, ref off, depth + 1, ref guard);
-		if (s.HasRChild) s.RChild = ReadNode(data, ref off, depth, ref guard);
+		// selfAddr：本记录的自身地址由父结点 LChild / 上一个兄弟 RChild 带下来（扩展格式做地址映射用）。
+		if (s.HasLChild) s.LChild = ReadNode(data, ref off, depth + 1, ref guard, s.RawLChild);
+		if (s.HasRChild) s.RChild = ReadNode(data, ref off, depth, ref guard, s.RawRChild);
 		return s;
 	}
 
