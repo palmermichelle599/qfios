@@ -992,9 +992,9 @@ internal static class XyW3Core
 	internal static string BatchReport(XyFuncContext ctx, int mode, string title,
 		List<XyFormulaSource> sources, string note, XyFuncSet set, bool dirWord)
 	{
-		if (ctx == null) return title + "\n没有可用的上下文。";
+		if (ctx == null) return XyFuncStatus.Fail(title + "\n没有可用的上下文。");
 		List<XyVerify.Row> rows = ctx.Rows;
-		if (rows == null || rows.Count < 3) return title + "\n开奖记录不足（至少 3 期），无法批量计算。";
+		if (rows == null || rows.Count < 3) return XyFuncStatus.Fail(title + "\n开奖记录不足（至少 3 期），无法批量计算。");
 
 		int cls = ClassOf(ctx);
 		int dir = DirOf(ctx);
@@ -1008,15 +1008,15 @@ internal static class XyW3Core
 		foreach (XyFormulaSource s in sources) totalFormulas += s.Formulas.Count;
 		if (totalFormulas == 0)
 		{
-			return title + "\n没有可用的公式。\n"
-				+ "用法：一行一条公式，例如\n[D单特类]期数合+总分合+平码一+01";
+			return XyFuncStatus.Fail(title + "\n没有可用的公式。\n"
+				+ "用法：一行一条公式，例如\n[D单特类]期数合+总分合+平码一+01");
 		}
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
 		// 期数口径（2026-12-10 统一）：批量算 N 期 = 从目标期往前凑 N 块，
 		// 最后一块是「目标期」（= 基准 + 1，可能还没开出）。所以基准行可以是最后一行。
 		int end = Math.Min(ctx.EndIndex, rows.Count - 1);
-		if (end < 1) return title + "\n基准期太靠前（至少要有 1 期历史 + 1 期下期），无法批量计算。";
+		if (end < 1) return XyFuncStatus.Fail(title + "\n基准期太靠前（至少要有 1 期历史 + 1 期下期），无法批量计算。");
 		int start = Math.Max(0, end - terms + 1);
 		int realTerms = end - start + 1;
 
@@ -1185,9 +1185,9 @@ internal static class XyW3Core
 	internal static string FenReport(XyFuncContext ctx, int mode, string title,
 		List<XyFormulaSource> sources, string note, XyFuncSet set)
 	{
-		if (ctx == null) return title + "\n没有可用的上下文。";
+		if (ctx == null) return XyFuncStatus.Fail(title + "\n没有可用的上下文。");
 		List<XyVerify.Row> rows = ctx.Rows;
-		if (rows == null || rows.Count < 3) return title + "\n开奖记录不足（至少 3 期），无法分公式。";
+		if (rows == null || rows.Count < 3) return XyFuncStatus.Fail(title + "\n开奖记录不足（至少 3 期），无法分公式。");
 
 		int cls = ClassOf(ctx);
 		int dir = DirOf(ctx);
@@ -1201,8 +1201,8 @@ internal static class XyW3Core
 		foreach (XyFormulaSource s in sources) total += s.Formulas.Count;
 		if (total == 0)
 		{
-			return title + "\n没有可用的公式。\n"
-				+ "用法：一行一条公式；参数A/参数B 填「最小命中/最大命中」期数。";
+			return XyFuncStatus.Fail(title + "\n没有可用的公式。\n"
+				+ "用法：一行一条公式；参数A/参数B 填「最小命中/最大命中」期数。");
 		}
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
@@ -1210,7 +1210,7 @@ internal static class XyW3Core
 		if (end - terms < 0)
 		{
 			terms = end;
-			if (terms <= 0) return title + "\n历史期数不足，无法分公式。";
+			if (terms <= 0) return XyFuncStatus.Fail(title + "\n历史期数不足，无法分公式。");
 		}
 
 		int minHit = ctx.ParamA;
@@ -1482,7 +1482,7 @@ internal static class XyW3Impl
 			}
 			if (!File.Exists(path))
 			{
-				return title + "\n文件不存在：" + path + "\n本版可用的公式库：\n" + LibraryList();
+				return XyFuncStatus.Fail(title + "\n文件不存在：" + path + "\n本版可用的公式库：\n" + LibraryList());
 			}
 			int bad;
 			List<XyRec> recs = XyGongshiIo.ReadFile(path, out bad);
@@ -1511,7 +1511,7 @@ internal static class XyW3Impl
 		if (dir.Length == 0) dir = XyGongshiIo.Dir("批量");
 		if (!Directory.Exists(dir))
 		{
-			return title + "\n目录不存在：" + dir + "\n本版可用的公式库：\n" + LibraryList();
+			return XyFuncStatus.Fail(title + "\n目录不存在：" + dir + "\n本版可用的公式库：\n" + LibraryList());
 		}
 
 		string trans = XyGongshiIo.Dir("批量过渡");
@@ -1578,12 +1578,12 @@ internal static class XyW3Impl
 		}
 		catch (Exception ex)
 		{
-			return title + "\n目录处理失败：" + ex.Message;
+			return XyFuncStatus.Fail(title + "\n目录处理失败：" + ex.Message);
 		}
 
 		if (names.Count == 0)
 		{
-			return "[" + dir + "]目录没有公式库文件。";
+			return XyFuncStatus.Fail("[" + dir + "]目录没有公式库文件。");
 		}
 
 		List<XyFormulaSource> sources = new List<XyFormulaSource>();
@@ -1642,7 +1642,7 @@ internal static class XyW3Impl
 		}
 		if (!File.Exists(path))
 		{
-			return title + "\n文件不存在：" + path + "\n本版可用的公式库：\n" + LibraryList();
+			return XyFuncStatus.Fail(title + "\n文件不存在：" + path + "\n本版可用的公式库：\n" + LibraryList());
 		}
 		int bad2;
 		List<XyRec> recs = XyGongshiIo.ReadFile(path, out bad2);

@@ -4288,9 +4288,10 @@ public class PlanPage : ContentPage
 				case "删除方案部分结果":
 				{
 					int pt = posTo, tm = terms;
+					List<XyVerify.Row> rr2 = rows;
 					r = await System.Threading.Tasks.Task.Run(delegate
 					{
-						return PlanMoreFuncs.DeletePartialResults(pt, tm);
+						return PlanMoreFuncs.DeletePartialResults(pt, tm, rr2);
 					});
 					break;
 				}
@@ -4303,8 +4304,22 @@ public class PlanPage : ContentPage
 				{
 					if (name == "新目录连算")
 					{
-						// 源码 61115-61117 的第一步：删掉旧的 目录连算.txt
+						// 源码 MuluFanganLianshuanNew(61102) 是**空实现**：清 72 号框、删 方案连算\目录连算.txt，
+						// 只打印一行计数（nFaTotal/nFaTimes 恒 0），不连算、不写结果。用户要求全部按源码，这里照做。
 						PlanMoreFuncs.ClearLianshuanText();
+						StringBuilder nt = new StringBuilder();
+						nt.Append("[新目录连算] 源码 MuluFanganLianshuanNew(BaseData.cpp:61102) 是空实现：\n");
+						nt.Append("  ① 清空 72 号文本框；② 删掉 方案连算\\目录连算.txt；③ 只打印一行计数，不做计算、不写结果。\n\n");
+						nt.Append("对[").Append(planDir).Append("]目录下的0个方案进行了0次计算.\r\n");
+						r = new PlanOpResult
+						{
+							Ok = true,
+							Title = name,
+							Summary = "对[" + planDir + "]目录下的0个方案进行了0次计算.（源码空实现）",
+							Text = nt.ToString(),
+							Path = ""
+						};
+						break;
 					}
 					List<string> modes = new List<string>();
 					modes.Add("不提取");
@@ -4403,7 +4418,19 @@ public class PlanPage : ContentPage
 					break;
 				}
 
-				// ---- g. 生成类（目录自动 / 幸运方案变化 / 方案自动 / 固定方案扩展）：需要 .fan 写回，未做
+				// ---- g. 生成类（目录自动 / 幸运方案变化 / 方案自动 / 固定方案扩展）----
+				// 和桌面版 PlanOps 同一套：共享后端 PlanGenFuncs.Preview / Execute，
+				// 先给清单预览 → 用户确认 → 生成（进度卡 + 可中断 + 数量上限）。
+				case "目录自动":
+				case "幸运方案变化":
+				case "方案自动":
+				case "固定方案扩展":
+				{
+					r = await RunGenAsync(name, planDir);
+					if (r == null) return;      // 用户在预览/上限那一步取消了
+					break;
+				}
+
 				default:
 				{
 					await DisplayAlert(name + " · 未实现", PlanMoreFuncs.NotDoneReason(name), "好");
@@ -4446,6 +4473,155 @@ public class PlanPage : ContentPage
 		{
 			return 1;
 		}
+	}
+
+	// ---------------------------------------------------------------- 生成类 4 项（要写 .fan）
+	/// <summary>
+	/// 固定方案扩展的上限记忆。源码 MakeXy7GudingFaKuozan（BaseData.cpp:53641）是
+	/// 1000 组 × 20 小组 × 500 方案 = 1000 万个文件，真跑会把手机撑爆，所以必须限量（默认 500）。
+	/// </summary>
+	private int _genLimit = 500;
+
+	/// <summary>
+	/// 生成类 4 项：目录自动（55139）/ 幸运方案变化（59004）/ 方案自动（53777）/ 固定方案扩展（53641）。
+	///
+	/// 全部走共享后端 <see cref="PlanGenFuncs"/>，和桌面版 PlanOps.PromptGen/RunGen 是同一份实现：
+	///   ① Preview 只算清单（要生成/改哪些文件、共几个、约多少字节），一个字节都不写；
+	///   ② 弹框把清单给用户看，确认了才 Execute；
+	///   ③ Execute 在后台线程写盘，进度走 _calcCard（它自己轮询 XyProgress），
+	///      「中断」→ XyProgress.RequestCancel → Execute 里的 Checkpoint 抛 OperationCanceledException。
+	///
+	/// 写盘位置：手机端 XY 就是本程序自己的目录，所以 writeBack = true，
+	/// 生成的方案直接落到 XY\方案组\…（幸运方案变化原地改，改前留 .bak），和源码一致。
+	/// 返回 null 表示用户取消（状态行已经写好）。
+	/// </summary>
+	private async System.Threading.Tasks.Task<PlanOpResult> RunGenAsync(string name, string planDir)
+	{
+		bool isFile = name == "方案自动" || name == "固定方案扩展";
+		string target = isFile ? (_currentPath ?? "") : planDir;
+		if (isFile)
+		{
+			bool exists = false;
+			try { exists = !string.IsNullOrEmpty(target) && File.Exists(target); } catch { }
+			if (!exists)
+				return PlanOpResult.Fail(name, name + "：请先在方案树里点开一个 .fan 方案（这一项是改方案文件，不是改目录）");
+		}
+		else
+		{
+			bool exists = false;
+			try { exists = !string.IsNullOrEmpty(target) && Directory.Exists(target); } catch { }
+			if (!exists)
+				return PlanOpResult.Fail(name, name + "：目录不存在：" + target);
+		}
+
+		int limit = _genLimit > 0 ? _genLimit : 500;
+		// 页面里选中的步骤（_sel 是 0 基；PlanGenFuncs 要 1 基，0 = 自动找）
+		int stepNo = _sel >= 0 ? _sel + 1 : 0;
+
+		if (name == "固定方案扩展")
+		{
+			string s = await DisplayPromptAsync("固定方案扩展 · 上限",
+				"源码会生成 1000×20×500 = 1000 万个文件，必须限量。\n最多生成份数（1 - 1000000）：",
+				"下一步", "取消", limit.ToString(), maxLength: 7, keyboard: Keyboard.Numeric);
+			if (string.IsNullOrEmpty(s))
+			{
+				SetMoreStatus(name + "：已取消（没填上限）");
+				return null;
+			}
+			int v;
+			if (!int.TryParse(s.Trim(), out v) || v < 1) v = limit;
+			if (v > 1000000) v = 1000000;
+			limit = v;
+			_genLimit = v;
+		}
+		if (name == "方案自动" || name == "固定方案扩展")
+		{
+			string s = await DisplayPromptAsync(name + " · 步骤序号",
+				"按第几步生成（0 = 自动找第一个符合条件的步骤）：",
+				"下一步", "取消", stepNo.ToString(), maxLength: 4, keyboard: Keyboard.Numeric);
+			if (string.IsNullOrEmpty(s))
+			{
+				SetMoreStatus(name + "：已取消（没填步骤序号）");
+				return null;
+			}
+			int v;
+			stepNo = int.TryParse(s.Trim(), out v) && v >= 0 ? v : 0;
+		}
+
+		string xyPlanRoot = XyDirs.PlanDir;
+		string outPlanRoot = Path.Combine(XyDirs.Root, "输出", "方案组");
+		const bool writeBack = true;
+
+		SetMoreStatus(name + "：正在算清单…");
+		PlanGenFuncs.GenPreview pv;
+		try
+		{
+			string tgt = target;
+			int lim = limit, st = stepNo;
+			pv = await System.Threading.Tasks.Task.Run(delegate
+			{
+				return PlanGenFuncs.Preview(name, tgt, st, lim, writeBack, xyPlanRoot, outPlanRoot);
+			});
+		}
+		catch (Exception ex)
+		{
+			return PlanOpResult.Fail(name, "预览失败：" + ex.Message);
+		}
+		if (pv == null) return PlanOpResult.Fail(name, "预览没有返回结果");
+		if (!pv.Ok) return PlanOpResult.Fail(name, pv.Error);
+
+		string detail = pv.Detail ?? "";
+		if (detail.Length > 3000) detail = detail.Substring(0, 3000) + "\n…（清单太长，只显示前 3000 字）";
+		string ask = pv.Summary + "\n\n" + detail;
+		if (pv.NeedsConfirm) ask += "\n\n确认后开始生成？";
+		bool go;
+		try { go = await DisplayAlert(name + " · 预览确认", ask, "开始生成", "取消"); }
+		catch { go = false; }
+		if (!go)
+		{
+			SetMoreStatus(name + "：已取消（预览后取消）");
+			return null;
+		}
+
+		PlanGenFuncs.GenResult gr = null;
+		if (_calcCard != null) _calcCard.Start(name, Math.Max(1, pv.Items.Count));
+		try
+		{
+			string tgt = target;
+			int lim = limit, st = stepNo;
+			gr = await System.Threading.Tasks.Task.Run(delegate
+			{
+				return PlanGenFuncs.Execute(name, tgt, st, lim, writeBack, xyPlanRoot, outPlanRoot, null);
+			});
+		}
+		catch (OperationCanceledException)
+		{
+			if (_calcCard != null) _calcCard.MarkInterrupted();
+			SetMoreStatus(name + "：已中断（已写出的文件不回收）");
+			return PlanOpResult.Fail(name, "已中断");
+		}
+		catch (Exception ex)
+		{
+			if (_calcCard != null) _calcCard.Finish(name + "失败");
+			return PlanOpResult.Fail(name, "生成失败：" + ex.Message);
+		}
+		if (_calcCard != null)
+		{
+			if (XyProgress.CancelRequested) _calcCard.MarkInterrupted();
+			else _calcCard.Finish(name + "完成");
+		}
+		if (gr == null) return PlanOpResult.Fail(name, "生成没有返回结果");
+		// 上限被截断时，UI 上必须说清楚「不是全量生成」，否则会当成源码口径
+		string extra = limit < int.MaxValue ? "\n（本次上限：最多 " + limit + " 份）" : "";
+		PlanOpResult r = new PlanOpResult
+		{
+			Ok = gr.Ok,
+			Title = name,
+			Summary = gr.Summary,
+			Text = gr.Text + extra,
+			Path = gr.Path
+		};
+		return r;
 	}
 
 	// ---------------------------------------------------------------- 步骤弹出菜单（行旁小菜单）

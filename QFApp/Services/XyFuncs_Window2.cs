@@ -421,7 +421,7 @@ internal static class XyW2Batch
 
 	public static string Run(XyFuncContext ctx, XyVerify.Mode mode)
 	{
-		if (ctx == null) return "批量验证：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("批量验证：上下文为空。");
 		StringBuilder sb = new StringBuilder();
 
 		int totalTerms = ctx.Terms;
@@ -597,6 +597,15 @@ internal static class XyW2Batch
 /// </summary>
 internal static class XyW2Pick
 {
+	/// <summary>
+	/// 上一次「公式挑选」产出的结构化结果的公式类（-1 = 没产出）。
+	/// 源码 MakeXy2GongshiZuheTiaoxuan 是直接产出 XIAZHU 的：类由 HebinXyDuoleixingTongji
+	/// 42874 写进 m_nfield[54]，**不是**步骤设置里的属性。本版功能只能返回文本，
+	/// 步骤层再 XyFanText.Parse 回来，所以要把这个类带出去，否则统计行里的「虎/兔/鼠」
+	/// 会按步骤设置的「单特类」去认（认不出来 → 0 次 → 整步无数据）。
+	/// </summary>
+	public static int LastResultClass = -1;
+
 	/// <summary>ZUHE_GONGSHI_TIAOXUAN 的一个条件。</summary>
 	private sealed class Cond
 	{
@@ -737,8 +746,9 @@ internal static class XyW2Pick
 	/// <param name="mode">计算方式：逍遥 / 球模 / 区域（原版三个 MakeXy2…Ms/Qy 函数）。</param>
 	public static string Run(XyFuncContext ctx, XyVerify.Mode mode)
 	{
-		if (ctx == null) return "公式挑选：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("公式挑选：上下文为空。");
 		StringBuilder sb = new StringBuilder();
+		LastResultClass = -1;
 
 		string condText = (ctx.ParamAText == null ? "" : ctx.ParamAText).Trim();
 		if (condText.Length == 0)
@@ -748,7 +758,7 @@ internal static class XyW2Pick
 			sb.Append("支持的条件名：总对 / 总错 / 历史最多连对 / 历史最多连错 / 最后连对 / 最后连错 / 准确率\n");
 			sb.Append("支持的比较：=  >  <  <>  >=  <=（也可以写 ≥ ≤ ≠），判断数据填整数。\n");
 			sb.Append("用「且」「或」连接，且优先于或（也可加括号改变分组）；换行 / 分号视同「或」。\n");
-			return sb.ToString();
+			return XyFuncStatus.Fail(sb.ToString());   // 源码：没有组合条件 → return 0（54512）
 		}
 
 		string err;
@@ -759,7 +769,7 @@ internal static class XyW2Pick
 			  .Append("」：").Append(err).Append('\n');
 			sb.Append("可用条件名：总对 / 总错 / 历史最多连对 / 历史最多连错 / 最后连对 / 最后连错 / 准确率\n");
 			sb.Append("判断模式：=  >  <  <>  >=  <=（也可写 ≥ ≤ ≠），判断数据是整数；用「且」「或」（或换行）连接。\n");
-			return sb.ToString();
+			return XyFuncStatus.Fail(sb.ToString());   // 源码：条件解析不出来 → return 0
 		}
 
 		int bad;
@@ -768,12 +778,12 @@ internal static class XyW2Pick
 		if (rows == null || rows.Count == 0)
 		{
 			sb.Append("公式挑选：没有开奖数据。\n");
-			return sb.ToString();
+			return XyFuncStatus.Fail(sb.ToString());
 		}
 		if (list.Count == 0)
 		{
 			sb.Append("公式挑选：输入框里没有可解析的公式").Append(bad > 0 ? "（跳过 " + bad + " 行）" : "").Append("。\n");
-			return sb.ToString();
+			return XyFuncStatus.Fail(sb.ToString());   // 源码：公式库无效 → return 0（54512）
 		}
 
 		int totalTerms = ctx.Terms > 0 ? ctx.Terms : 10;
@@ -798,12 +808,19 @@ internal static class XyW2Pick
 
 		int picked = 0;
 		int shown = 0;
-		int otherCls = 0;
 		const int ShowLimit = 300;
 		StringBuilder matched = new StringBuilder();
 		// 挑选结果 → 本步骤的结构化数据：把选中公式的「本期结果值」按出现次数汇总。
 		// 源码里公式挑选是先产出 XIAZHU 再显示文本，方案靠这份数据「结果上存」。
-		Dictionary<int, int> dist = new Dictionary<int, int>();
+		// 源码 54541：每期先把 xiazhuTypeDA1 清零；54570 是**按公式自己的类**累加
+		// （xiazhuTypeDA1[gongshit.m_nType].m_nfield[nValue]++），不是按步骤设置的属性。
+		// 收尾 54604-54606 交给 HebinXyDuoleixingTongji 合并（42821-42875）：
+		//   有数据的类 == 1 个 → 结果就是那一类的次数表，类 = 该类；
+		//   有数据的类 > 1 个  → 每类各自折算成号码（XyModeDataToStandNo 42854）后相加，类 = 0。
+		// 以前这里只收「公式类 == 步骤设置属性」的公式，其它类全丢：
+		// 公式挑选.fan 的 6 个「公式挑选」步骤公式都是肖位类、步骤属性是单特类，
+		// 于是 78 条 / 12 条挑选结果一条都没进次数表，整份方案「结果为空」。
+		Dictionary<int, Dictionary<int, int>> byType = new Dictionary<int, Dictionary<int, int>>();
 		// 文本框 21 是**累加**的（查询每次都把公式清单接在框尾，见 XyFanStepExec.AppendFormulaBox）：
 		// 循环跑几百次后，同一条公式会重复出现很多遍。本步骤的验证参数（rows/基准期/期数/方向/
 		// 口径/左右界）在一次调用里是常量，所以按公式签名把「验证结果/预测值」缓存起来复用。
@@ -848,16 +865,18 @@ internal static class XyW2Pick
 				int v = vals[vi];
 				if (v < 1 || v > fmog) continue;   // 54560：nValue > 0 && nValue <= nGongshiMo
 				valueValid = true;
-				if (fcls == cls)
+				Dictionary<int, int> bucket;
+				if (!byType.TryGetValue(fcls, out bucket))
 				{
-					int n;
-					dist.TryGetValue(v, out n);
-					dist[v] = n + 1;
+					bucket = new Dictionary<int, int>();
+					byType[fcls] = bucket;
 				}
+				int n;
+				bucket.TryGetValue(v, out n);
+				bucket[v] = n + 1;
 			}
 			if (!valueValid) continue;
 			picked++;
-			if (fcls != cls) otherCls++;
 
 			if (shown < ShowLimit)
 			{
@@ -874,13 +893,47 @@ internal static class XyW2Pick
 			}
 		}
 
+		// HebinXyDuoleixingTongji 42832-42875：有数据的类的个数决定结果类
+		int outCls = cls;
+		Dictionary<int, int> dist = new Dictionary<int, int>();
+		{
+			List<int> types = new List<int>();
+			foreach (KeyValuePair<int, Dictionary<int, int>> kv in byType)
+			{
+				if (kv.Value != null && kv.Value.Count > 0) types.Add(kv.Key);
+			}
+			types.Sort();
+			if (types.Count == 1)
+			{
+				outCls = types[0];
+				foreach (KeyValuePair<int, int> kv in byType[outCls]) dist[kv.Key] = kv.Value;
+			}
+			else if (types.Count > 1)
+			{
+				// 42841-42858：混合结果 → 每类先折成号码（XyModeDataToStandNo）再按号码相加，类 = 0
+				outCls = 0;
+				for (int ni = 1; ni <= 49; ni++)
+				{
+					int cnt = 0;
+					for (int ti = 0; ti < types.Count; ti++)
+					{
+						int t = types[ti];
+						int vv = XyClassValue.Of(t, ni, year);
+						int c;
+						if (vv >= 1 && byType[t].TryGetValue(vv, out c)) cnt += c;
+					}
+					if (cnt > 0) dist[ni] = cnt;
+				}
+			}
+		}
+
 		// 源码收尾：%s公式挑选结果(公式%d条,挑选了%d条)
 		if (XyEnvFlag.On("QFAPP_DIAG"))
 		{
 			try
 			{
 				StringBuilder dd = new StringBuilder("[pick] 公式=" + list.Count + " 挑选=" + picked
-					+ " 其它类=" + otherCls + " 期数=" + totalTerms + " dist=");
+					+ " 出类=" + outCls + " 期数=" + totalTerms + " dist=");
 				foreach (KeyValuePair<int, int> kv in dist) dd.Append(kv.Key).Append(':').Append(kv.Value).Append(' ');
 				Console.Error.WriteLine(dd.ToString());
 			}
@@ -895,8 +948,10 @@ internal static class XyW2Pick
 		{
 			sb.Append(matched);
 			if (picked > shown) sb.Append("……还有 ").Append(picked - shown).Append(" 条未列出\n");
-			AppendDist(sb, dist, cls, year, otherCls);
+			AppendDist(sb, dist, outCls, year, 0);
 		}
+		// 42874：结果类由合并结果决定，交回步骤层当解析提示
+		LastResultClass = outCls;
 		return sb.ToString();
 	}
 
@@ -1481,7 +1536,7 @@ internal static class XyW2Variant
 
 	public static string Run(XyFuncContext ctx)
 	{
-		if (ctx == null) return "公式变异：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("公式变异：上下文为空。");
 		StringBuilder sb = new StringBuilder();
 
 		int paramA = ctx.ParamA;

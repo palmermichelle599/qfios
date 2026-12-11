@@ -47,10 +47,10 @@ internal static class XyLegacyCore
 	/// <summary>三种验证共用的输出。</summary>
 	public static string Verify(XyFuncContext ctx, XyVerify.Mode mode)
 	{
-		if (ctx == null) return "验证：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("验证：上下文为空。");
 		string note;
 		List<FormulaParser.Formula> list = Formulas(ctx, out note);
-		if (list.Count == 0) return "没有可验证的公式：把公式粘到输入框，或先勾选参数。";
+		if (list.Count == 0) return XyFuncStatus.Fail("没有可验证的公式：把公式粘到输入框，或先勾选参数。");
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
 		int end = Math.Max(0, Math.Min(ctx.EndIndex, (ctx.Rows == null ? 0 : ctx.Rows.Count - 1)));
@@ -84,10 +84,10 @@ internal static class XyLegacyCore
 	/// <summary>直接分组统计（MakeXy5ZhijieFenzu 46271）：每组 N 行 → 组内出现次数 ≥ minCount 的号码 → 跨组累计。</summary>
 	public static string DirectGroup(XyFuncContext ctx)
 	{
-		if (ctx == null) return "直接分组统计：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("直接分组统计：上下文为空。");
 		string note;
 		List<FormulaParser.Formula> list = Formulas(ctx, out note);
-		if (list.Count == 0) return "没有公式：把公式粘到输入框，或先勾选参数。";
+		if (list.Count == 0) return XyFuncStatus.Fail("没有公式：把公式粘到输入框，或先勾选参数。");
 
 		int groupSize = ctx.ParamA > 0 ? ctx.ParamA : 10;
 		int minCount = ctx.ParamB > 0 ? ctx.ParamB : 3;

@@ -832,7 +832,7 @@ public static class XyWindow4Ops
 	public static string RecentStats(XyFuncContext ctx)
 	{
 		int end = XyWindow4Core.NormEnd(ctx);
-		if (end < 0) return "还没有载入开奖数据。";
+		if (end < 0) return XyFuncStatus.Fail("还没有载入开奖数据。");
 		int cls = XyWindow4Core.NormClass(ctx.ClassIdx);
 		int mod = XyClassValue.ModOf(cls);
 		int a = ctx.ParamA;
@@ -901,7 +901,7 @@ public static class XyWindow4Ops
 	public static string StreakLimit(XyFuncContext ctx, bool hit)
 	{
 		int end = XyWindow4Core.NormEnd(ctx);
-		if (end < 0) return "还没有载入开奖数据。";
+		if (end < 0) return XyFuncStatus.Fail("还没有载入开奖数据。");
 		int cls = XyWindow4Core.NormClass(ctx.ClassIdx);
 		int mod = XyClassValue.ModOf(cls);
 		int a = ctx.ParamA;
@@ -986,7 +986,7 @@ public static class XyWindow4Ops
 	public static string HistorySame(XyFuncContext ctx)
 	{
 		int end = XyWindow4Core.NormEnd(ctx);
-		if (end < 0) return "还没有载入开奖数据。";
+		if (end < 0) return XyFuncStatus.Fail("还没有载入开奖数据。");
 		XyVerify.Row cur = ctx.Rows[end];
 		if (!XyWindow4Core.HasBalls(cur)) return "本期开奖数据不完整。";
 
@@ -1081,7 +1081,7 @@ public static class XyWindow4Ops
 			dataTotal += dantelei[n];
 		}
 
-		if (dataTotal <= 0) return "输入里没有找到可统计的号码(01-49)或属性值名。";
+		if (dataTotal <= 0) return XyFuncStatus.Fail("输入里没有找到可统计的号码(01-49)或属性值名。");
 
 		int typeCount = 0;
 		for (int c = 0; c < XyClassValue.Count; c++)
@@ -1216,13 +1216,13 @@ public static class XyWindow4Ops
 
 		if (mod < 2 || mod > 49)
 		{
-			return "属性模数" + mod + "不在范围(2 - 49)内,请调整.";
+			return XyFuncStatus.Fail("属性模数" + mod + "不在范围(2 - 49)内,请调整.");
 		}
 		int maxDiff = 49 / mod - 1;
 		if (maxDiff < 0) maxDiff = 0;
 		if (diff < 0 || diff > maxDiff)
 		{
-			return "属性模数为" + mod + ",号码差别只能在在范围(0 - " + maxDiff + ")内,请调整.";
+			return XyFuncStatus.Fail("属性模数为" + mod + ",号码差别只能在在范围(0 - " + maxDiff + ")内,请调整.");
 		}
 
 		int baseSize = 49 / mod;

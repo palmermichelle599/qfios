@@ -1851,8 +1851,8 @@ internal static class W1Run
 	public static string ChaXunMulti(XyFuncContext ctx, int mode)
 	{
 		LastFormulaText = "";
-		if (ctx == null) return "查询：上下文为空。";
-		if (ctx.Rows == null || ctx.Rows.Count == 0) return "没有开奖数据，请先更新开奖记录。";
+		if (ctx == null) return XyFuncStatus.Fail("查询：上下文为空。");
+		if (ctx.Rows == null || ctx.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，请先更新开奖记录。");
 
 		int terms = ctx.Terms > 0 ? ctx.Terms : 10;
 		if (!HistoryOn(ctx))
@@ -1903,7 +1903,7 @@ internal static class W1Run
 			LastFormulaText = _formulaAll == null ? "" : _formulaAll.ToString();
 			_formulaAll = null;
 		}
-		if (blocks == 0) return "期数不够，无法查询。";
+		if (blocks == 0) return XyFuncStatus.Fail("期数不够，无法查询。");
 		StringBuilder sb = new StringBuilder();
 		for (int i = 0; i < parts.Count; i++)
 		{
@@ -2051,8 +2051,8 @@ internal static class W1Run
 			try { Console.Error.WriteLine("[qp] 异常 " + exq.Message); } catch { }
 		}
 		W1D d = W1D.Build(ctx, true);
-		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
-		if (d.Rows.Count < 3) return "开奖数据不足 3 期，无法进行查询。";
+		if (d.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，无法计算。请先载入开奖记录。");
+		if (d.Rows.Count < 3) return XyFuncStatus.Fail("开奖数据不足 3 期，无法进行查询。");
 
 		// 区域：左右界先收到 左+右+1 < 模（MakeXy1ChaXunDawei 313 行）
 		if (mode == DAI)
@@ -2324,7 +2324,7 @@ internal static class W1Run
 	public static string JiXian(XyFuncContext ctx, int mode)
 	{
 		W1D d = W1D.Build(ctx, true);
-		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		if (d.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，无法计算。请先载入开奖记录。");
 
 		if (mode == DAI)
 		{
@@ -2442,8 +2442,8 @@ internal static class W1BaiLi
 	public static string Run(XyFuncContext ctx, bool baiLi)
 	{
 		W1D d = W1D.Build(ctx, false);
-		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
-		if (d.Rows.Count < 3) return "开奖数据不足 3 期，无法定位。";
+		if (d.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，无法计算。请先载入开奖记录。");
+		if (d.Rows.Count < 3) return XyFuncStatus.Fail("开奖数据不足 3 期，无法定位。");
 		int pos = d.Pos;
 		int sort = d.P.Sort;
 
@@ -2907,11 +2907,11 @@ internal static class W1ZxRun
 	public static string FenXi(XyFuncContext ctx)
 	{
 		W1D d = W1D.Build(ctx, false);
-		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		if (d.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，无法计算。请先载入开奖记录。");
 		List<int[]> items = W1Zx.Load();
 		if (items.Count < 10)
 		{
-			return "文件[" + W1Zx.FilePath + "]不存在或数据不足.没有可供分析的杂项数据.\r\n请先运行「生成杂项数据」生成杂项库.";
+			return XyFuncStatus.Fail("文件[" + W1Zx.FilePath + "]不存在或数据不足.没有可供分析的杂项数据.\r\n请先运行「生成杂项数据」生成杂项库.");
 		}
 		int pos = d.Pos;
 		int minLimit = 3;
@@ -2926,7 +2926,7 @@ internal static class W1ZxRun
 		}
 
 		int nTermTotal = p.TermTotal;
-		if (nTermTotal < 1) return "本次级别参数无效（阈值/级别不成立）。";
+		if (nTermTotal < 1) return XyFuncStatus.Fail("本次级别参数无效（阈值/级别不成立）。");
 		if (p.History < 2) return "历史分析的期数必须大于2";
 		int maxRow = pos;
 		int row = maxRow - p.History + 1;
@@ -2975,9 +2975,9 @@ internal static class W1ZxRun
 	public static string NingJing(XyFuncContext ctx)
 	{
 		W1D d = W1D.Build(ctx, false);
-		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		if (d.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，无法计算。请先载入开奖记录。");
 		List<int[]> items = W1Zx.Load();
-		if (items.Count < 10) return "没有可供分析的杂项数据[" + W1Zx.FilePath + "],请先生成该数据.";
+		if (items.Count < 10) return XyFuncStatus.Fail("没有可供分析的杂项数据[" + W1Zx.FilePath + "],请先生成该数据.");
 		int pos = d.Pos;
 		W1P p = W1P.Parse(ctx, d.ClassIdx);
 		int minLimit = 3;
@@ -3008,7 +3008,7 @@ internal static class W1ZxRun
 		W1D d = W1D.Build(ctx, false);
 		if (d.Rows.Count <= 110) return "杂项极限需要至少 111 期开奖数据（当前只有 " + d.Rows.Count + " 期）。";
 		List<int[]> items = W1Zx.Load();
-		if (items.Count < 10) return "没有可供分析的杂项数据,请先生成该数据.";
+		if (items.Count < 10) return XyFuncStatus.Fail("没有可供分析的杂项数据,请先生成该数据.");
 		int dir = d.P.Dir > 6 ? 6 : d.P.Dir;
 		if (dir < 0) dir = 0;
 
@@ -3119,7 +3119,7 @@ internal static class W1JiBieRun
 	public static string Run(XyFuncContext ctx, int mode, bool fromFile)
 	{
 		W1D d = W1D.Build(ctx, false);
-		if (d.Rows.Count == 0) return "没有开奖数据，无法计算。请先载入开奖记录。";
+		if (d.Rows.Count == 0) return XyFuncStatus.Fail("没有开奖数据，无法计算。请先载入开奖记录。");
 
 		string note = "";
 		List<W1F> list = new List<W1F>();
@@ -3164,7 +3164,7 @@ internal static class W1JiBieRun
 		}
 		if (list.Count == 0)
 		{
-			return "没有可挑选的公式。\r\n" + note + "\r\n请在输入框里贴公式行，或先运行「查询」把公式存到临时公式库（参数A原文加「保存公式」）。";
+			return XyFuncStatus.Fail("没有可挑选的公式。\r\n" + note + "\r\n请在输入框里贴公式行，或先运行「查询」把公式存到临时公式库（参数A原文加「保存公式」）。");
 		}
 
 		int[] anSpecialNo = new int[50];

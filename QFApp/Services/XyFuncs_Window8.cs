@@ -48,9 +48,9 @@ internal static class XyW8Core
 
 	internal static string Generate(XyFuncContext ctx, string title, bool toDir)
 	{
-		if (ctx == null) return title + "\n没有可用的上下文。";
+		if (ctx == null) return XyFuncStatus.Fail(title + "\n没有可用的上下文。");
 		List<XyVerify.Row> rows = ctx.Rows;
-		if (rows == null || rows.Count < 3) return title + "\n开奖记录不足（至少 3 期），无法生成公式库。";
+		if (rows == null || rows.Count < 3) return XyFuncStatus.Fail(title + "\n开奖记录不足（至少 3 期），无法生成公式库。");
 
 		XyFuncSet set = new XyFuncSet(ctx.Input);
 		int basePos = Math.Min(ctx.EndIndex, rows.Count - 1);
@@ -332,7 +332,7 @@ internal static class XyW8Core
 		}
 		if (!File.Exists(path))
 		{
-			return title + "\n文件不存在：" + path + "\n本版可用的公式库：\n" + XyW3Impl.LibraryList();
+			return XyFuncStatus.Fail(title + "\n文件不存在：" + path + "\n本版可用的公式库：\n" + XyW3Impl.LibraryList());
 		}
 
 		string des = ChangeExt(path, toZyk);
@@ -371,7 +371,7 @@ internal static class XyW8Core
 		if (dir.Length == 0) dir = LibDirDefault;
 		if (!Directory.Exists(dir))
 		{
-			return title + "\n目录不存在：" + dir;
+			return XyFuncStatus.Fail(title + "\n目录不存在：" + dir);
 		}
 
 		string pattern = toZyk ? "*.txt" : "*.xyk";
@@ -382,7 +382,7 @@ internal static class XyW8Core
 		}
 		catch (Exception ex)
 		{
-			return title + "\n读取目录失败：" + ex.Message;
+			return XyFuncStatus.Fail(title + "\n读取目录失败：" + ex.Message);
 		}
 		Array.Sort(files, StringComparer.Ordinal);
 

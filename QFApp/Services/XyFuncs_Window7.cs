@@ -663,6 +663,30 @@ internal sealed class XyFanScheme
 		if (index < SetValues.Count) SetValues[index].F[field] = value;
 	}
 
+	/// <summary>改一条步骤的 m_iPosPathfile（+94，USHORT）：指向字符串区里的参数文本。</summary>
+	public bool SetStepPosPathfile(int stepIndex, int value)
+	{
+		return PatchStepU16(stepIndex, 94, value);
+	}
+
+	/// <summary>只改一条步骤记录里的一个 USHORT 字段（不碰相邻字段）。</summary>
+	public bool PatchStepU16(int stepIndex, int offset, int value)
+	{
+		if (Data == null || stepIndex < 0 || stepIndex >= Flat.Count) return false;
+		XyFanStep s = Flat[stepIndex];
+		if (s == null) return false;
+		int p = s.Offset + offset;
+		if (p < 0 || p + 2 > Data.Length) return false;
+		int v = value & 0xFFFF;
+		Data[p] = (byte)(v & 0xFF);
+		Data[p + 1] = (byte)((v >> 8) & 0xFF);
+		if (offset == 94) s.PosPathfile = v;
+		else if (offset == 98) s.DataSpace = v;
+		else if (offset == 92) s.PosXySetValue = v;
+		else if (offset == 96) s.PosCanshu = v;
+		return true;
+	}
+
 	/// <summary>步骤树文本（1 层缩进表示子步骤）。</summary>
 	public string StepText()
 	{
@@ -916,6 +940,19 @@ internal sealed class XyFanRun
 		// 分窗口处理（ChuliFanganWindow0..9 都在 XyFanStepExec 里）
 		bool ok = XyFanStepExec.RunStep(this, step);
 
+		// 源码口径：nRet = 1 就是成功，**结果 0 条也算成功**
+		// （MakeXy2GongshiZuheTiaoxuan 54641 挑选了 0 条照样 nRet = 1；
+		//   MakeXy1ChaXun 19536 查到 0 条公式也一样）。
+		// 这种「跑完了但没产出」的步骤只记一行诊断，不进「执行失败的步骤」。
+		if (ok && step.ResultMake > 0 && !(step.Window == 9 && step.WorkType == 13))
+		{
+			if (XyFanStepExec.CountSum(SpaceGet(step.DataSpace)) <= 0)
+			{
+				string tag = "[空] 步骤" + (step.Index + 1) + " 产出 0 条（正常）";
+				if (!Notes.Contains(tag)) Notes.Add(tag);
+			}
+		}
+
 		// 本条件的结果上存（源码：窗口9 的第 13 个动作不上存）
 		if (ok && step.ResultMake > 0 && !(step.Window == 9 && step.WorkType == 13))
 		{
@@ -1064,9 +1101,9 @@ internal sealed class XyFanRun
 
 	/// <summary>
 	/// BuzouTiquDataShangchuan 41597：父步骤还没有数据就整份接管；同类按项累加；
-	/// 不同类先各自折算成号码（XyModeDataToStandNo）再累加。
+	/// 不同类先各自折算成号码（XyModeDataToStandNo）再累加。目录连算的跨类汇总也走这里。
 	/// </summary>
-	private static void MergeShangchuan(XyZhu dst, XyZhu src, int year)
+	internal static void MergeShangchuan(XyZhu dst, XyZhu src, int year)
 	{
 		if (dst == null || src == null) return;
 		int st = (int)src.F[XyZhu.FieldType];
@@ -1726,7 +1763,7 @@ internal static class XyFanganOps
 
 	public static string ComputeInner(XyFuncContext ctx)
 	{
-		if (ctx == null) return "方案计算：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("方案计算：上下文为空。");
 		StringBuilder sb = new StringBuilder();
 		int totalTerms = ctx.Terms > 0 ? ctx.Terms : 10;
 		int dir = XyW2Engine.NormDir(ctx.Dir);
@@ -2012,7 +2049,7 @@ internal static class XyFanganOps
 
 	public static string AutoCompute(XyFuncContext ctx)
 	{
-		if (ctx == null) return "自动方案计算：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("自动方案计算：上下文为空。");
 		StringBuilder sb = new StringBuilder();
 		sb.Append("自动方案计算（MakeXy7AutoFanganComputer）\n");
 
@@ -2122,131 +2159,275 @@ internal static class XyFanganOps
 
 	// ---------------------------------------------------------------- 目录连算
 
+	/// <summary>
+	/// 目录连算 —— MuluFanganLianshuan(BaseData.cpp:60931)，逐句照源码：
+	///   60970 每期：strCur = GetFmNianQiText(nQici)（**不带「第」**，例「2026年344期」）
+	///   60975 [35]=1 时才写「开始进行[期次]的方案连算:」
+	///   60984 逐方案：ZhuangzaiFangan → FanganComputer
+	///   61007 FanganComputer 内部（FanganXy.cpp:1206-1218）把本方案本期写进
+	///         方案结果\&lt;相对名&gt;.txt（BaocunFanganResult）
+	///   61010 本期无效 → 写「[名]方案无效」、longDA1FaYouxiao=0，后续期不再算
+	///   61019 有效计数 +1；61021 有属性类才算「能提取」；61025 TiquTiaojianData
+	///   61041 本期汇总：期次[目录]目录方案连算,共有N个方案,M个有效,K个能提取,提取结果:
+	///   61047 有类：属性名,方向方向:\r\n+统计；61055 否则「无提取」
+	///   61058/61069 写 方案连算\&lt;目录&gt;.txt / 目录连算.txt
+	///
+	/// 提取方式 0（= 参数 [10] 为 0）就是**不提取**：能提取数计 0，汇总输出「无提取」。
+	/// 目录只认调用方传进来的那个，不再回落 方案组 根；没传就报错。
+	/// </summary>
 	public static string DirSeries(XyFuncContext ctx)
 	{
-		if (ctx == null) return "目录连算：上下文为空。";
-		StringBuilder sb = new StringBuilder();
-		sb.Append("目录连算（MuluFanganLianshuan）\n");
+		PlanMoreFuncs.LastLianshuan = null;
+		PlanMoreFuncs.LastLianshuanError = "";
+		if (ctx == null)
+		{
+			PlanMoreFuncs.LastLianshuanError = "目录连算：上下文为空。";
+			return XyFuncStatus.Fail("[目录连算] 失败：" + PlanMoreFuncs.LastLianshuanError);
+		}
 
 		int totalTerms = ctx.Terms > 0 ? ctx.Terms : 10;
 		int dir = XyW2Engine.NormDir(ctx.Dir);
 		List<XyVerify.Row> rows = ctx.Rows;
 		int end = (rows == null || rows.Count == 0) ? 0 : Math.Min(Math.Max(0, ctx.EndIndex), rows.Count - 1);
 
+		// 目录来源：调用方（桌面版 = 左侧选中）传进来的那个；没传就报错，绝不静默回落。
 		string folder = FindDirectory(ctx.Input);
-		if (folder == null)
+		if (folder == null || !Directory.Exists(folder))
 		{
-			// 原版默认就是 XY\方案组 目录连算
-			XyDirs.Ensure();
-			folder = XyDirs.PlanDir;
+			PlanMoreFuncs.LastLianshuanError = "没有传入有效的方案目录（原版用当前方案目录 / 桌面版跟随左侧选中）："
+				+ (string.IsNullOrEmpty(ctx.Input) ? "（输入为空）" : ctx.Input);
+			return XyFuncStatus.Fail("[目录连算] 失败：" + PlanMoreFuncs.LastLianshuanError);
 		}
 		List<string> files = new List<string>();
-		if (folder != null)
-		{
-			try
-			{
-				files.AddRange(Directory.GetFiles(folder, "*.fan", SearchOption.AllDirectories));
-			}
-			catch (Exception ex)
-			{
-				sb.Append("列目录失败：").Append(ex.Message).Append('\n');
-			}
-			sb.Append("目录：").Append(folder).Append('\n');
-		}
-		else
-		{
-			foreach (string raw in (ctx.Input == null ? "" : ctx.Input).Replace("\r", "").Split('\n'))
-			{
-				string line = raw.Trim();
-				if (line.Length == 0) continue;
-				if (line.IndexOf(".fan", StringComparison.OrdinalIgnoreCase) < 0) continue;
-				files.Add(line);
-			}
-			sb.Append("目录：输入里没有可读目录，按列出的方案文件处理\n");
-		}
-		files.Sort(StringComparer.OrdinalIgnoreCase);
-		sb.Append("方案数：").Append(files.Count).Append(" 个\n\n");
+		CollectFanganNames(folder, files);
 		if (files.Count == 0)
 		{
-			sb.Append("没有可连算的方案文件。\n");
-			return sb.ToString();
+			PlanMoreFuncs.LastLianshuanError = "这个目录里没有方案文件：" + folder;
+			return XyFuncStatus.Fail("[目录连算] 失败：" + PlanMoreFuncs.LastLianshuanError);
+		}
+		if (rows == null || rows.Count == 0)
+		{
+			PlanMoreFuncs.LastLianshuanError = "没有开奖数据。";
+			return XyFuncStatus.Fail("[目录连算] 失败：" + PlanMoreFuncs.LastLianshuanError);
 		}
 
-		// TiquModeSelectLianshuan：连算的提取方式由窗口7 参数决定（本版用参数A：1..13，0=不提取）
+		// TiquModeSelectLianshuan 40923：m_anXy7Second[10] = 0 → stepoffangan 全 0 = 不提取。
 		XyFanStep tiquStep = new XyFanStep();
 		tiquStep.ResultMake = (ctx.ParamA >= 1 && ctx.ParamA <= 13) ? ctx.ParamA : 0;
 		tiquStep.QuZhuiduo = ctx.ParamB > 0 ? 1 : 0;
 		tiquStep.QuZhuiduoWeishu = 1;
 		tiquStep.QuZhuishao = 0;
 		tiquStep.QuZhongjian = 0;
-		sb.Append("提取方式：").Append(tiquStep.ResultMake == 0 ? "不提取" : XyFanNames.ResultMakeName(tiquStep.ResultMake)).Append('\n');
-		sb.Append("期次范围：").Append(XyW2Engine.PeriodText(rows != null && rows.Count > 0 ? rows[Math.Max(0, end - totalTerms + 1)] : null))
-		  .Append(" ~ ").Append(XyW2Engine.PeriodText(rows != null && rows.Count > 0 ? rows[end] : null))
-		  .Append("，共 ").Append(totalTerms).Append(" 期\n\n");
+		bool showDetail = ctx.Detail == 1;
 
+		string dirRel = PlanMoreFuncs.DirRelName(folder);
 		int start = end - totalTerms + 1;
 		if (start < 1) start = 1;
 
-		for (int pos = start; pos <= end && pos < (rows == null ? 0 : rows.Count); pos++)
+		// 源码 longDA1FaYouxiao：某方案某期无效后，后续期直接跳过、不再重算。
+		bool[] valid = new bool[files.Count];
+		for (int i = 0; i < valid.Length; i++) valid[i] = true;
+
+		StringBuilder full = new StringBuilder();
+		List<KeyValuePair<int, string>> blocks = new List<KeyValuePair<int, string>>();
+
+		for (int pos = start; pos <= end && pos < rows.Count; pos++)
 		{
+			XyProgress.Checkpoint();
+			string cur = XyFal.TargetQi(rows, pos);      // 源码 GetFmNianQiText：2026年344期
+			StringBuilder detail = new StringBuilder();
+			if (showDetail) detail.Append("开始进行[").Append(cur).Append("]的方案连算:\r\n");
+
 			int fanganCount = 0, tiquCount = 0;
-			XyZhu parent = new XyZhu();
-			StringBuilder probs = new StringBuilder();
-			foreach (string file in files)
+			XyZhu parent = XyFanText.Empty();
+			parent.F[XyZhu.FieldDir] = dir;
+			parent.F[XyZhu.FieldPos] = pos;
+
+			for (int i = 0; i < files.Count; i++)
 			{
-				XyFanScheme scheme = XyFanScheme.Load(file);
-				if (scheme.Root == null) { probs.Append("    ").Append(Path.GetFileName(file)).Append("：").Append(scheme.Error).Append('\n'); continue; }
-				XyFanRun run = new XyFanRun();
-				XyFanRun.Last = run;
-				run.Rows = rows;
-				run.Dir = dir;
-				run.Terms = totalTerms;
-				run.Scheme = scheme;
-				XyZhu z = run.Run(pos, dir);
-				if (z == null || z.F[XyZhu.FieldType] < 0)
+				if (!valid[i]) continue;                 // 源码 60990：无效方案后续期不再进
+				XyProgress.Checkpoint();
+				string file = files[i];
+				string rel = PlanMoreFuncs.RelName(file);
+				XyFanScheme scheme = null;
+				try
 				{
-					probs.Append("    ").Append(Path.GetFileName(file)).Append("：方案无效");
-					if (run.Gaps.Count > 0) probs.Append("（").Append(run.Gaps[0]).Append("）");
-					probs.Append('\n');
+					scheme = XyFanScheme.Load(file);
+				}
+				catch (Exception)
+				{
+					scheme = null;
+				}
+				XyZhu z = null;
+				if (scheme != null && scheme.Root != null && scheme.Flat.Count > 0)
+				{
+					try
+					{
+						XyFanRun run = new XyFanRun();
+						XyFanRun.Last = run;
+						run.Rows = rows;
+						run.Dir = dir;
+						run.Terms = totalTerms;
+						run.Scheme = scheme;
+						z = run.Run(pos, dir);
+					}
+					catch (OperationCanceledException)
+					{
+						throw;
+					}
+					catch (Exception)
+					{
+						z = null;
+					}
+				}
+				if (z == null)
+				{
+					// 源码 61012：方案无效 —— 只进 目录连算.txt 明细，不进汇总块。
+					string bad = "[" + rel + "]方案无效\r\n";
+					if (showDetail) detail.Append(bad);
+					valid[i] = false;
 					continue;
 				}
 				fanganCount++;
-				XyZhu t = tiquStep.ResultMake > 0 ? XyFanTiqu.Tiqu(z, tiquStep) : z;
-				if (t != null && t.F[XyZhu.FieldType] >= 0)
+				// 源码 FanganXy.cpp:1206-1218：本方案本期整块写进 方案结果\相对名.txt。
+				string block = SchemeResultText(scheme, file, rel, cur, z, rows, pos, dir);
+				try
 				{
-					tiquCount++;
-					int type = (int)t.F[XyZhu.FieldType];
-					int mod = XyClassValue.ModOf(type);
-					for (int i = 1; i <= mod && i < 55; i++) parent.F[i] += t.F[i];
-					parent.F[XyZhu.FieldType] = t.F[XyZhu.FieldType];
+					PlanMoreFuncs.SaveResultBlock(file, pos, block);
+				}
+				catch (Exception)
+				{
+				}
+				if (showDetail) detail.Append(block);
+				// 源码 61021：只有结果带属性类才 +1；提取方式 0 时一个都不提取。
+				if (tiquStep.ResultMake > 0 && z.F[XyZhu.FieldType] >= 0)
+				{
+					XyZhu t = null;
+					try
+					{
+						t = XyFanTiqu.Tiqu(z, tiquStep);
+					}
+					catch (Exception)
+					{
+						t = null;
+					}
+					if (t != null && t.F[XyZhu.FieldType] >= 0)
+					{
+						tiquCount++;
+						int year = rows[pos].Year;
+						XyFanRun.MergeShangchuan(parent, t, year);
+					}
 				}
 			}
-			string cur = PredictPeriodText(rows, pos);
-			sb.Append(cur).Append("[目录方案连算,共有").Append(files.Count).Append("个方案,")
-			  .Append(fanganCount).Append("个有效,").Append(tiquCount).Append("个能提取,提取结果:\n");
-			if (parent.F[XyZhu.FieldType] >= 0)
+
+			// 本期汇总（源码 61041-61056）
+			StringBuilder blockSb = new StringBuilder();
+			blockSb.Append(cur).Append('[').Append(dirRel).Append("]目录方案连算,共有")
+				.Append(files.Count).Append("个方案,").Append(fanganCount).Append("个有效,")
+				.Append(tiquCount).Append("个能提取,提取结果:\r\n");
+			int pt = (int)parent.F[XyZhu.FieldType];
+			if (XyFanText.ValidClass(pt))
 			{
 				parent.F[XyZhu.FieldDir] = dir;
 				parent.F[XyZhu.FieldPos] = pos;
-				int type = (int)parent.F[XyZhu.FieldType];
-				sb.Append(XyClassValue.NameOf(type)).Append(',').Append(XyW2Engine.DirName(dir)).Append(":\n");
-				sb.Append(XyFanTiqu.ShowTongji(parent, rows, pos, true, false));
+				blockSb.Append(XyClassValue.NameOf(pt)).Append(',').Append(XyW2Engine.DirName(dir))
+					.Append("方向:\r\n");
+				blockSb.Append(Crlf(XyFanTiqu.ShowTongji(parent, rows, pos, true, false))).Append("\r\n");
 			}
 			else
 			{
-				sb.Append("无提取\n");
+				blockSb.Append("无提取\r\n\r\n");
 			}
-			if (probs.Length > 0) sb.Append(probs);
-			sb.Append('\n');
+			string summary = blockSb.ToString();
+			full.Append(detail).Append(summary);
+			blocks.Add(new KeyValuePair<int, string>(XyFal.OfBase(pos), summary));
 		}
-		return sb.ToString();
+
+		PlanMoreFuncs.LianshuanOutput outp = new PlanMoreFuncs.LianshuanOutput();
+		outp.DirRel = dirRel;
+		outp.Text = full.ToString();
+		outp.Root = PlanMoreFuncs.ResultRoot;
+		outp.Blocks.AddRange(blocks);
+		PlanMoreFuncs.LastLianshuan = outp;
+		return outp.Text;
+	}
+
+	/// <summary>把统计文本统一成 CRLF（ShowTongji 用 \n；逍遥全程 CRLF）。</summary>
+	private static string Crlf(string s)
+	{
+		if (string.IsNullOrEmpty(s)) return "";
+		return s.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+	}
+
+	/// <summary>
+	/// ShoujiFanganNameAll 43162 的等价物：先本目录 *.fan（按相对名排序），再子目录（按目录名排序）递归。
+	/// 顺序和源码一致，方案明细 / 方案结果的出现次序才不会随文件系统返回顺序变。
+	/// </summary>
+	private static void CollectFanganNames(string dir, List<string> list)
+	{
+		if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+		List<string> fans = new List<string>();
+		try
+		{
+			fans.AddRange(Directory.GetFiles(dir, "*.fan", SearchOption.TopDirectoryOnly));
+		}
+		catch (Exception)
+		{
+		}
+		fans.Sort(delegate(string a, string b)
+		{
+			return string.Compare(PlanMoreFuncs.RelName(a), PlanMoreFuncs.RelName(b), StringComparison.OrdinalIgnoreCase);
+		});
+		list.AddRange(fans);
+		List<string> subs = new List<string>();
+		try
+		{
+			subs.AddRange(Directory.GetDirectories(dir));
+		}
+		catch (Exception)
+		{
+		}
+		subs.Sort(StringComparer.OrdinalIgnoreCase);
+		for (int i = 0; i < subs.Count; i++) CollectFanganNames(subs[i], list);
+	}
+
+	/// <summary>
+	/// 源码 CFanganXy::FanganComputer 1162 里那句结果文本（写完就进 方案结果\相对名.txt）：
+	///   「方案: &lt;名称&gt; &lt;期次&gt; 」+ 计算结果 / 计算完毕(不提取数据) / 无提取
+	/// 有结果时：&lt;属性名&gt; &lt;方向&gt;方向 计算结果\r\n + 〖N次〗分布 + 空行。
+	/// </summary>
+	private static string SchemeResultText(XyFanScheme scheme, string file, string rel, string cur,
+		XyZhu z, List<XyVerify.Row> rows, int pos, int dir)
+	{
+		string name;
+		try
+		{
+			name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+		}
+		catch (Exception)
+		{
+			name = rel;
+		}
+		StringBuilder t = new StringBuilder();
+		t.Append("方案: ").Append(name).Append(' ').Append(cur).Append(' ');
+		if (z == null || z.F[XyZhu.FieldType] < 0)
+		{
+			int rootMake = (scheme != null && scheme.Root != null) ? scheme.Root.ResultMake : 0;
+			t.Append(rootMake < 1 ? "计算完毕(不提取数据)" : "无提取").Append("\r\n\r\n");
+			return t.ToString();
+		}
+		int type = (int)z.F[XyZhu.FieldType];
+		t.Append(XyClassValue.NameOf(type)).Append(' ').Append(XyW2Engine.DirName(dir))
+			.Append("方向 计算结果\r\n");
+		t.Append(Crlf(XyFanTiqu.ShowTongji(z, rows, pos, true, false))).Append("\r\n");
+		return t.ToString();
 	}
 
 	// ------------------------------------------------------------ 方案结果提取
 
 	public static string ResultExtract(XyFuncContext ctx)
 	{
-		if (ctx == null) return "方案结果提取：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("方案结果提取：上下文为空。");
 		StringBuilder sb = new StringBuilder();
 		sb.Append("方案结果提取（MakeFanganJieguoTiqu + TiquTiaojianData）\n");
 
@@ -2319,7 +2500,7 @@ internal static class XyFanganOps
 
 	public static string ToDataCenter(XyFuncContext ctx)
 	{
-		if (ctx == null) return "送数据中心：上下文为空。";
+		if (ctx == null) return XyFuncStatus.Fail("送数据中心：上下文为空。");
 		StringBuilder sb = new StringBuilder();
 		sb.Append("送数据中心（MakeFanganJieguoToDataCenter）\n");
 

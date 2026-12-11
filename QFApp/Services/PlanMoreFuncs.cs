@@ -16,6 +16,8 @@ public sealed class PlanOpResult
 	public string Text = "";
 	/// <summary>写到哪个文件/目录（空 = 不落盘）。</summary>
 	public string Path = "";
+	/// <summary>这次用的是哪个目录（桌面版用来在结果区第一行显示「目录：…（来自左侧选中）」）。</summary>
+	public string DirNote = "";
 
 	public static PlanOpResult Fail(string title, string msg)
 	{
@@ -251,11 +253,10 @@ public static class PlanMoreFuncs
 			return PlanOpResult.Fail(r.Title, "合并来源目录不存在（先选一个目录）");
 
 		List<string> fans = ListFans(planDir);
-		Dictionary<string, string> srcMap = BuildSourceMap(sourceDir);
 		StringBuilder sb = new StringBuilder();
 		sb.Append("合并方案结果（MakeHebingFaResult 54077）\n");
 		sb.Append("方案目录：").Append(planDir).Append('\n');
-		sb.Append("合并来源：").Append(sourceDir).Append("（结果文件 ").Append(srcMap.Count).Append(" 个）\n");
+		sb.Append("合并来源：").Append(sourceDir).Append("（只按源码口径 <来源>\\Xy\\方案组\\<相对名>.txt 找，不兜底）\n");
 		sb.Append("期次范围：").Append(posFrom).Append(" ~ ").Append(posTo).Append("（FALS 位置）\n");
 		sb.Append("收集了").Append(fans.Count).Append("个方案.\n\n");
 
@@ -263,10 +264,11 @@ public static class PlanMoreFuncs
 		foreach (string fan in fans)
 		{
 			string rel = RelName(fan);
-			string src;
-			if (!srcMap.TryGetValue(rel.Replace('/', '\\'), out src))
+			string src = SourceResultPath(sourceDir, rel);
+			if (string.IsNullOrEmpty(src) || !File.Exists(src))
 			{
 				missFiles++;
+				if (missFiles <= 5) sb.Append('[').Append(rel).Append("] 来源里没有这个结果文件（").Append(src).Append("）\n");
 				continue;
 			}
 			List<KeyValuePair<int, string>> blocks = ReadBlocks(src);
@@ -304,38 +306,57 @@ public static class PlanMoreFuncs
 		return r;
 	}
 
-	/// <summary>所选目录里的结果 txt 表：相对名（小写、反斜杠）→ 文件；按 根/方案结果/方案组 三层找。</summary>
-	private static Dictionary<string, string> BuildSourceMap(string sourceDir)
+	/// <summary>
+	/// 源码口径的「外来结果文件」路径（MakeHebingFaResult 54122-54126）：
+	///   strRoot = "&lt;TxDir&gt;Xy\方案组\&lt;相对名&gt;.txt"，再把「当前方案目录前缀」替换成用户选定的来源目录前缀，
+	///   ⇒ <c>&lt;来源&gt;\&lt;相对名&gt;.txt</c>；当来源就是整个 方案组 时等价于
+	///   <c>&lt;来源&gt;\Xy\方案组\&lt;相对名&gt;.txt</c>。
+	/// 不做「根 / 方案结果 / 方案组」三层兜底 —— 选错目录就是找不到，源码也是这样。
+	/// </summary>
+	private static string SourceResultPath(string sourceDir, string rel)
 	{
-		Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-		string[] subs = { "", "方案结果", "方案组" };
-		foreach (string sub in subs)
-		{
-			string b = string.IsNullOrEmpty(sub) ? sourceDir : Path.Combine(sourceDir, sub);
-			if (!Directory.Exists(b)) continue;
-			List<string> txts = new List<string>();
-			try
-			{
-				txts.AddRange(Directory.GetFiles(b, "*.txt", SearchOption.AllDirectories));
-			}
-			catch (Exception)
-			{
-				continue;
-			}
-			string prefix = b.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-			foreach (string txt in txts)
-			{
-				if (txt.Length <= prefix.Length - 1) continue;
-				string rel;
-				if (txt.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) rel = txt.Substring(prefix.Length);
-				else rel = Path.GetFileName(txt);
-				rel = rel.Replace('/', '\\').ToLowerInvariant();
-				if (rel.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) rel = rel.Substring(0, rel.Length - 4);
-				if (rel.Length == 0 || map.ContainsKey(rel)) continue;
-				map[rel] = txt;
-			}
-		}
-		return map;
+		if (string.IsNullOrEmpty(sourceDir) || string.IsNullOrEmpty(rel)) return "";
+		string s = sourceDir.TrimEnd('\\', '/');
+		string r = rel.Replace('/', '\\').TrimStart('\\');
+		// 严格按源码：只拼 <来源>\Xy\方案组\<相对名>.txt，不做任何兜底/回退。
+		return Path.Combine(s, "Xy", "方案组", r + ".txt");
+	}
+
+	/// <summary>
+	/// 目录连算的直接产物（不再靠事后按文本切段猜块号）。
+	/// 块号 = FALS 编号（= 基准行 + 1，见 XyFal），和源码 BaocunFanganResult(nQici) 同一口径。
+	/// </summary>
+	public sealed class LianshuanOutput
+	{
+		/// <summary>目录相对名（「方案组」之后的那段）。</summary>
+		public string DirRel = "";
+		/// <summary>整屏文本（= 逍遥 方案连算\目录连算.txt 的内容，全程 CRLF）。</summary>
+		public string Text = "";
+		/// <summary>每期一块的汇总（写 方案连算\&lt;目录相对名&gt;.txt）。</summary>
+		public readonly List<KeyValuePair<int, string>> Blocks = new List<KeyValuePair<int, string>>();
+		/// <summary>本次连算的输出根（方案结果/方案连算 都写在它下面）。</summary>
+		public string Root = "";
+	}
+
+	/// <summary>最近一次「目录连算」的结构化结果（DirSeries 填，SaveLianshuan 用）。</summary>
+	public static LianshuanOutput LastLianshuan;
+
+	/// <summary>最近一次「目录连算」的失败原因（非空时 SaveLianshuan 不再写盘）。</summary>
+	public static string LastLianshuanError = "";
+
+	/// <summary>
+	/// 写一个方案的当期结果块 —— 源码在 CFanganXy::FanganComputer 末尾
+	/// （FanganXy.cpp:1206-1218）用 BaocunFanganResult 写
+	/// <c>XY\方案结果\&lt;方案相对名&gt;.txt</c>：按 FALS 期号升序插入、同期整块覆盖。
+	/// 落盘根用 <see cref="ResultOutDir"/>（桌面版默认 &lt;exe&gt;\输出\方案结果）。
+	/// </summary>
+	/// <param name="fanPath">方案的 .fan 全路径（用它算相对名）。</param>
+	/// <param name="basePos">基准行（0 基）；写盘块号 = basePos + 1（XyFal）。</param>
+	/// <param name="blockText">该期整块文本（含「方案: …」头行，CRLF 结尾）。</param>
+	public static void SaveResultBlock(string fanPath, int basePos, string blockText)
+	{
+		if (string.IsNullOrEmpty(fanPath) || basePos < 0) return;
+		SaveBlock(ResultOutDir, RelName(fanPath), XyFal.OfBase(basePos), blockText);
 	}
 
 	/// <summary>按块写回一个结果文件（= BaocunFanganResult 的「同期覆盖 + 按位置排序」）。</summary>
@@ -426,11 +447,21 @@ public static class PlanMoreFuncs
 	/// （ShanRecordInFaFile 44431：读到号 &lt;= nQici 就停，前面已写的不动）。
 	/// 结果文本：<c>对%d个文件删除了%s前的方案记录</c>（44375）。
 	/// </summary>
-	public static PlanOpResult DeletePartialResults(int posTo, int terms)
+	public static PlanOpResult DeletePartialResults(int posTo, int terms, List<XyVerify.Row> rows = null)
 	{
 		PlanOpResult r = new PlanOpResult { Title = "删除方案部分结果" };
 		int keep = terms > 10 ? terms : 100;         // 源码 44364-44367
 		int threshold = posTo - keep;                // 源码 44363-44367 的 nQici
+		// 源码 44375 的 "%s" 是 GetFmNianQiText(nQici)（"2026年240期"这种期次文本），不是裸位置数字
+		string qiText = "";
+		try
+		{
+			if (rows != null && threshold >= 0 && threshold < rows.Count) qiText = XyFal.TargetQi(rows, threshold);
+		}
+		catch
+		{
+		}
+		if (string.IsNullOrEmpty(qiText)) qiText = "位置" + Math.Max(0, threshold);
 		StringBuilder sb = new StringBuilder();
 		sb.Append("删除方案部分结果（MakeShanFaRecord 44355）\n");
 		sb.Append("目标期位置：").Append(posTo).Append("，保留最近 ").Append(keep)
@@ -479,11 +510,12 @@ public static class PlanMoreFuncs
 			  .Append(" 块（").Append(df).Append(" 个文件有改动）\n");
 		}
 
-		string line = "对" + files + "个文件删除了" + Math.Max(0, threshold) + "前的方案记录，共删除 " + blocks + " 块.";
+		string line = "对" + files + "个文件删除了" + qiText + "前的方案记录，共删除 " + blocks + " 块.";
 		sb.Append('\n').Append(line).Append('\n');
-		r.Ok = files > 0;
-		if (!r.Ok) r.Summary = "没有可删的记录（两个目录里都没有更早的块）";
-		else r.Summary = line;
+		// 源码 MakeShanFaRecord 没有失败分支（44361-44384 只有 try/catch 写错误日志），
+		// 所以「没有更早的块」也算执行成功，只是把结果说清楚。
+		r.Ok = true;
+		r.Summary = blocks > 0 ? line : line + "（没有更早的块可删）";
 		r.Text = sb.ToString();
 		r.Path = ResultOutDir;
 		return r;
@@ -495,14 +527,22 @@ public static class PlanMoreFuncs
 	/// 目录连算的落盘 —— MuluFanganLianshuan 61058/61068-61070：
 	/// 每期汇总块进 <c>XY\方案连算\&lt;目录相对名&gt;.txt</c>（BaocunFanganResult，61059），
 	/// 整屏文本再拷一份到 <c>XY\方案连算\目录连算.txt</c>（CopyFile，61070）。
+	/// 方案结果块由 <see cref="SaveResultBlock"/> 在连算过程中逐方案逐期写好（源码同一处）。
 	///
-	/// 连算正文由已注册功能「目录连算」（XyFuncs_Window7.cs:1595 → DirectoryCalc）执行，
-	/// 本方法只负责按块切开落盘：正文里每期一段，段头是「&lt;期次&gt;[目录方案连算,共有…」，
-	/// 段与段按连算期数顺序排列，所以块号 = posFrom + 段序号。
+	/// 正文由已注册功能「目录连算」（XyFuncs_Window7.cs:1595 → DirSeries）执行，
+	/// 它同时把「每期汇总块」放进 <see cref="LastLianshuan"/>（块号 = 基准行 + 1）。
+	/// 拿不到结构化结果时（例如手机端旧调用）才退回按「[目录方案连算」切段的旧算法。
 	/// </summary>
 	public static PlanOpResult SaveLianshuan(string dirRel, string fullText, int posFrom, int posTo)
 	{
 		PlanOpResult r = new PlanOpResult { Title = "目录连算" };
+		if (!string.IsNullOrEmpty(LastLianshuanError))
+		{
+			r.Ok = false;
+			r.Summary = LastLianshuanError;
+			r.Text = "[目录连算] 失败：" + LastLianshuanError;
+			return r;
+		}
 		if (string.IsNullOrEmpty(fullText))
 		{
 			r.Ok = false;
@@ -530,26 +570,35 @@ public static class PlanMoreFuncs
 			return PlanOpResult.Fail(r.Title, "写 目录连算.txt 失败：" + ex.Message);
 		}
 
-		// 切段：以含「[目录方案连算」的行开新的一段（源码 61041 的汇总行）
-		List<string> sections = new List<string>();
-		StringBuilder cur = null;
-		foreach (string raw in fullText.Replace("\r", "").Split('\n'))
+		List<KeyValuePair<int, string>> blocks;
+		LianshuanOutput outp = LastLianshuan;
+		if (outp != null && string.Equals(outp.Text ?? "", fullText, StringComparison.Ordinal))
 		{
-			if (raw.IndexOf("[目录方案连算", StringComparison.Ordinal) >= 0)
-			{
-				if (cur != null) sections.Add(cur.ToString());
-				cur = new StringBuilder();
-			}
-			if (cur != null) cur.Append(raw).Append("\r\n");
+			// 块号由 DirSeries 直接给出（= FALS = 基准行 + 1），不靠期次顺序推。
+			blocks = new List<KeyValuePair<int, string>>(outp.Blocks);
 		}
-		if (cur != null) sections.Add(cur.ToString());
-
-		List<KeyValuePair<int, string>> blocks = new List<KeyValuePair<int, string>>();
-		for (int i = 0; i < sections.Count; i++)
+		else
 		{
-			int key = posFrom + i;
-			if (key > posTo) break;
-			blocks.Add(new KeyValuePair<int, string>(key, sections[i]));
+			// 兼容旧路径：以含「[目录方案连算」的行开新的一段（源码 61041 的汇总行）
+			List<string> sections = new List<string>();
+			StringBuilder cur = null;
+			foreach (string raw in fullText.Replace("\r", "").Split('\n'))
+			{
+				if (raw.IndexOf("[目录方案连算", StringComparison.Ordinal) >= 0)
+				{
+					if (cur != null) sections.Add(cur.ToString());
+					cur = new StringBuilder();
+				}
+				if (cur != null) cur.Append(raw).Append("\r\n");
+			}
+			if (cur != null) sections.Add(cur.ToString());
+			blocks = new List<KeyValuePair<int, string>>();
+			for (int i = 0; i < sections.Count; i++)
+			{
+				int key = posFrom + i;
+				if (key > posTo) break;
+				blocks.Add(new KeyValuePair<int, string>(key, sections[i]));
+			}
 		}
 		string err = "";
 		try
@@ -569,6 +618,7 @@ public static class PlanMoreFuncs
 			sb.Append("按块：").Append(blockFile).Append("（").Append(blocks.Count).Append(" 期）\n");
 		else
 			sb.Append("按块写盘失败：").Append(err).Append('\n');
+		sb.Append("方案结果：").Append(ResultOutDir).Append('\n');
 
 		r.Ok = blocks.Count > 0 && err.Length == 0;
 		r.Summary = "写出 " + blocks.Count + " 期，整屏文本 " + fullText.Length + " 字";
@@ -801,24 +851,12 @@ public static class PlanMoreFuncs
 		else
 			sb.Append("无同位提取\n");
 
-		string file = Path.Combine(LianshuanDir, dirRel + "-同位.txt");
-		string err = "";
-		try
-		{
-			Directory.CreateDirectory(LianshuanDir);
-			File.WriteAllText(file, sb.ToString(), WriteEncoding);
-		}
-		catch (Exception ex)
-		{
-			err = ex.Message;
-		}
-		if (err.Length > 0) sb.Append("\n写盘失败：").Append(err).Append('\n');
-		else sb.Append("\n落盘：").Append(file).Append('\n');
+		// 源码 44595 只把这段文本 AddXyRicheditTextFromTmp(72)（送 72 号结果框），不落盘、不加说明文字。
 
-		r.Ok = tiqu > 0;
-		r.Summary = fans.Count + "个方案，" + youxiao + "个有前期数据，" + tiqu + "个取到同位" + (err.Length > 0 ? "（写盘失败）" : "");
+		r.Ok = true;
+		r.Summary = fans.Count + "个方案，" + youxiao + "个有前期数据，" + tiqu + "个取到同位";
 		r.Text = sb.ToString();
-		r.Path = err.Length > 0 ? "" : file;
+		r.Path = "";
 		return r;
 	}
 
@@ -851,9 +889,8 @@ public static class PlanMoreFuncs
 		step.QuZhuishaoWeishu = 1;
 
 		StringBuilder sb = new StringBuilder();
-		sb.Append('[').Append(dirRel).Append("]目录提取开始（")
-		  .Append(XyFanNames.ResultMakeName(mode)).Append("，")
-		  .Append(XyW2Engine.DirName(dir)).Append("方向）：\n");
+		// 源码 45905： "[%s]目录提取开始:\r\n"（%s = 方案组之后的相对目录名），不加任何说明文字
+		sb.Append('[').Append(dirRel).Append("]目录提取开始:\n");
 
 		XyZhu parent = XyFanText.Empty();
 		int youxiao = 0;
@@ -924,8 +961,9 @@ public static class PlanMoreFuncs
 		{
 			err = ex.Message;
 		}
-		if (err.Length > 0) sb.Append("\n写盘失败：").Append(err).Append('\n');
-		else sb.Append("\n落盘：").Append(file).Append('\n');
+		// 结果文本只放源码 45873 会写进 72 号框的内容；落盘位置不进正文（UI 的「位置：」那行已经给了），
+		// 写盘失败才追加一行真错误。
+		if (err.Length > 0) sb.Append('\n').Append("方案结果写盘失败：").Append(err).Append('\n');
 
 		r.Ok = youxiao > 0;
 		r.Summary = fans.Count + "个方案，" + youxiao + "个有本期结果" + (err.Length > 0 ? "（写盘失败）" : "");

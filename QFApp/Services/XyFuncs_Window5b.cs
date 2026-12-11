@@ -97,8 +97,8 @@ internal static class W5Text
 		Dictionary<string, long> total = Accumulate(ctx == null ? "" : ctx.Input, out lines, out used);
 		if (total.Count == 0)
 		{
-			return "文本结果综合：输入框里没有「〖N次〗/【N次】/[N次]:…」这样的行。\n"
-				 + "把窗口3/4/6/7 的结果整段粘到综合输入框再点执行。";
+			return XyFuncStatus.Fail("文本结果综合：输入框里没有「〖N次〗/【N次】/[N次]:…」这样的行。\n"
+				 + "把窗口3/4/6/7 的结果整段粘到综合输入框再点执行。");
 		}
 
 		List<KeyValuePair<string, long>> list = new List<KeyValuePair<string, long>>(total);
@@ -125,7 +125,7 @@ internal static class W5Text
 		Dictionary<string, long> total = Accumulate(ctx == null ? "" : ctx.Input, out lines, out used);
 		if (total.Count == 0)
 		{
-			return "文本结果提取：输入框里没有可提取的「〖N次〗/【N次】/[N次]:…」行。";
+			return XyFuncStatus.Fail("文本结果提取：输入框里没有可提取的「〖N次〗/【N次】/[N次]:…」行。");
 		}
 
 		int groups = ctx != null && ctx.ParamA > 0 ? ctx.ParamA : 10;

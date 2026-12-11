@@ -41,6 +41,12 @@ public sealed class XyFuncContext
 	public int ParamA;
 	public int ParamB;
 
+	/// <summary>
+	/// 明细内容开关（原版 窗口7 参数 [35]）：1 = 目录连算每期输出「开始进行[期次]…」+ 每方案明细；
+	/// 0 = 只输出每期汇总。0 就是源码的默认值。
+	/// </summary>
+	public int Detail;
+
 	/// <summary>参数A / 参数B（原文，给需要文本的操作用）。</summary>
 	public string ParamAText = "";
 	public string ParamBText = "";
@@ -172,10 +178,17 @@ public static class XyFuncRegistry
 		}
 	}
 
+	/// <summary>
+	/// 跑一个功能。返回值语义照逍遥的 nRet：
+	///   功能正常跑完（哪怕一条结果都没有）→ 不算失败；
+	///   功能自己报「做不下去」（<see cref="XyFuncStatus.Fail"/>）或抛异常 → 算失败。
+	/// 调用方（方案步骤）只读 <see cref="XyFuncStatus.Failed"/>，不再猜输出文本。
+	/// </summary>
 	public static string Run(string name, XyFuncContext ctx)
 	{
 		IXyFunc f;
 		if (!Map.TryGetValue(name ?? "", out f)) return null;
+		XyFuncStatus.Enter();
 		try
 		{
 			return f.Run(ctx) ?? "";
@@ -188,7 +201,11 @@ public static class XyFuncRegistry
 		{
 			// 自检台要看完整堆栈时设 QFAPP_DIAG=1（界面上仍然只显示一行原因）
 			if (Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1") throw;
-			return "执行出错：" + ex.GetType().Name + " " + ex.Message;
+			return XyFuncStatus.Fail("执行出错：" + ex.GetType().Name + " " + ex.Message);
+		}
+		finally
+		{
+			XyFuncStatus.Exit();
 		}
 	}
 

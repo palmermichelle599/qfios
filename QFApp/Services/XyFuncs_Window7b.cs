@@ -1944,16 +1944,23 @@ internal static class XyFanStepExec
 	{
 		string text;
 		if (!Call(run, step, name, input, paramText, out text)) return false;
-		if (IsInputError(text))
+		// 成败只看功能的返回值（XyFuncStatus = 源码 nRet）。结果 0 条也算成功。
+		if (XyFuncStatus.Failed)
 		{
-			// 功能本身给的「分不出组 / 没有输入 / 算不出结果」这类话，就是原版这一步 return 0 的情形。
-			// 原话写进 Gaps → 方案层显示「步骤 N …失败：<原因>」，不再静默出空。
 			run.Gaps.Add(Desc(step) + " 失败：" + FirstLine(text));
 			return false;
 		}
 		// 带上本步骤配置的公式属性：有些功能（区域/球模查询、各类统计）的输出表头不写类名，
 		// 只靠「〖1354次〗:★2尾」这种值名很难反推类，猜错就整段次数归零。
-		XyZhu z = XyFanText.Parse(text, ClassOf(run, step, Settings(run, step)), Year(run));
+		int hint = ClassOf(run, step, Settings(run, step));
+		// 「公式挑选」的类由它自己算（源码 54604→42874 把 HebinXyDuoleixingTongji 的类写进
+		// XIAZHU.m_nfield[54]），不是步骤设置里的属性；照抄它交回来的那个类。
+		if ((name == "公式挑选" || name == "球模公式挑选" || name == "区域公式挑选")
+			&& XyW2Pick.LastResultClass >= 0)
+		{
+			hint = XyW2Pick.LastResultClass;
+		}
+		XyZhu z = XyFanText.Parse(text, hint, Year(run));
 		return Store(run, step, text, z);
 	}
 
@@ -1994,99 +2001,13 @@ internal static class XyFanStepExec
 	}
 
 	/// <summary>
-	/// 「这一步没做成」的判定：功能返回的文本 → 本步骤算成功还是失败。
-	///
-	/// 以前是**正向白名单**（只认「文件不存在 / 输入框里没有 / 没有可用的输入」这十来句）。
-	/// 功能后来加的失败话术——「共300条公式，按当前分组设置分不出组（每组0条，1000组）。」
-	/// 「没有可挑选的公式。」「输入框是空的：先把要统计的号码或属性值文本放进输入框。」
-	/// 「（无法识别的提取条件，已忽略：…）」——全落在名单外 → 这一步被判成功（只写进自己的
-	/// 输出文本框）→ 根步骤取不到数据 → 整份方案显示「计算完毕(结果为空)」，界面上一句错都看不到。
-	///
-	/// 现在改成**反向白名单**：默认判失败，只有明确的「有数据 / 做成了 / 本来就没东西可做」才算成功，
-	/// 并且把功能原话写进 Gaps，方案层就能显示「第 N 步失败：&lt;原因&gt;」。
+	/// 步骤成败：**只看功能的返回值**（<see cref="XyFuncStatus"/> = 源码 nRet），
+	/// 不再看输出文本里有没有某个词。源码 FanganXy.cpp:2625 ComputeStep → ChuliFanganWindowN
+	/// → HandleFangangTiaojianInN → MakeXy… 的返回值才决定成败：
+	///   nRet = 1：参数/文件/输入合法、算完了（**0 条结果也算成功**，见 54641 / 19536）；
+	///   nRet = 0：参数不成立、文件打不开、条件解析不出来、期次位置不对、抛异常。
+	/// 「挑选了 0 条」这类空结果由 ComputeStep 记一行 [空] 诊断，不写成失败。
 	/// </summary>
-	private static bool IsInputError(string text)
-	{
-		if (string.IsNullOrEmpty(text)) return false;   // 空输出由 Call 那条单独处理
-		string head = text.Length > 400 ? text.Substring(0, 400) : text;
-		// ① 不是失败：本来就没东西可清，或者条件有效、确实筛出 0 条（结果为空是事实）
-		if (HasAny(head, BenignMarks)) return false;
-		// ② 功能自报「没做成」（原版这些分支都是 return 0）
-		if (HasAny(head, FailMarks)) return true;
-		// ③ 有真数据 / 明确做成了 → 成功
-		if (HasAny(text, OkMarks)) return false;
-		// ④ 认不出来 → 默认判失败（反向白名单：宁可报一句原因，也不要静默出空）。
-		//    但「长段多行」的输出不可能是功能的一句失败提示：> 600 字且 ≥ 5 行就当数据放行，
-		//    免得把只列公式行/统计行、又没带 〖N次〗 的正常结果误报成失败。
-		if (text.Length > 600 && NonEmptyLines(text) >= 5) return false;
-		return true;
-	}
-
-	/// <summary>非空行数（判定输出像不像一段数据，而不是一句提示）。</summary>
-	private static int NonEmptyLines(string text)
-	{
-		int n = 0;
-		bool has = false;
-		for (int i = 0; i < text.Length; i++)
-		{
-			char c = text[i];
-			if (c == '\n')
-			{
-				if (has) n++;
-				has = false;
-			}
-			else if (!char.IsWhiteSpace(c)) has = true;
-		}
-		if (has) n++;
-		return n;
-	}
-
-	private static bool HasAny(string text, string[] marks)
-	{
-		if (string.IsNullOrEmpty(text) || marks == null) return false;
-		for (int i = 0; i < marks.Length; i++)
-		{
-			if (marks[i].Length > 0 && text.IndexOf(marks[i], StringComparison.Ordinal) >= 0) return true;
-		}
-		return false;
-	}
-
-	/// <summary>「本来就没东西可做 / 结果确实为空」——不算这一步失败。</summary>
-	private static readonly string[] BenignMarks =
-	{
-		"没有需要清理",              // 清临时库：目录不存在就是没东西可清（原版算成功）
-		"没有符合条件的公式",        // 条件有效、只是筛出 0 条（含「本次没有符合条件的公式」）
-	};
-
-	/// <summary>功能自报「没做成」的话术（原版都 return 0）。</summary>
-	private static readonly string[] FailMarks =
-	{
-		// —— 输入 / 参数 / 磁盘 ——
-		"文件不存在", "目录不存在", "目录建不了", "建目录失败", "写文件失败", "写盘失败",
-		"写入失败", "写回公式库失败", "列目录失败", "列子目录失败", "列文件失败", "读文件失败",
-		"读取目录失败", "列方案文件失败", "目录处理失败", "方案结果写盘失败",
-		"参数错误", "参数A 里填公式库文件路径", "执行出错：", "上下文为空", "没有可用的上下文",
-		// —— 输入拿不到 / 算不出结果（本轮回归暴露的静默失败都在这里）——
-		"输入框里没有", "输入框是空的", "没有可用的输入", "没有可用的公式", "没有可挑选的公式",
-		"没有可分析的期块", "没有可统计的", "没有可循环的", "没有可连算的", "没有可打乱的公式",
-		"分不出组", "无法识别的提取条件", "没有有效的条件", "条件为空", "组合条件文本为空",
-		"解析失败", "缺少判断数据",
-		"没有开奖数据", "开奖数据不足", "开奖记录不足", "期数不够", "期次不足", "历史期数不足",
-		"基准期太靠前", "没有可供分析的", "没有固定号码分组数据", "没有找到", "没有给出",
-		"还没有方案结果文件", "方案结果文件里没有第", "数据中心是空的", "数据中心里没有",
-		"数据中心里的记录都没有有效数据", "没有筛出取值", "提取为空", "提取后没有数据",
-		"一条也验证不出来", "不能变异", "项数不足", "括号没有闭合",
-	};
-
-	/// <summary>明确的「有数据 / 做成了」标记：有它才算这一步成功。</summary>
-	private static readonly string[] OkMarks =
-	{
-		"〖", "【",                          // 次数统计行：功能真算出了东西
-		"已生成", "已写入", "已保存", "已清空", "已删除", "已载入", "已设置", "已复制",
-		"分公式目录", "写回公式库", "写入 ", "写文件[",
-		"共找到符合条件的公式",             // 查询/区域查询的收尾统计（0 条也是真结果）
-		"查询结果如下", "分组提取结果数据", "分公式结果",
-	};
 
 	private static string FirstLine(string text)
 	{
@@ -2161,9 +2082,9 @@ internal static class XyFanStepExec
 		if (!Call(run, step, name, "", paramText, out text)) return false;
 		// 查询把「公式清单」追加进 61/31/21 号文本框（MakeXy1ChaXun 19385-19398 + 37420-37444）
 		AppendFormulaBox(run, step, name);
-		// 查询类也要走同一套「功能自报失败」判定：以前只有 Func() 认这几句话，
-		// 「没有开奖数据 / 期数不够」这类查询失败同样只留在输出框里，步骤被当成功。
-		if (IsInputError(text))
+		// 查询类同样只认功能的返回值（XyFuncStatus = nRet）：
+		// MakeXy1ChaXun 只要跑完就 return 1，查到 0 条公式也算成功（19536）。
+		if (XyFuncStatus.Failed)
 		{
 			run.Gaps.Add(Desc(step) + " 失败：" + FirstLine(text));
 			return false;
@@ -2824,16 +2745,20 @@ internal static class XyFanStepExec
 
 		if (got.Count <= qishu)
 		{
-			run.Gaps.Add(Desc(step) + "：同位循环只取到 " + got.Count + " 期结果（需要 " + (qishu + 1) + " 期）");
-			return false;
+			// 源码 3204：`if(nQishu > nQishuPanduan && nRet > 0)` 才做同位；不够期数就什么都不做，
+			// nRet 仍是 1（函数开头 3155 赋值，函数里没有再改过）——「没取到」不是失败。
+			run.Notes.Add(Desc(step) + "：同位循环只取到 " + got.Count + " 期结果（需要 " + (qishu + 1) + " 期），本步结果是空（源码同样返回成功）");
+			return true;
 		}
 		int cls = (int)got[0].F[XyZhu.FieldType];
 		for (int i = 1; i < got.Count; i++)
 		{
 			if ((int)got[i].F[XyZhu.FieldType] != cls)
 			{
-				run.Gaps.Add(Desc(step) + "：同位循环各期的公式类不一致（第 " + (i + 1) + " 期不同）");
-				return false;
+				// 源码 3211-3216：各期类不一致 → nTypeGongshi = -1，接着 3218 的 if 不成立，
+				// 既不调 TiquFanganTongwei 也不写数据空间，nRet 仍是 1（成功、空结果）。
+				run.Notes.Add(Desc(step) + "：同位循环各期的公式类不一致（第 " + (i + 1) + " 期不同），本步结果是空（源码同样返回成功）");
+				return true;
 			}
 		}
 
@@ -2843,8 +2768,9 @@ internal static class XyFanStepExec
 		run.State.Pos = endPos;
 		if (outZhu == null || outZhu.F[XyZhu.FieldType] < 0)
 		{
-			run.Gaps.Add(Desc(step) + "：按「" + TongweiModeName(mode) + "」没有取到同位（最近 " + (qishu + 1) + " 期不满足）");
-			return false;
+			// 源码 3220：`if(TiquFanganTongwei(...))` 为 0 时什么都不写，nRet 仍是 1。
+			run.Notes.Add(Desc(step) + "：按「" + TongweiModeName(mode) + "」没有取到同位（最近 " + (qishu + 1) + " 期不满足），本步结果是空（源码同样返回成功）");
+			return true;
 		}
 		run.SpaceSet(step.DataSpace, outZhu);
 		if (run.State.AllowWriteTemp11 && tiqu.Length > 0) run.State.TempAppend(11, tiqu);
@@ -2873,20 +2799,21 @@ internal static class XyFanStepExec
 	{
 		int qishu = step.WorkHelp1;
 		int endPos = run.State.Pos;
+		// 源码 3276-3277：进函数就把数据中心清空（在参数判断之前，无条件执行）
+		run.State.DataCenter.Clear();
 		if (qishu <= 1 || qishu >= 100)
 		{
-			run.Gaps.Add(Desc(step) + "：多期计算的期数 " + qishu + " 不在 2..99（m_nWorkHelp1）");
-			return false;
+			// 源码 3289 的参数判断不成立时整段处理被跳过，nRet 仍是 1（成功、什么都没送）
+			run.Notes.Add(Desc(step) + "：多期计算的期数 " + qishu + " 不在 2..99（m_nWorkHelp1），本步不做（源码返回成功）");
+			return true;
 		}
 		int basePos = endPos - qishu + 1;
 		if (basePos < 1) basePos = 1;
 		if (qishu >= endPos)
 		{
-			run.Gaps.Add(Desc(step) + "：多期计算的期数 " + qishu + " 不小于当前期次 " + endPos);
-			return false;
+			run.Notes.Add(Desc(step) + "：多期计算的期数 " + qishu + " 不小于当前期次 " + endPos + "，本步不做（源码返回成功）");
+			return true;
 		}
-
-		run.State.DataCenter.Clear();
 		string mulu = run.State.Mulu;
 		string mingchen = run.State.Mingchen;
 		int dir = run.State.Dir;
@@ -2911,8 +2838,10 @@ internal static class XyFanStepExec
 
 		if (got.Count != qishu)
 		{
-			run.Gaps.Add(Desc(step) + "：多期计算只成功 " + got.Count + " 期（需要 " + qishu + " 期），没有送数据中心");
-			return false;
+			// 源码 3328-3329：`if(nQishu == nQishuPanduan)` 不成立就只是不送数据中心，
+			// nRet 仍是 1（成功、数据中心为空）——不是方案出错。
+			run.Notes.Add(Desc(step) + "：多期计算只成功 " + got.Count + " 期（需要 " + qishu + " 期），没有送数据中心（源码返回成功）");
+			return true;
 		}
 		for (int i = 0; i < got.Count; i++) run.State.DataCenter.Add(got[i]);
 		return true;
@@ -3357,6 +3286,9 @@ internal static class XyFanStepExec
 					if (okPick && step.DataSpace > 0)
 					{
 						int pcls = ClassOf(run, step, Settings(run, step));
+						// 结果类以「公式挑选」自己算出来的为准（源码 54604→42874：类写在 XIAZHU.m_nfield[54]），
+						// 步骤设置里的属性只是它的输入条件之一。
+						if (XyW2Pick.LastResultClass >= 0) pcls = XyW2Pick.LastResultClass;
 						string ptext = run.State.Get(OutBox(2));
 						XyZhu pz = ZhuFromTongji(ptext, pcls, Year(run));
 						if (pz != null && pz.F[XyZhu.FieldType] >= 0)
@@ -4030,7 +3962,12 @@ internal static class XyFanStepExec
 				string text = "";
 				try
 				{
-					if (File.Exists(p)) text = File.ReadAllText(p);
+					// 源码 MakeXyLoadTextToRichedit 23185-23192（动作 16/29 → 41511/41538）是
+					// `CFile::modeRead` 把**原始字节**并进文本框临时文件（MemFileHebingFunXy），
+					// 后续按 ANSI(GBK) 解析。这里原来用 File.ReadAllText（默认 UTF-8），
+					// GBK 的公式库整份变成乱码 → 公式挑选「跳过 1000 行 / 输入框里没有可解析的公式」
+					// （公式挑选2.fan 实测：六轮全废、整期失败）。
+					if (File.Exists(p)) text = ReadTextSmart(p);
 				}
 				catch (Exception ex)
 				{

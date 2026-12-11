@@ -1624,7 +1624,7 @@ public class Xy6FenzuTiqu : IXyFunc
 		// 写错了就报错停手 —— 以前这里一律按逍遥算，结果错了却看不出来。
 		Xy6Args args = Xy6Args.Parse(ctx);
 		if (args.Error.Length > 0)
-			return "分组提取：参数错误 —— " + args.Error + "\r\n没有计算（避免按错的口径悄悄出结果）。";
+			return XyFuncStatus.Fail("分组提取：参数错误 —— " + args.Error + "\r\n没有计算（避免按错的口径悄悄出结果）。");
 		if (args.HasMode) mode = args.Mode;
 
 		bool fenpei, showRoot, showTiqu, showResult;
@@ -1781,7 +1781,7 @@ public class Xy6MuluFenzuTiqu : IXyFunc
 	{
 		Xy6Args args = Xy6Args.Parse(ctx);
 		if (args.Error.Length > 0)
-			return "目录分组提取：参数错误 —— " + args.Error + "\r\n没有计算（避免按错的口径悄悄出结果）。";
+			return XyFuncStatus.Fail("目录分组提取：参数错误 —— " + args.Error + "\r\n没有计算（避免按错的口径悄悄出结果）。");
 		int mode = args.HasMode ? args.Mode : declaredMode;
 
 		bool fenpei, showRoot, showTiqu, showResult;
@@ -1806,10 +1806,10 @@ public class Xy6MuluFenzuTiqu : IXyFunc
 			dir = Xy6Args.ResolveDir(args.Dir);
 			dirFrom = "方案给的 目录=" + args.Dir;
 			if (dir.Length == 0)
-				return "目录分组提取：参数错误 —— 目录= 的写法解析不出路径（原文「" + args.Dir + "」），没有计算。";
+				return XyFuncStatus.Fail("目录分组提取：参数错误 —— 目录= 的写法解析不出路径（原文「" + args.Dir + "」），没有计算。");
 			if (!Directory.Exists(dir))
-				return "目录分组提取：目录不存在[" + dir + "]（来自方案的 目录=" + args.Dir + "），没有计算"
-					+ "（不会退回默认的「文件分组」目录，否则会安静地算错）。";
+				return XyFuncStatus.Fail("目录分组提取：目录不存在[" + dir + "]（来自方案的 目录=" + args.Dir + "），没有计算"
+					+ "（不会退回默认的「文件分组」目录，否则会安静地算错）。");
 		}
 		else
 		{
@@ -1830,7 +1830,7 @@ public class Xy6MuluFenzuTiqu : IXyFunc
 		}
 		catch (Exception ex)
 		{
-			return "目录分组提取：读目录[" + dir + "]失败 —— " + ex.Message;
+			return XyFuncStatus.Fail("目录分组提取：读目录[" + dir + "]失败 —— " + ex.Message);
 		}
 
 		Xy6FenzuEngine eng = new Xy6FenzuEngine();
