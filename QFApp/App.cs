@@ -14,6 +14,9 @@ public class App : Application
 		try { Services.StarKeeper.Start(); } catch { }
 		// 抓取定时器：开奖时间（新澳 21:36）之后自动补一次；常驻也靠它，5 分钟检查一次（失败静默）
 		try { Services.ScrapeScheduler.StartWatch(); } catch { }
+		// AI 配置 OTA：启动时后台拉一次 ai.json（12 秒超时），有新版本就原子替换 XY\AI配置.json；
+		// 失败静默、保留旧配置、只写 XY\AI配置.log —— 不阻塞启动、不弹窗。
+		try { Services.AiConfig.StartBackgroundPull(); } catch { }
 		// 闪退留证据：全局异常写进 XY\崩溃日志.txt（手机端崩了也能看到原因）
 		try
 		{

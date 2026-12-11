@@ -56,10 +56,32 @@ public static class PlanMoreFuncs
 	/// <summary>方案结果块的标记前缀（BaseData.cpp:40971 / 44439 / 54088 同一串）。</summary>
 	public const string MarkPrefix = "---------------[FALS";
 
-	/// <summary>%sXy\方案连算（源码里没有独立常量，61058/61069 直接拼的）。</summary>
+	/// <summary>
+	/// 落盘根目录（空 = 沿用 <c>XyDirs.Root</c>，手机端/逍遥同目录行为不变）。
+	///
+	/// 桌面版（XBXY）默认**只读逍遥**，所以读还走 <c>XyDirs.Root</c>（逍遥的 方案结果），
+	/// 而写全部落到这个覆盖根（<c>&lt;exe&gt;\输出\</c>），除非用户显式 --write。
+	/// 读、写根拆开后，源码那套「读写同一个 方案结果 目录」的语义在本程序里仍然成立，
+	/// 只是写不会碰逍遥目录。
+	/// </summary>
+	public static string OutRoot;
+
+	/// <summary>输出根：OutRoot 优先，否则 XyDirs.Root。</summary>
+	public static string ResultRoot
+	{
+		get { return string.IsNullOrEmpty(OutRoot) ? XyDirs.Root : OutRoot; }
+	}
+
+	/// <summary>写盘用的 方案结果 目录（读仍用 XyDirs.ResultDir / XyFanResult 那一套）。</summary>
+	public static string ResultOutDir
+	{
+		get { return Path.Combine(ResultRoot, "方案结果"); }
+	}
+
+	/// <summary>%sXy\方案连算（源码里没有独立常量，61058/61069 直接拼的）。写盘用 ResultRoot。</summary>
 	public static string LianshuanDir
 	{
-		get { return Path.Combine(XyDirs.Root, "方案连算"); }
+		get { return Path.Combine(ResultRoot, "方案连算"); }
 	}
 
 	// ---------------------------------------------------------------- 目录/名称
@@ -113,10 +135,75 @@ public static class PlanMoreFuncs
 
 	// ---------------------------------------------------------------- 块读写
 
-	/// <summary>读「位置 → 该期文本」（用引擎里同一份解析，避免两套口径）。</summary>
+	/// <summary>
+	/// 写盘编码（默认 UTF-8 无 BOM，和手机端一致）。
+	/// 逍遥的 方案结果/方案连算 是 GBK；桌面版 --write 写回逍遥时切成 GBK，
+	/// 否则逍遥自己读会是乱码。
+	/// </summary>
+	public static Encoding WriteEncoding = new UTF8Encoding(false);
+
+	/// <summary>
+	/// 读结果文本：先按严格 UTF-8 解，失败再按 GBK（逍遥原版编码）解。
+	/// 两种编码的结果文件混在一个目录里也能读，不会出现「锟斤拷」。
+	/// </summary>
+	public static string ReadTextFile(string path)
+	{
+		if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+		byte[] raw;
+		try
+		{
+			raw = File.ReadAllBytes(path);
+		}
+		catch (Exception)
+		{
+			return null;
+		}
+		if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
+			return Encoding.UTF8.GetString(raw, 3, raw.Length - 3);
+		try
+		{
+			return new UTF8Encoding(false, true).GetString(raw);
+		}
+		catch (Exception)
+		{
+			try
+			{
+				Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+				return Encoding.GetEncoding(936).GetString(raw);
+			}
+			catch (Exception)
+			{
+				return Encoding.UTF8.GetString(raw);
+			}
+		}
+	}
+
+	/// <summary>读「位置 → 该期文本」（引擎同一份块格式，编码自动识别 UTF-8 / GBK）。</summary>
 	public static List<KeyValuePair<int, string>> ReadBlocks(string path)
 	{
-		return XyFanResult.ReadBlocks(path);
+		List<KeyValuePair<int, string>> list = new List<KeyValuePair<int, string>>();
+		string text = ReadTextFile(path);
+		if (string.IsNullOrEmpty(text)) return list;
+		int curPos = -1;
+		StringBuilder cur = new StringBuilder();
+		string[] lines = text.Replace("\r", "").Split('\n');
+		for (int li = 0; li < lines.Length; li++)
+		{
+			string raw = lines[li];
+			int mark = raw.IndexOf("[FALS", StringComparison.Ordinal);
+			if (mark >= 0)
+			{
+				if (curPos >= 0) list.Add(new KeyValuePair<int, string>(curPos, cur.ToString()));
+				cur.Length = 0;
+				curPos = 0;
+				for (int i = mark + 5; i < raw.Length && raw[i] >= '0' && raw[i] <= '9'; i++)
+					curPos = curPos * 10 + (raw[i] - '0');
+				continue;
+			}
+			if (curPos >= 0) cur.Append(raw).Append('\n');
+		}
+		if (curPos >= 0) list.Add(new KeyValuePair<int, string>(curPos, cur.ToString()));
+		return list;
 	}
 
 	/// <summary>按位置升序整文件重写（BaocunFanganResult 40963 的写盘格式）。</summary>
@@ -135,7 +222,7 @@ public static class PlanMoreFuncs
 			sb.Append(t);
 			if (!t.EndsWith("\n", StringComparison.Ordinal)) sb.Append("\r\n");
 		}
-		File.WriteAllText(path, sb.ToString());
+		File.WriteAllText(path, sb.ToString(), WriteEncoding);
 	}
 
 	// ---------------------------------------------------------------- idx7 合并方案结果
@@ -150,8 +237,10 @@ public static class PlanMoreFuncs
 	/// 再用 BaocunFanganResult 追加进 <c>XY\方案结果\&lt;相对名&gt;.txt</c>（54126/54162）。
 	/// 结果文本：<c>收集了%d个方案</c>(54113) → <c>找到了%d个文件,添加了%d组方案结果</c>(54203)。
 	///
-	/// 推测部分：源码读的是「所选目录\&lt;相对名&gt;.txt」，本版结果文件另外还可能在
-	/// 所选目录的 方案结果/ 或 方案组/ 下，所以这两层也当候选（优先直接命中）。
+	/// 本版实现：先把所选目录（含 方案结果/ 方案组/ 两层）里的结果 txt 做成
+	/// 「相对名 → 文件」表，再和方案目录里的方案求交集。和源码逐方案找文件的判定等价，
+	/// 但方案组有 5 万多个 .fan 时不用做十几万次 File.Exists。
+	/// 写盘走 <see cref="ResultOutDir"/>（桌面版 = &lt;exe&gt;\输出\方案结果）。
 	/// </summary>
 	public static PlanOpResult MergeResults(string planDir, string sourceDir, int posFrom, int posTo)
 	{
@@ -162,10 +251,11 @@ public static class PlanMoreFuncs
 			return PlanOpResult.Fail(r.Title, "合并来源目录不存在（先选一个目录）");
 
 		List<string> fans = ListFans(planDir);
+		Dictionary<string, string> srcMap = BuildSourceMap(sourceDir);
 		StringBuilder sb = new StringBuilder();
 		sb.Append("合并方案结果（MakeHebingFaResult 54077）\n");
 		sb.Append("方案目录：").Append(planDir).Append('\n');
-		sb.Append("合并来源：").Append(sourceDir).Append('\n');
+		sb.Append("合并来源：").Append(sourceDir).Append("（结果文件 ").Append(srcMap.Count).Append(" 个）\n");
 		sb.Append("期次范围：").Append(posFrom).Append(" ~ ").Append(posTo).Append("（FALS 位置）\n");
 		sb.Append("收集了").Append(fans.Count).Append("个方案.\n\n");
 
@@ -173,8 +263,8 @@ public static class PlanMoreFuncs
 		foreach (string fan in fans)
 		{
 			string rel = RelName(fan);
-			string src = FindSourceResult(sourceDir, rel);
-			if (src.Length == 0)
+			string src;
+			if (!srcMap.TryGetValue(rel.Replace('/', '\\'), out src))
 			{
 				missFiles++;
 				continue;
@@ -184,8 +274,8 @@ public static class PlanMoreFuncs
 			for (int i = 0; i < blocks.Count; i++)
 			{
 				if (blocks[i].Key < posFrom || blocks[i].Key > posTo) continue;
-				// Save(pos) 写的块号是 OfBase(pos) = pos+1，所以「按块号 K 写」要传 K-1
-				XyFanResult.Save(fan, blocks[i].Key - 1, blocks[i].Value);
+				// 块号就是 FALS 位置（BaocunFanganResult 40963 写的同一口径），按它写回
+				SaveBlock(ResultOutDir, rel, blocks[i].Key, blocks[i].Value);
 				kept++;
 			}
 			if (kept > 0)
@@ -205,32 +295,123 @@ public static class PlanMoreFuncs
 		sb.Append('\n').Append(line);
 		if (missFiles > 0) sb.Append("（另有 ").Append(missFiles).Append(" 个方案在来源目录里没有对应结果）");
 		sb.Append('\n');
-		sb.Append("落盘：").Append(XyDirs.ResultDir).Append("\\<方案相对名>.txt\n");
+		sb.Append("落盘：").Append(ResultOutDir).Append("\\<方案相对名>.txt\n");
 
 		r.Ok = totalBlocks > 0;
 		r.Summary = line;
 		r.Text = sb.ToString();
-		r.Path = XyDirs.ResultDir;
+		r.Path = ResultOutDir;
 		return r;
 	}
 
-	/// <summary>在来源目录里找某方案的结果文件（三种候选，见 MergeResults 的「推测」注释）。</summary>
-	private static string FindSourceResult(string sourceDir, string rel)
+	/// <summary>所选目录里的结果 txt 表：相对名（小写、反斜杠）→ 文件；按 根/方案结果/方案组 三层找。</summary>
+	private static Dictionary<string, string> BuildSourceMap(string sourceDir)
 	{
+		Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		string[] subs = { "", "方案结果", "方案组" };
 		foreach (string sub in subs)
 		{
 			string b = string.IsNullOrEmpty(sub) ? sourceDir : Path.Combine(sourceDir, sub);
-			string p = Path.Combine(b, rel + ".txt");
+			if (!Directory.Exists(b)) continue;
+			List<string> txts = new List<string>();
 			try
 			{
+				txts.AddRange(Directory.GetFiles(b, "*.txt", SearchOption.AllDirectories));
+			}
+			catch (Exception)
+			{
+				continue;
+			}
+			string prefix = b.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+			foreach (string txt in txts)
+			{
+				if (txt.Length <= prefix.Length - 1) continue;
+				string rel;
+				if (txt.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) rel = txt.Substring(prefix.Length);
+				else rel = Path.GetFileName(txt);
+				rel = rel.Replace('/', '\\').ToLowerInvariant();
+				if (rel.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) rel = rel.Substring(0, rel.Length - 4);
+				if (rel.Length == 0 || map.ContainsKey(rel)) continue;
+				map[rel] = txt;
+			}
+		}
+		return map;
+	}
+
+	/// <summary>按块写回一个结果文件（= BaocunFanganResult 的「同期覆盖 + 按位置排序」）。</summary>
+	private static void SaveBlock(string resultDir, string rel, int key, string value)
+	{
+		if (string.IsNullOrEmpty(rel)) return;
+		string path = Path.Combine(resultDir, rel + ".txt");
+		List<KeyValuePair<int, string>> blocks = ReadBlocks(path);
+		for (int i = blocks.Count - 1; i >= 0; i--)
+		{
+			if (blocks[i].Key == key) blocks.RemoveAt(i);
+		}
+		blocks.Add(new KeyValuePair<int, string>(key, value ?? ""));
+		WriteBlocks(path, blocks);
+	}
+
+	/// <summary>
+	/// 某方案的结果文件：**优先本程序输出根**（桌面版 &lt;exe&gt;\输出\方案结果），
+	/// 没有再退回逍遥那套 XyFanResult.FileOf。手机端两个根是同一个，行为不变。
+	/// 这样「合并方案结果」刚写进 输出\ 的块，紧接着的「同位 / 提取」就能读到。
+	/// </summary>
+	private static string ResultFileOf(string fan)
+	{
+		string rel = RelName(fan);
+		if (!string.IsNullOrEmpty(rel))
+		{
+			try
+			{
+				string p = Path.Combine(ResultOutDir, rel + ".txt");
 				if (File.Exists(p)) return p;
 			}
 			catch (Exception)
 			{
 			}
 		}
-		return "";
+		return XyFanResult.FileOf(fan);
+	}
+
+	/// <summary>
+	/// HuodeFaJieguoQianqiData 44607 的等价物，只是文件路径走 <see cref="ResultFileOf"/>：
+	/// 取 [posEnd-qishu, posEnd] 共 qishu+1 期的结果，只有各期公式类一致才返回 true。
+	/// </summary>
+	private static bool LoadPeriods(string fan, int posEnd, int qishu, int year,
+		out List<XyZhu> periods, out List<int> poses, out int commonCls)
+	{
+		periods = new List<XyZhu>();
+		poses = new List<int>();
+		commonCls = -1;
+		int basePos = posEnd - qishu;
+		if (qishu < 0 || basePos < 1) return false;
+
+		List<KeyValuePair<int, string>> blocks = ReadBlocks(ResultFileOf(fan));
+		for (int i = 0; i <= qishu; i++)
+		{
+			periods.Add(XyFanText.Empty());
+			poses.Add(basePos + i);
+		}
+		for (int i = 0; i < blocks.Count; i++)
+		{
+			// 文件里的 FALS = 目标期位置；换算回「基准行」才是 Rows 的下标（XyFal）
+			int pos = XyFal.BaseOf(blocks[i].Key);
+			if (pos < basePos || pos > posEnd) continue;
+			XyZhu z = XyFanText.Parse(blocks[i].Value, -1, year);
+			if (z.F[XyZhu.FieldType] < 0) continue;
+			periods[pos - basePos] = z;
+			poses[pos - basePos] = pos;
+		}
+
+		int cls = (int)periods[0].F[XyZhu.FieldType];
+		if (!XyFanText.ValidClass(cls)) return false;
+		for (int i = 1; i <= qishu; i++)
+		{
+			if ((int)periods[i].F[XyZhu.FieldType] != cls) return false;
+		}
+		commonCls = cls;
+		return true;
 	}
 
 	// ---------------------------------------------------------------- idx1 删除方案部分结果
@@ -256,7 +437,7 @@ public static class PlanMoreFuncs
 		  .Append(" 期 → 删除 [FALS").Append(Math.Max(0, threshold).ToString("0000")).Append("] 及更早的块\n\n");
 
 		int files = 0, blocks = 0;
-		string[] dirs = { XyDirs.ResultDir, LianshuanDir };
+		string[] dirs = { ResultOutDir, LianshuanDir };
 		foreach (string dir in dirs)
 		{
 			sb.Append(dir).Append("：");
@@ -304,7 +485,7 @@ public static class PlanMoreFuncs
 		if (!r.Ok) r.Summary = "没有可删的记录（两个目录里都没有更早的块）";
 		else r.Summary = line;
 		r.Text = sb.ToString();
-		r.Path = XyDirs.ResultDir;
+		r.Path = ResultOutDir;
 		return r;
 	}
 
@@ -342,7 +523,7 @@ public static class PlanMoreFuncs
 		string blockFile = Path.Combine(LianshuanDir, (string.IsNullOrEmpty(dirRel) ? "方案组" : dirRel) + ".txt");
 		try
 		{
-			File.WriteAllText(textFile, fullText);
+			File.WriteAllText(textFile, fullText, WriteEncoding);
 		}
 		catch (Exception ex)
 		{
@@ -424,8 +605,15 @@ public static class PlanMoreFuncs
 		PlanOpResult r = new PlanOpResult { Title = "连算结果" };
 		StringBuilder sb = new StringBuilder();
 		sb.Append("连算结果（XiaoYaoDlg.cpp:296-317）\n");
-		string resultDir = Path.Combine(XyDirs.ResultDir, string.IsNullOrEmpty(dirRel) ? "" : dirRel);
+		string sub = string.IsNullOrEmpty(dirRel) ? "" : dirRel;
+		string resultDir = Path.Combine(ResultOutDir, sub);
+		string readDir = Path.Combine(XyDirs.ResultDir, sub);
 		sb.Append("\n[1] 方案结果目录：").Append(resultDir).Append('\n');
+		if (!Directory.Exists(resultDir) && Directory.Exists(readDir))
+		{
+			resultDir = readDir;
+			sb.Append("     （本程序输出里还没有，改看逍遥的：").Append(readDir).Append("）\n");
+		}
 		if (Directory.Exists(resultDir))
 		{
 			List<string> files = new List<string>(Directory.GetFiles(resultDir, "*.txt", SearchOption.AllDirectories));
@@ -454,7 +642,7 @@ public static class PlanMoreFuncs
 		string head = "";
 		try
 		{
-			if (File.Exists(blockFile)) head = FirstLine(File.ReadAllText(blockFile));
+			if (File.Exists(blockFile)) head = FirstLine(ReadTextFile(blockFile));
 		}
 		catch (Exception)
 		{
@@ -477,7 +665,7 @@ public static class PlanMoreFuncs
 		}
 		try
 		{
-			string[] lines = File.ReadAllText(path).Replace("\r", "").Split('\n');
+			string[] lines = (ReadTextFile(path) ?? "").Replace("\r", "").Split('\n');
 			if (n < 1) n = 5;
 			sb.Append("共 ").Append(lines.Length).Append(" 行，前 ").Append(n).Append(" 行：\n");
 			for (int i = 0; i < lines.Length && i < n; i++) sb.Append("  ").Append(lines[i]).Append('\n');
@@ -568,7 +756,7 @@ public static class PlanMoreFuncs
 			bool ok;
 			try
 			{
-				ok = XyFanResult.LoadPeriods(fan, baseRow, qishu, year, out periods, out poses, out cls);
+				ok = LoadPeriods(fan, baseRow, qishu, year, out periods, out poses, out cls);
 			}
 			catch (Exception)
 			{
@@ -618,7 +806,7 @@ public static class PlanMoreFuncs
 		try
 		{
 			Directory.CreateDirectory(LianshuanDir);
-			File.WriteAllText(file, sb.ToString());
+			File.WriteAllText(file, sb.ToString(), WriteEncoding);
 		}
 		catch (Exception ex)
 		{
@@ -678,7 +866,7 @@ public static class PlanMoreFuncs
 			bool ok;
 			try
 			{
-				ok = XyFanResult.LoadPeriods(fan, baseRow, 0, year, out periods, out poses, out cls);
+				ok = LoadPeriods(fan, baseRow, 0, year, out periods, out poses, out cls);
 			}
 			catch (Exception)
 			{
@@ -730,7 +918,7 @@ public static class PlanMoreFuncs
 		try
 		{
 			Directory.CreateDirectory(LianshuanDir);
-			File.WriteAllText(file, sb.ToString());
+			File.WriteAllText(file, sb.ToString(), WriteEncoding);
 		}
 		catch (Exception ex)
 		{

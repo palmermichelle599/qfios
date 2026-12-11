@@ -135,7 +135,7 @@ public class LocalCalcPage : ContentPage
 			UpdateHint();
 			if (_result.Text == null)
 			{
-				_result.Text = "选择一期，点“开始计算”。";
+				_result.Text = "请选择一期";
 			}
 		}
 		catch (Exception ex)

@@ -236,13 +236,13 @@ public class PickCodePage : ContentPage
 		// 可点区域只圈「摘要 + 详情」这一块，头行的编辑/改期号/删除按钮不在里面，
 		// 免得点按钮时连卡片的展开一起触发。
 		VerticalStackLayout detail = new VerticalStackLayout { Spacing = 5, IsVisible = false };
-		Label fold = new Label { Text = "点这里看号码 / 生肖 ▾", FontSize = 11, TextColor = Theme.PrimaryDark };
+		Label fold = new Label { Text = "号码 / 生肖 ▾", FontSize = 11, TextColor = Theme.PrimaryDark };
 		bool filled = false;
 		Action toggle = delegate
 		{
 			if (!filled) { FillDetail(detail, e); filled = true; }
 			detail.IsVisible = !detail.IsVisible;
-			fold.Text = detail.IsVisible ? "收起 ▴" : "点这里看号码 / 生肖 ▾";
+			fold.Text = detail.IsVisible ? "收起 ▴" : "号码 / 生肖 ▾";
 		};
 
 		VerticalStackLayout body = new VerticalStackLayout { Spacing = 5 };

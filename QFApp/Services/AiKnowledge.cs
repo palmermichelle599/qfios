@@ -21,12 +21,15 @@ namespace QFApp.Services;
 ///   ContextJson() 每次请求附带的 App 实时上下文（页面/方案/期次/最近结果/最新开奖/nq）。
 ///   ParseRun()/ExecuteAsync()  解析回复里的 &lt;&lt;RUN&gt;&gt;{…}&lt;&lt;/RUN&gt;&gt; 并在本机执行，结果回传给模型。
 ///
+/// OTA（见 <see cref="AiConfig"/>）：系统提示词、抓取提示词、关键词表、op 白名单
+/// 四处都「配置有则用配置、无则用内置默认」，换提示词不用重新打包。
+///
 /// 只读现有对象：DrawStore / DrawRepo / XyFuncRegistry（窗口1 查询）/ FormulaOutput，
 /// 不新写任何算法。
 /// </summary>
 public static class AiKnowledge
 {
-	/// <summary>系统提示词上限（字）。超过就不许上线：宁短不长的目的就是让模型真的读得进去。</summary>
+	/// <summary>内置系统提示词上限（字）。超过就不许上线：宁短不长的目的就是让模型真的读得进去。</summary>
 	public const int MaxPromptChars = 1200;
 
 	// ------------------------------------------------------------------ 系统提示词
@@ -57,14 +60,90 @@ public static class AiKnowledge
 	private const string RulePart =
 		"【回答要求】先判断问哪个窗口/哪一步，不确定反问一句；给“哪个窗口、点哪个控件、填什么”；结论先说，不编数字。";
 
-	/// <summary>完整系统提示词（领域 + nq + 指令协议 + 回答要求）。</summary>
-	public static string Prompt()
+	/// <summary>内置系统提示词（领域 + nq + 指令协议 + 回答要求）：远端/本地配置都没有时用它兜底。</summary>
+	public static string BuiltinPrompt()
 	{
 		return DomainPart + NqPart + RunPart + RulePart;
 	}
 
+	/// <summary>
+	/// 完整系统提示词：<c>XY\AI配置.json</c> 的 systemPrompt 有就用它，
+	/// 没有（或那份配置非法）就用内置 <see cref="BuiltinPrompt"/>。
+	/// 配置是启动/「⟳ 更新 AI 配置」时下载的，换版本不用重新打包。
+	/// </summary>
+	public static string Prompt()
+	{
+		return AiConfig.SystemPromptOr(BuiltinPrompt());
+	}
+
 	/// <summary>提示词字数（自检/台架用；中文按字符数）。</summary>
 	public static int PromptLength { get { return Prompt().Length; } }
+
+	// ------------------------------------------------------------------ 抓取提示词（AI 抓数据）
+
+	/// <summary>内置抓取提示词：让模型「只输出一个 JSON 规则」的那两行。</summary>
+	public const string BuiltinGrabPrompt =
+		"【任务】按下面这个网页的内容，给出一条能抓到「用户要抓的东西」的规则。\n" +
+		"只输出一个 JSON 对象，不要解释，不要 markdown。\n";
+
+	/// <summary>抓取提示词：配置有 grabPrompt 就用它，没有就用内置那份。</summary>
+	public static string GrabPrompt()
+	{
+		return AiConfig.GrabPromptOr(BuiltinGrabPrompt);
+	}
+
+	// ------------------------------------------------------------------ 关键词表 / op 白名单
+
+	/// <summary>内置关键词表：本领域里最常被问到的词（配置改用远端那份）。</summary>
+	private static readonly string[] BuiltinKeywords = { "数据中心", "定位", "同位", "公式", "期次", "抓取", "nq" };
+
+	/// <summary>内置 op 白名单：本机 &lt;&lt;RUN&gt;&gt; 只认这两个。</summary>
+	private static readonly string[] BuiltinOps = { "latest", "query" };
+
+	/// <summary>关键词表（配置有就用配置的，没有就用内置默认）。</summary>
+	public static List<string> Keywords()
+	{
+		return AiConfig.KeywordsOr(BuiltinKeywords);
+	}
+
+	/// <summary>op 白名单（配置有就用配置的，没有就用内置默认）——统一小写，配置里写 QUERY 也认。</summary>
+	public static List<string> Ops()
+	{
+		List<string> src = AiConfig.OpsOr(BuiltinOps);
+		List<string> list = new List<string>(src.Count);
+		foreach (string s in src)
+		{
+			string t = (s ?? "").Trim().ToLowerInvariant();
+			if (t.Length > 0) list.Add(t);
+		}
+		return list;
+	}
+
+	/// <summary>这个 op 在不在白名单里。</summary>
+	public static bool OpAllowed(string op)
+	{
+		string o = (op ?? "").Trim().ToLowerInvariant();
+		if (o.Length == 0) return false;
+		foreach (string k in Ops())
+		{
+			if (string.Equals(k, o, StringComparison.Ordinal)) return true;
+		}
+		return false;
+	}
+
+	/// <summary>问题里命中了哪些关键词（命中为空表示不像本领域的问题）。</summary>
+	public static List<string> KeywordHit(string text)
+	{
+		List<string> hit = new List<string>();
+		if (string.IsNullOrEmpty(text)) return hit;
+		string q = text.Trim().ToLowerInvariant();
+		foreach (string k in Keywords())
+		{
+			if (string.IsNullOrEmpty(k)) continue;
+			if (q.IndexOf(k.ToLowerInvariant(), StringComparison.Ordinal) >= 0) hit.Add(k);
+		}
+		return hit;
+	}
 
 	// ------------------------------------------------------------------ 当前上下文
 
@@ -199,15 +278,21 @@ public static class AiKnowledge
 		return Regex.Replace(s, "\\n{3,}", "\n\n").Trim();
 	}
 
-	/// <summary>执行一条本机指令。op：query（窗口1 查询）/ latest（最新开奖）。</summary>
+	/// <summary>
+	/// 执行一条本机指令。op 白名单来自 <see cref="Ops"/>（配置可改）；
+	/// 白名单里但本机没实现的 op 会说「未实现」，白名单外的直接拒绝。
+	/// </summary>
 	public static async Task<string> ExecuteAsync(RunCmd cmd)
 	{
 		if (cmd == null) return "空指令";
 		try
 		{
-			if (cmd.Op == "latest") return await LatestAsync();
-			if (cmd.Op == "query") return await QueryAsync(cmd.Args);
-			return "不支持的 op：" + cmd.Op + "（只支持 latest / query）";
+			string op = (cmd.Op ?? "").Trim().ToLowerInvariant();
+			if (!OpAllowed(op))
+				return "不支持的 op：" + cmd.Op + "（当前白名单：" + string.Join(" / ", Ops().ToArray()) + "）";
+			if (op == "latest") return await LatestAsync();
+			if (op == "query") return await QueryAsync(cmd.Args);
+			return "op=" + op + " 在白名单里，但本机还没有实现（只实现了 latest / query）。";
 		}
 		catch (Exception ex)
 		{

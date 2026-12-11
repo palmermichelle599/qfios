@@ -399,7 +399,7 @@ public class ScrapeSourcePage : ContentPage
 				.ToList();
 			if (infos.Count == 0)
 			{
-				_list.Children.Add(new Label { Text = "还没有抓取源，点右上角「＋ 新增源」。", FontSize = 11, TextColor = SubColor });
+				_list.Children.Add(new Label { Text = "还没有抓取源", FontSize = 11, TextColor = SubColor });
 				return;
 			}
 			string lastKind = null;

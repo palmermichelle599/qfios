@@ -13,18 +13,10 @@ namespace QFApp.Pages;
 ///   · OnAppearing 把系统 pop 手势 Enabled=false（右滑不可能弹回主页），OnDisappearing 恢复；
 ///   · 自己挂 UIScreenEdgePanGestureRecognizer(Left)：右滑一次 = 一次 PopAsync（PlanRunPage → PlanPage）；
 ///   · 顶部最左「‹ 返回」（44×44，画在 PlanPage 固定页头第 0 列）同样一次 PopAsync。
-/// 页面底部显示「栈: …」类型名序列，Debug 日志里也有 [NAV] 行。
+/// 导航栈只在 Debug 日志里打 [NAV] 行，界面上不再显示调试小字。
 /// </summary>
 public class PlanRunPage : PlanPage
 {
-	private readonly Label _navStackLabel = new Label
-	{
-		FontSize = 10,
-		TextColor = Color.FromArgb("#8A97A5"),
-		LineBreakMode = LineBreakMode.WordWrap,
-		Margin = new Thickness(12, 2, 12, 6)
-	};
-
 #if IOS
 	private UIKit.UIScreenEdgePanGestureRecognizer _edge;
 #endif
@@ -33,26 +25,6 @@ public class PlanRunPage : PlanPage
 	{
 		Title = "方案运算 窗口7";
 		EnterRunMode(path);
-
-		// 把「导航栈」小字贴在页面最底部（不影响操作区）
-		try
-		{
-			View old = Content;
-			Grid host = new Grid
-			{
-				RowDefinitions =
-				{
-					new RowDefinition { Height = GridLength.Star },
-					new RowDefinition { Height = GridLength.Auto }
-				}
-			};
-			host.Add(old, 0, 0);
-			host.Add(_navStackLabel, 0, 1);
-			Content = host;
-		}
-		catch
-		{
-		}
 	}
 
 	protected override void OnAppearing()
@@ -95,7 +67,6 @@ public class PlanRunPage : PlanPage
 		try
 		{
 			string text = "栈: " + NavStackText();
-			_navStackLabel.Text = text;
 			System.Diagnostics.Debug.WriteLine("[NAV] " + text);
 		}
 		catch

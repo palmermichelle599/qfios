@@ -202,6 +202,19 @@ public class AiPage : ContentPage
 		// 顶部小工具条（页面最上面）：把「XY\崩溃日志.txt」直接分享出去，或者一键清空。
 		// 闪退后用户第一件事就是找它，所以放在标题上方、右对齐。
 		HorizontalStackLayout toolRow = new HorizontalStackLayout { Spacing = 6, HorizontalOptions = LayoutOptions.End };
+		// OTA：不重新打包也能换提示词/知识/规则 —— 点一下立刻拉一次远端 ai.json
+		Button refreshCfg = new Button
+		{
+			Text = "⟳ 更新 AI 配置",
+			FontSize = 10,
+			HeightRequest = 24,
+			Padding = new Thickness(8, 0),
+			CornerRadius = 7,
+			BackgroundColor = Color.FromArgb("#E8F0FF"),
+			TextColor = Color.FromArgb("#2F6BFF")
+		};
+		refreshCfg.Clicked += delegate { RunSafe(RefreshAiConfigAsync, "更新 AI 配置"); };
+		toolRow.Children.Add(refreshCfg);
 		Button exportLog = new Button
 		{
 			Text = "📤 导出崩溃日志",
@@ -1374,6 +1387,17 @@ public class AiPage : ContentPage
 			if (docCtx.Length > 0)
 			{
 				AddBubble("assistant", "📚 从你的资料里找到这些相关内容（未联网）：\n\n" + docCtx);
+				return;
+			}
+			// 关键词表来自 XY\AI配置.json（OTA 可更新），用来判断「这问题是不是本领域的」：
+			// 命中就给一句更具体的引导，不命中才用原来的通用提示。
+			List<string> hit = AiKnowledge.KeywordHit(text);
+			if (hit.Count > 0)
+			{
+				AddBubble("assistant", "这是本领域的问题（命中关键词：" + string.Join("、", hit.ToArray())
+					+ "），但本机知识库没有现成答案（当前 AI 配置 v" + AiConfig.CurrentVersion + "）。\n"
+					+ "· 填 API Key 后联网问更准；\n"
+					+ "· 提示词/抓取规则更新过的话，点右上角「⟳ 更新 AI 配置」再试。");
 				return;
 			}
 			AddBubble("assistant", "这个问题本地知识库没有覆盖。可以：\n" +
@@ -2608,6 +2632,31 @@ public class AiPage : ContentPage
 			try { return System.IO.Path.Combine(Services.XyDirs.Root, "崩溃日志.txt"); }
 			catch { return ""; }
 		}
+	}
+
+	/// <summary>
+	/// 「⟳ 更新 AI 配置」：立刻拉一次远端 ai.json（12 秒超时），
+	/// 提示只有三种 —— 已更新到 vN / 已是最新 / 失败（失败时旧配置原样保留）。
+	/// 拉取/校验/写盘/记日志全在 <see cref="AiConfig.UpdateAsync"/> 里，这里只负责点一下和提示。
+	/// </summary>
+	private async Task RefreshAiConfigAsync()
+	{
+		AiConfig.UpdateResult r;
+		try
+		{
+			r = await AiConfig.UpdateAsync("手动");
+		}
+		catch (Exception ex)
+		{
+			LogSoft(ex, "更新 AI 配置");
+			r = new AiConfig.UpdateResult
+			{
+				Status = AiConfig.UpdateStatus.Failed,
+				Message = "失败：" + ex.Message
+			};
+		}
+		try { App.LogNote("AI 配置：" + r.Message); } catch { }
+		await DisplayAlert("AI 配置", r.Message, "好");
 	}
 
 	/// <summary>把崩溃日志用系统分享发出去（用户可以直接发给开发者），失败就说清楚去「文件」App 找。</summary>

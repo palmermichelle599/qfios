@@ -20,6 +20,82 @@ public sealed class AiGrabEntry
 	/// <summary>该期取值的显示行，例如「345 → 虎,兔,马」。</summary>
 	public string Line { get; set; } = "";
 	public List<string> Values { get; } = new List<string>();
+	/// <summary>该期每个值出现了几次（Values 已去重，统计行要用原始次数）。</summary>
+	public Dictionary<string, int> Counts { get; } = new Dictionary<string, int>(StringComparer.Ordinal);
+}
+
+/// <summary>
+/// 「结果示例（可选）」：用户贴的一两行期望格式，例如
+/// <code>
+/// 344 → 杀蓝波
+/// 343 杀红波
+/// </code>
+/// 每行「期号 → 值」和「期号 值」都要能认；也可以只有值（不写期号）。
+/// 只在提示词里当「形态示例」用：值和示例同一种短词形态，别抓成人名/标题。
+/// </summary>
+public sealed class ResultSample
+{
+	/// <summary>用户填了可用的示例。</summary>
+	public bool Has { get; private set; }
+	/// <summary>示例原文（提示词里原样给 AI 看）。</summary>
+	public string Raw { get; private set; } = "";
+	/// <summary>示例里的「值」（箭头/空格右边那截）。</summary>
+	public List<string> Values { get; } = new List<string>();
+	/// <summary>示例里的期号。</summary>
+	public List<int> Periods { get; } = new List<int>();
+
+	/// <summary>解析示例文本；空文本/认不出值时 Has = false。</summary>
+	public static ResultSample Parse(string text)
+	{
+		ResultSample s = new ResultSample();
+		s.Raw = (text ?? "").Trim();
+		if (s.Raw.Length == 0) return s;
+
+		foreach (string rawLine in s.Raw.Replace("\r", "").Split('\n'))
+		{
+			string line = (rawLine ?? "").Trim();
+			if (line.Length == 0) continue;
+
+			int period = 0;
+			string rest = line;
+			// 「344 → 杀蓝波」「344期 杀蓝波」「344 杀蓝波」「第344期：杀蓝波」
+			Match m = Regex.Match(line, @"^(?:第)?\s*(\d{1,4})\s*期?");
+			if (m.Success && m.Groups[1].Value.Length > 0)
+			{
+				int.TryParse(m.Groups[1].Value, out period);
+				rest = line.Substring(m.Index + m.Length);
+			}
+			// 去掉箭头/等号/冒号/顿号这类分隔符
+			rest = Regex.Replace(rest, @"^[\s\-–—→➜>»=＝:：|,，、·]+", "").Trim();
+			rest = rest.Trim('【', '】', '[', ']', '「', '」', '『', '』', '"', '\'', '(', ')', '（', '）');
+			rest = Regex.Replace(rest, @"\s+", "").Trim();
+			if (rest.Length == 0) continue;
+
+			s.Values.Add(rest);
+			if (period > 0) s.Periods.Add(period);
+		}
+		s.Has = s.Values.Count > 0;
+		return s;
+	}
+
+	/// <summary>
+	/// 抓到的值是否和示例同一种形态：和示例值共用一个字（「杀蓝波」↔「蓝波单」都含「蓝」「波」），
+	/// 或示例本身就是单字（生肖/尾数这类）且值也是单字。
+	/// </summary>
+	public bool Matches(string value)
+	{
+		if (!Has) return true;
+		if (string.IsNullOrEmpty(value)) return false;
+		foreach (string s in Values)
+		{
+			if (s.Length == 1 && value.Length == 1) return true;
+			foreach (char c in s)
+			{
+				if (value.IndexOf(c) >= 0) return true;
+			}
+		}
+		return false;
+	}
 }
 
 /// <summary>
@@ -43,6 +119,12 @@ public sealed class AiGrabResult
 	public List<AiGrabEntry> Entries { get; } = new List<AiGrabEntry>();
 	/// <summary>成功的那条网址。</summary>
 	public string Url { get; set; } = "";
+	/// <summary>「共抓 N 期 / M 条，已保存到 XY\自定义统计\杀半波\」——预览上方那行。</summary>
+	public string CountLine { get; set; } = "";
+	/// <summary>跨期汇总：「===== 汇总（本次 N 期） =====」下面按出现期数分组。</summary>
+	public string Summary { get; set; } = "";
+	/// <summary>页面里出现、但没抓到值的期号（新的在前，最多 12 个）。</summary>
+	public List<int> MissingPeriods { get; } = new List<int>();
 }
 
 /// <summary>
@@ -141,14 +223,16 @@ public static class AiGrab
 	// ------------------------------------------------------------------ 主流程
 
 	/// <summary>
-	/// 跑一次「AI 抓数据」。urlsText 是多行网址（一行一个）；want 是「要抓什么」的白话。
+	/// 跑一次「AI 抓数据」。urlsText 是多行网址（一行一个）；want 是「要抓什么」的白话；
+	/// sampleText 是「结果示例（可选）」，填了就按示例的形态抓。
 	/// 整个过程不抛异常：任何失败都折成 <see cref="AiGrabResult.Message"/> 里的一句人话。
 	/// </summary>
 	public static async Task<AiGrabResult> RunAsync(string kind, string urlsText, string want,
-		IProgress<string> progress, CancellationToken ct)
+		IProgress<string> progress, CancellationToken ct, string sampleText = null)
 	{
 		AiGrabResult r = new AiGrabResult { Kind = (kind ?? "").Trim() };
 		string wantText = (want ?? "").Trim();
+		ResultSample sample = ResultSample.Parse(sampleText);
 		List<string> urls = ParseUrls(urlsText);
 		if (r.Kind.Length == 0) return Fail(r, "❌ 先填一下类型名（比如 一肖、七尾）。");
 		if (wantText.Length == 0) return Fail(r, "❌ 再填一下要抓什么（比如 每期的生肖）。");
@@ -157,6 +241,8 @@ public static class AiGrab
 			return Fail(r, "❌ 还没填 AI 的 Key：到 AI 页面填好，再回来点开始。");
 
 		bool anyPageOk = false;
+		// 自检最后一轮的问题（空 = 没有这个问题）：最终提示要按原因说人话
+		string lastProblem = "";
 		for (int i = 0; i < urls.Count; i++)
 		{
 			ct.ThrowIfCancellationRequested();
@@ -187,7 +273,7 @@ public static class AiGrab
 			GrabOutcome got;
 			try
 			{
-				got = await TryUrlAsync(r.Kind, wantText, url, html, excerpt, progress, ct);
+				got = await TryUrlAsync(r.Kind, wantText, sample, url, html, excerpt, progress, ct);
 			}
 			catch (OperationCanceledException)
 			{
@@ -202,7 +288,7 @@ public static class AiGrab
 			{
 				got = null;
 			}
-			if (got != null && got.Rows.Count > 0)
+			if (got != null && got.Rows.Count > 0 && got.Problem.Length == 0)
 			{
 				AiGrabEntry[] entries = GroupByPeriod(got.Rows);
 				if (entries.Length > 0)
@@ -211,13 +297,23 @@ public static class AiGrab
 					List<string> paths = SaveAll(r, entries, url);
 					if (paths.Count == 0) return Fail(r, "❌ 抓到了，但没存下来，稍后再试一次。");
 					Remember(got.Rule, wantText);
-					return Succeed(r, entries, paths, url);
+					return Succeed(r, entries, paths, url, html);
 				}
 			}
 			// 这个网址没抓到 → 继续换下一个
+			if (got != null && got.Problem.Length > 0) lastProblem = got.Problem;
 		}
 
 		if (!anyPageOk) return Fail(r, "❌ 这个网址打不开，换个网址试试？");
+		if (lastProblem.Length > 0)
+		{
+			if (lastProblem.IndexOf("人名", StringComparison.Ordinal) >= 0
+				|| lastProblem.IndexOf("标题", StringComparison.Ordinal) >= 0)
+				return Fail(r, "❌ 抓到的像是人名/标题，不是你要的数据。试试在「结果示例」里贴一行期望格式。");
+			if (lastProblem.IndexOf("形态", StringComparison.Ordinal) >= 0)
+				return Fail(r, "❌ 抓到的和「结果示例」不是同一种格式，试试把示例改成页面上真实的样子。");
+			return Fail(r, "❌ 抓到的数据不太对：换个网址，或在「结果示例」里贴一行期望格式。");
+		}
 		return Fail(r, "❌ 没抓到数据：这个页面里没找到你说的“" + Trim(wantText, 12) + "”，换个网址试试？");
 	}
 
@@ -226,6 +322,8 @@ public static class AiGrab
 	{
 		public ScrapeRule Rule;
 		public List<StatRow> Rows = new List<StatRow>();
+		/// <summary>自检没通过时的问题描述（空 = 通过）。</summary>
+		public string Problem = "";
 	}
 
 	/// <summary>
@@ -234,8 +332,8 @@ public static class AiGrab
 	/// 让它按内容页写取值的写法；这时取链接的那条规则沿用上一轮的（这样每一列的内容页都会被抓到，
 	/// 不会只抓到看过的这一条）。
 	/// </summary>
-	private static async Task<GrabOutcome> TryUrlAsync(string kind, string want, string url, string html,
-		string excerpt, IProgress<string> progress, CancellationToken ct)
+	private static async Task<GrabOutcome> TryUrlAsync(string kind, string want, ResultSample sample, string url,
+		string html, string excerpt, IProgress<string> progress, CancellationToken ct)
 	{
 		string forAi = excerpt;
 		string note = "";
@@ -250,7 +348,7 @@ public static class AiGrab
 			ct.ThrowIfCancellationRequested();
 			progress?.Report(round == 0 ? "AI 正在看网页…" : "AI 正在再试一次…");
 
-			string user = BuildPrompt(kind, want, url, forAi, note, previousJson, failure);
+			string user = BuildPrompt(kind, want, sample, url, forAi, note, previousJson, failure);
 			string content = await ChatAsync("你是网页抓取规则生成器。只输出一个 JSON 对象，不要解释，不要 markdown。", user, ct);
 			previousJson = content;
 
@@ -296,7 +394,17 @@ public static class AiGrab
 					last.Rows.Add(row);
 				}
 			}
-			if (last.Rows.Count > 0) return last;
+			// 抓到了，先自检：像不像人名/标题、值和示例形态对不对；不合格就带着问题再问一次
+			if (last.Rows.Count > 0)
+			{
+				string problem = InspectRows(last.Rows, sample, html);
+				if (problem.Length == 0) return last;
+				last.Problem = problem;
+				if (round + 1 >= MaxRounds) return last;
+				previousJson = content;
+				failure = problem + "。请换一种写法，只抓目标数据本身，不要人名/标题/作者/正文。";
+				continue;
+			}
 
 			// 一条都没抓到：把原因带回去，必要时换「内容页」内容再问一次
 			if (!string.IsNullOrWhiteSpace(rule.ListPattern) && round == 0)
@@ -350,7 +458,7 @@ public static class AiGrab
 
 	// ------------------------------------------------------------------ 期号 / 保存
 
-	/// <summary>把解析出来的行按「期号」归并：新的在前，值去重后按页面顺序。</summary>
+	/// <summary>把解析出来的行按「期号」归并：新的在前，值去重后按页面顺序（同时记住每个值出现几次）。</summary>
 	private static AiGrabEntry[] GroupByPeriod(List<StatRow> rows)
 	{
 		List<AiGrabEntry> list = new List<AiGrabEntry>();
@@ -360,15 +468,36 @@ public static class AiGrab
 			AiGrabEntry e = new AiGrabEntry { Period = g.Key };
 			foreach (StatRow row in g)
 			{
-				string v = (row.Value ?? "").Trim();
-				if (v.Length == 0 || e.Values.Contains(v)) continue;
-				e.Values.Add(v);
+				string v = NormalizeValue(row.Value);
+				if (v.Length == 0) continue;
+				int n;
+				if (!e.Counts.TryGetValue(v, out n))
+				{
+					e.Values.Add(v);
+					e.Counts[v] = 1;
+				}
+				else
+				{
+					e.Counts[v] = n + 1;
+				}
 			}
 			if (e.Values.Count == 0) continue;
 			e.Line = g.Key + " → " + string.Join(",", e.Values.ToArray());
 			list.Add(e);
 		}
 		return list.ToArray();
+	}
+
+	/// <summary>值统一一下：去掉【】引号、去掉所有空白（「绿波 双」→「绿波双」）。</summary>
+	public static string NormalizeValue(string value)
+	{
+		string s = (value ?? "").Trim();
+		if (s.Length == 0) return "";
+		s = s.Trim('【', '】', '[', ']', '「', '」', '『', '』', '\u201c', '\u201d', '"', '\'',
+			'(', ')', '（', '）', '<', '>', '《', '》', '：', ':', '，', ',', '。', '·', '=', '＊', '*');
+		s = Regex.Replace(s, @"\s+", "");
+		if (s.Length > 40) s = s.Substring(0, 40);
+		return s.Trim();
 	}
 
 	/// <summary>每期写一份 XY\自定义统计\{类型}\{期号}.txt（格式与现有统计一致）。返回写出的文件。</summary>
@@ -406,40 +535,217 @@ public static class AiGrab
 		}
 	}
 
-	/// <summary>正文：复用 SourceStatsFormat（和「一肖/七尾统计」存档的统计行一模一样）。</summary>
+	/// <summary>
+	/// 正文（和现有「三肖/七尾」统计一个写法，只是换成按值计数）：
+	/// <code>
+	/// 📊 344期 杀半波｜共 6 条
+	/// 〖6次〗:杀蓝波,(1码)
+	/// </code>
+	/// </summary>
 	private static string StatsBody(string kind, AiGrabEntry entry, string url)
 	{
+		StringBuilder sb = new StringBuilder();
+		int total = 0;
+		foreach (KeyValuePair<string, int> kv in entry.Counts) total += kv.Value;
+		if (total == 0) total = entry.Values.Count;
+		sb.Append("📊 ").Append(entry.Period).Append("期 ").Append(kind).Append("｜共 ").Append(total).Append(" 条\n");
+		foreach (IGrouping<int, KeyValuePair<string, int>> g in entry.Counts
+			.GroupBy(x => x.Value)
+			.OrderByDescending(g2 => g2.Key)
+			.ThenBy(g2 => g2.First().Key, StringComparer.Ordinal))
+		{
+			List<string> vs = g.Select(x => x.Key).ToList();
+			sb.Append("〖").Append(g.Key).Append("次〗:").Append(string.Join(",", vs.ToArray()))
+			  .Append(",(").Append(vs.Count).Append("码)\n");
+		}
+		return sb.ToString();
+	}
+
+	/// <summary>
+	/// 跨期汇总（页面结果区用）：
+	/// <code>
+	/// ===== 汇总（本次 10 期） =====
+	/// 〖12次〗:杀蓝波,(1个)
+	/// </code>
+	/// 次数 = 这个值出现在几期里。
+	/// </summary>
+	public static string BuildSummary(List<AiGrabEntry> entries)
+	{
+		if (entries == null || entries.Count == 0) return "";
+		Dictionary<string, int> freq = new Dictionary<string, int>(StringComparer.Ordinal);
+		foreach (AiGrabEntry e in entries)
+		{
+			foreach (string v in e.Values)
+			{
+				int n;
+				freq[v] = freq.TryGetValue(v, out n) ? n + 1 : 1;
+			}
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.Append("===== 汇总（本次 ").Append(entries.Count).Append(" 期） =====\n");
+		foreach (IGrouping<int, KeyValuePair<string, int>> g in freq
+			.GroupBy(x => x.Value)
+			.OrderByDescending(g2 => g2.Key)
+			.ThenBy(g2 => g2.First().Key, StringComparer.Ordinal))
+		{
+			List<string> vs = g.Select(x => x.Key).ToList();
+			sb.Append("〖").Append(g.Key).Append("次〗:").Append(string.Join(",", vs.ToArray()))
+			  .Append(",(").Append(vs.Count).Append("个)\n");
+		}
+		return sb.ToString().TrimEnd('\n');
+	}
+
+	/// <summary>页面里出现、但这次没抓到值的期号（新的在前，最多 12 个；没有就给空表）。</summary>
+	private static List<int> FindMissing(string html, AiGrabEntry[] entries)
+	{
+		List<int> missing = new List<int>();
+		if (entries == null || entries.Length == 0) return missing;
+		HashSet<int> got = new HashSet<int>();
+		foreach (AiGrabEntry e in entries) got.Add(e.Period);
+		int newest = 0;
+		int oldest = int.MaxValue;
+		foreach (AiGrabEntry e in entries)
+		{
+			if (e.Period > newest) newest = e.Period;
+			if (e.Period < oldest) oldest = e.Period;
+		}
+
+		HashSet<int> onPage = new HashSet<int>();
 		try
 		{
-			MultiStatResult mr = new MultiStatResult
+			foreach (Match m in Regex.Matches(html ?? "", @"(\d{2,4})\s*期"))
 			{
-				Period = entry.Period,
-				Kind = kind,
-				PeriodLabel = entry.Period + "期"
-			};
-			SourceResult sr = new SourceResult
-			{
-				Name = kind + "（AI 抓取）",
-				Kind = kind,
-				Url = url ?? ""
-			};
-			foreach (string v in entry.Values)
-				sr.Rows.Add(new StatRow { Source = sr.Name, Title = kind, Period = entry.Period, Value = v });
-			mr.Sources.Add(sr);
-			string text = SourceStatsFormat.Build(mr);
-			if (!string.IsNullOrWhiteSpace(text)) return text + "\n";
+				int p;
+				if (!int.TryParse(m.Groups[1].Value, out p)) continue;
+				if (p < newest - 80 || p > newest + 10) continue;   // 只认这附近的期，避开别的彩种/年份
+				onPage.Add(p);
+			}
 		}
 		catch
 		{
 		}
-		StringBuilder sb = new StringBuilder();
-		sb.Append("📊 ").Append(entry.Period).Append("期 ").Append(kind).Append("｜共 ")
-		  .Append(entry.Values.Count).Append(" 条\n");
-		sb.Append("取值：").Append(string.Join(",", entry.Values.ToArray())).Append('\n');
-		return sb.ToString();
+		foreach (int p in onPage)
+		{
+			if (got.Contains(p)) continue;
+			if (p < oldest) continue;                               // 比这次抓到的最老一期还老：不算漏
+			missing.Add(p);
+		}
+		missing.Sort(delegate (int a, int b) { return b.CompareTo(a); });
+		if (missing.Count > 12) missing = missing.GetRange(0, 12);
+		return missing;
 	}
 
-	private static AiGrabResult Succeed(AiGrabResult r, AiGrabEntry[] entries, List<string> paths, string url)
+	/// <summary>
+	/// 抓完的自检：值像不像「人名/标题」、和示例的形态一不一样。
+	/// 返回空串 = 合格；否则返回一句内部用的原因（下一轮会连同它一起再问 AI）。
+	/// </summary>
+	private static string InspectRows(List<StatRow> rows, ResultSample sample, string html)
+	{
+		if (rows == null || rows.Count == 0) return "一条都没抓到";
+		List<string> values = new List<string>();
+		foreach (StatRow row in rows)
+		{
+			string v = NormalizeValue(row.Value);
+			if (v.Length == 0) continue;
+			if (!values.Contains(v)) values.Add(v);
+		}
+		if (values.Count == 0) return "抓到的值是空的";
+
+		List<string> suspects = new List<string>();
+		foreach (string v in values)
+		{
+			if (LooksLikeNameOrTitle(v, rows, sample, html)) suspects.Add(v);
+		}
+		if (suspects.Count > 0 && suspects.Count * 2 >= values.Count)
+			return "抓到的像人名/标题（例如「" + Trim(suspects[0], 10) + "」），不是你要的数据";
+
+		if (sample.Has)
+		{
+			List<string> wrong = new List<string>();
+			foreach (string v in values)
+			{
+				if (!sample.Matches(v)) wrong.Add(v);
+			}
+			if (wrong.Count > 0 && wrong.Count * 2 >= values.Count)
+				return "抓到的值和「结果示例」不是同一种形态（例如「" + Trim(wrong[0], 10) + "」）";
+		}
+		return "";
+	}
+
+	/// <summary>2~4 个汉字、没有「杀/波/肖/尾」这类数据关键字、又在作者/来源旁边或跨期重复 → 判成人名。</summary>
+	private static bool LooksLikeNameOrTitle(string value, List<StatRow> rows, ResultSample sample, string html)
+	{
+		if (string.IsNullOrEmpty(value)) return false;
+		if (value.Length >= 10) return true;                 // 一整句 = 标题/正文
+		if (value.Length < 2 || value.Length > 4) return false;
+		if (!AllHanzi(value)) return false;
+		if (sample.Has && sample.Matches(value)) return false;
+		if (HasDataWord(value)) return false;
+
+		// 在「作者/编辑/来源/发布」附近出现 → 人名/出处
+		if (NearByline(html, value)) return true;
+
+		// 同一个值在很多期里反复出现（目标数据一般不会每期都一模一样）
+		HashSet<int> periods = new HashSet<int>();
+		foreach (StatRow row in rows)
+		{
+			if (row == null) continue;
+			if (NormalizeValue(row.Value) == value) periods.Add(row.Period);
+		}
+		return periods.Count >= 2;
+	}
+
+	private static bool AllHanzi(string s)
+	{
+		foreach (char c in s)
+		{
+			if (c < 0x4E00 || c > 0x9FFF) return false;
+		}
+		return true;
+	}
+
+	/// <summary>像不像「目标数据」的短词：带杀/波/肖/尾/码，或「红单/蓝波/绿波双」这种波色组合，或纯数字。</summary>
+	private static bool HasDataWord(string s)
+	{
+		foreach (char c in "杀波肖尾码")
+		{
+			if (s.IndexOf(c) >= 0) return true;
+		}
+		if (Regex.IsMatch(s, @"^(红|蓝|绿|白|金|木|水|火|土)(单|双|波)*$")) return true;
+		if (Regex.IsMatch(s, @"^\d+$")) return true;
+		return false;
+	}
+
+	/// <summary>这个值是否出现在「作者/编辑/来源/发布/责编/记者/出处」附近（前后 30 字内）。</summary>
+	private static bool NearByline(string html, string value)
+	{
+		if (string.IsNullOrEmpty(html) || string.IsNullOrEmpty(value)) return false;
+		try
+		{
+			int from = 0;
+			int hits = 0;
+			while (hits < 5)
+			{
+				int i = html.IndexOf(value, from, StringComparison.Ordinal);
+				if (i < 0) break;
+				hits++;
+				int s = Math.Max(0, i - 30);
+				int len = Math.Min(html.Length - s, value.Length + 60);
+				string near = html.Substring(s, len);
+				foreach (string w in new[] { "作者", "编辑", "来源", "发布", "责编", "记者", "出处", "投稿" })
+				{
+					if (near.IndexOf(w, StringComparison.Ordinal) >= 0) return true;
+				}
+				from = i + value.Length;
+			}
+		}
+		catch
+		{
+		}
+		return false;
+	}
+
+	private static AiGrabResult Succeed(AiGrabResult r, AiGrabEntry[] entries, List<string> paths, string url, string html)
 	{
 		r.Ok = true;
 		r.Url = url ?? "";
@@ -448,8 +754,17 @@ public static class AiGrab
 		r.SavedPath = paths.Count > 0 ? paths[0] : "";
 		r.PeriodCount = entries.Length;
 		int total = 0;
-		foreach (AiGrabEntry e in entries) total += e.Values.Count;
+		foreach (AiGrabEntry e in entries)
+		{
+			foreach (KeyValuePair<string, int> kv in e.Counts) total += kv.Value;
+		}
+		if (total == 0)
+		{
+			foreach (AiGrabEntry e in entries) total += e.Values.Count;
+		}
 		r.TotalRows = total;
+		r.Summary = BuildSummary(new List<AiGrabEntry>(entries));
+		r.MissingPeriods.AddRange(FindMissing(html, entries));
 
 		string periods;
 		if (entries.Length == 1)
@@ -469,6 +784,7 @@ public static class AiGrab
 			where += Path.GetFileName(paths[0]);
 		else
 			where += "（" + paths.Count + " 个文件）";
+		r.CountLine = "共抓 " + entries.Length + " 期 / " + total + " 条，已保存到 " + DisplayDir(r.Kind);
 		r.Message = "✅ 抓取成功：" + periods + "，共 " + total + " 条，" + where;
 		return r;
 	}
@@ -514,14 +830,30 @@ public static class AiGrab
 
 	// ------------------------------------------------------------------ 让 AI 写规则
 
-	private static string BuildPrompt(string kind, string want, string url, string excerpt,
+	private static string BuildPrompt(string kind, string want, ResultSample sample, string url, string excerpt,
 		string note, string previousJson, string failure)
 	{
+		// 提示词头部（「按这个网页写一条抓取规则，只输出 JSON」）可由远端配置覆盖：
+		// XY\AI配置.json 的 grabPrompt → 没有就用 AiKnowledge 内置那句。下面的字段要求是本机硬约束，不动。
 		StringBuilder sb = new StringBuilder();
-		sb.Append("【任务】按下面这个网页的内容，给出一条能抓到「用户要抓的东西」的规则。\n");
-		sb.Append("只输出一个 JSON 对象，不要解释，不要 markdown。\n");
+		sb.Append(AiKnowledge.GrabPrompt());
+		if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append('\n');
 		sb.Append("【类型】").Append(kind).Append('\n');
 		sb.Append("【用户要抓什么】").Append(want).Append('\n');
+		if (sample != null && sample.Has)
+		{
+			// 用户贴了示例：按示例的形态抓（每行「期号 → 值」或「期号 值」）
+			sb.Append("【结果示例（用户给的期望格式）】\n").Append(Trim(sample.Raw, 400)).Append('\n');
+			sb.Append("示例里「→」左边是期号、右边才是要抓的值。只抓示例里「值」那种形态的短词；\n");
+			sb.Append("不要人名、不要标题、不要作者、不要段落正文；页面里出现「作者/编辑/来源/发布时间」一律忽略。\n");
+		}
+		else
+		{
+			// 没填示例：强制一句约束，别把人名/标题当数据
+			sb.Append("【硬性要求】只提取期号与目标数据本身（如“杀蓝波”这类短词），");
+			sb.Append("不要人名、不要标题、不要作者、不要段落正文；\n");
+			sb.Append("若页面里出现「作者/编辑/来源/发布时间」等字段，一律忽略，绝不能把它们当成数据。\n");
+		}
 		sb.Append("【网址】").Append(url).Append("\n\n");
 		if (!string.IsNullOrEmpty(note)) sb.Append(note).Append('\n');
 		sb.Append("【网页内容（已去掉 script/style，保留了标签结构）】\n");
@@ -537,6 +869,8 @@ public static class AiGrab
 		sb.Append("【字段要求】\n");
 		sb.Append("· itemPattern：必填。用 (?<value>…) 把要抓的那段文字括起来（文字/号码/生肖都行）；\n");
 		sb.Append("  如果这一行里有期号（像「344期」），就在同一行再加 (?<period>\\d{1,4})。\n");
+		sb.Append("· value 只括目标数据本身（短词），不要把后面的「开」「准」「对」和开奖结果一起括进去；\n");
+		sb.Append("  也不要用 (?<value>[^<]{1,80}) 这种贪心写法——那会把标题、正文、人名一起抓进来。\n");
 		sb.Append("· contentPattern：可选。页面里其他地方也有相似文字时，先用它把正文区切出来；只能有 1 个括号；\n");
 		sb.Append("  不确定就写空字符串。\n");
 		sb.Append("· listPattern：只有「这个页面本身只是一堆链接，点进去才是内容」时才写，用 (?<url>…) 括住链接；\n");

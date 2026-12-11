@@ -12,12 +12,14 @@ using QFApp.Services;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 「📥 AI 抓数据」：极简到只留 4 个输入 ——
+/// 「📥 AI 抓数据」：极简到只留几个输入 ——
 ///   1. 类型名（可自己写，也可以从已有的类型里选；旁边显示存到哪儿）
 ///   2. 网址（一个或多个，一行一个）
-///   3. 要抓什么（白话，例如「每期的生肖」）
-///   4. [开始抓取]
+///   3. 要抓什么（白话，例如「抓杀半波的数据」「每期的生肖」）
+///   4. 结果示例（可选，例如「344 → 杀蓝波」；填了抓得更准，不填也能抓）
+///   5. [开始抓取]
 /// 点一下以后，打开网页、看内容、找数据、存文件全部交给 AI；成功后只提示一句。
+/// 抓完给出「期号 → 值」预览、本次汇总（按出现期数分组）和没抓到的期。
 ///
 /// 界面上不出现任何技术词（没有正则/选择器/列表页/详情页/编码/Header）：
 /// 那些都在 <see cref="AiGrab"/> 里内部完成，失败也只回一句人话。
@@ -58,11 +60,27 @@ public class AiGrabPage : ContentPage
 	/// <summary>要抓什么：白话自由填写。</summary>
 	private readonly Editor _want = new Editor
 	{
-		Placeholder = "例如 每期开出的生肖、七个尾数、澳门一肖中特",
+		Placeholder = "例如 抓杀半波的数据、每期开出的生肖、七个尾数",
 		FontSize = 13,
 		HeightRequest = 62,
 		BackgroundColor = Colors.White,
 		AutoSize = EditorAutoSizeOption.Disabled
+	};
+	/// <summary>结果示例（可选）：贴一两行「期号 → 值」，AI 就按这个形态抓。</summary>
+	private readonly Editor _sample = new Editor
+	{
+		Placeholder = "344 → 杀蓝波\n343 → 杀红波",
+		FontSize = 12.5F,
+		HeightRequest = 58,
+		BackgroundColor = Colors.White,
+		AutoSize = EditorAutoSizeOption.Disabled
+	};
+	/// <summary>预览上方那行：「共抓 N 期 / M 条，已保存到 …」。</summary>
+	private readonly Label _count = new Label
+	{
+		FontSize = 11.5F,
+		TextColor = OkColor,
+		LineBreakMode = LineBreakMode.WordWrap
 	};
 	/// <summary>抓到的前 10 条（期号 → 值1,值2,…）。</summary>
 	private readonly Editor _preview = new Editor
@@ -73,7 +91,18 @@ public class AiGrabPage : ContentPage
 		BackgroundColor = Colors.White,
 		HeightRequest = 210,
 		AutoSize = EditorAutoSizeOption.Disabled,
-		Text = "抓到的前 10 条会显示在这里。"
+		Text = "暂无数据"
+	};
+	/// <summary>跨期汇总（本次所有期合起来按出现期数分组）。</summary>
+	private readonly Editor _summary = new Editor
+	{
+		IsReadOnly = true,
+		FontSize = 11.5F,
+		FontFamily = "Menlo",
+		BackgroundColor = Colors.White,
+		HeightRequest = 170,
+		AutoSize = EditorAutoSizeOption.Disabled,
+		Text = "暂无统计"
 	};
 	/// <summary>那一行提示（成功/失败都只有这一句）。</summary>
 	private readonly Label _status = new Label
@@ -130,12 +159,6 @@ public class AiGrabPage : ContentPage
 			FontAttributes = FontAttributes.Bold,
 			TextColor = TitleColor
 		});
-		root.Children.Add(new Label
-		{
-			Text = "填类型、网址、要抓什么，点一下就行，剩下的交给 AI。",
-			FontSize = 10.5F,
-			TextColor = SubColor
-		});
 
 		// ---------------- 1. 类型名（+ 保存到） ----------------
 		VerticalStackLayout kindBox = new VerticalStackLayout { Spacing = 6 };
@@ -174,6 +197,13 @@ public class AiGrabPage : ContentPage
 		wantBox.Children.Add(_want);
 		root.Children.Add(Card(wantBox));
 
+		// ---------------- 3.5 结果示例（可选） ----------------
+		// 用户贴一两行「344 → 杀蓝波」这种期望格式，AI 就按这个形态抓；不填也能跑。
+		VerticalStackLayout sampleBox = new VerticalStackLayout { Spacing = 6 };
+		sampleBox.Children.Add(Caption("结果示例（可选）"));
+		sampleBox.Children.Add(_sample);
+		root.Children.Add(Card(sampleBox));
+
 		// ---------------- 4. 开始抓取 + 一句话提示 ----------------
 		_run.Clicked += async delegate { await RunAsync(); };
 		root.Children.Add(_run);
@@ -186,8 +216,15 @@ public class AiGrabPage : ContentPage
 		// ---------------- 结果预览 ----------------
 		VerticalStackLayout previewBox = new VerticalStackLayout { Spacing = 6 };
 		previewBox.Children.Add(Caption("结果预览（前 10 条）"));
+		previewBox.Children.Add(_count);
 		previewBox.Children.Add(_preview);
 		root.Children.Add(Card(previewBox));
+
+		// ---------------- 本次汇总 ----------------
+		VerticalStackLayout sumBox = new VerticalStackLayout { Spacing = 6 };
+		sumBox.Children.Add(Caption("本次汇总"));
+		sumBox.Children.Add(_summary);
+		root.Children.Add(Card(sumBox));
 
 		Content = new ScrollView { Content = root };
 		RefreshSaveTo();
@@ -247,6 +284,7 @@ public class AiGrabPage : ContentPage
 		string kind = (_kind.Text ?? "").Trim();
 		string urls = _urls.Text ?? "";
 		string want = (_want.Text ?? "").Trim();
+		string sample = _sample.Text ?? "";
 		if (kind.Length == 0)
 		{
 			ShowHint("❌ 先填一下类型名（比如 一肖、七尾）。", false);
@@ -271,6 +309,8 @@ public class AiGrabPage : ContentPage
 		_status.Text = "正在准备…";
 		_status.TextColor = SubColor;
 		_preview.Text = "";
+		_count.Text = "";
+		_summary.Text = "";
 		_cts = new CancellationTokenSource();
 
 		try
@@ -289,9 +329,20 @@ public class AiGrabPage : ContentPage
 				}
 			});
 
-			AiGrabResult r = await AiGrab.RunAsync(kind, urls, want, progress, _cts.Token);
+			AiGrabResult r = await AiGrab.RunAsync(kind, urls, want, progress, _cts.Token, sample);
 			ShowHint(r.Message, r.Ok);
-			_preview.Text = r.Ok ? PreviewText(r) : "抓到的前 10 条会显示在这里。";
+			if (r.Ok)
+			{
+				_count.Text = r.CountLine;
+				_preview.Text = PreviewText(r);
+				_summary.Text = SummaryText(r);
+			}
+			else
+			{
+				_count.Text = "";
+				_preview.Text = "暂无数据";
+				_summary.Text = "暂无统计";
+			}
 		}
 		catch (OperationCanceledException)
 		{
@@ -328,6 +379,23 @@ public class AiGrabPage : ContentPage
 		if (r.Entries.Count > n)
 			sb.Append("……还有 ").Append(r.Entries.Count - n).Append(" 期（已全部保存）\n");
 		return sb.ToString().TrimEnd();
+	}
+
+	/// <summary>汇总区：跨期汇总 + 没抓到的期（「344 期没抓到」）。</summary>
+	private static string SummaryText(AiGrabResult r)
+	{
+		StringBuilder sb = new StringBuilder();
+		sb.Append(r.Summary ?? "");
+		if (r.MissingPeriods.Count > 0)
+		{
+			if (sb.Length > 0) sb.Append("\n\n");
+			foreach (int p in r.MissingPeriods)
+			{
+				sb.Append(p).Append(" 期没抓到\n");
+			}
+		}
+		string text = sb.ToString().TrimEnd();
+		return text.Length > 0 ? text : "没有汇总（这次没有抓到数据）。";
 	}
 
 	private void ShowHint(string text, bool ok)

@@ -110,8 +110,6 @@ public class VerifyPage : ContentPage
 			}
 		};
 		cntRow.Add(_count, 0, 0);
-		Label tip = new Label { Text = "数据大时可暂停/中断", FontSize = 11, TextColor = Color.FromArgb("#B9C4BE"), VerticalOptions = LayoutOptions.Center };
-		cntRow.Add(tip, 1, 0);
 		root.Children.Add(cntRow);
 
 		// 验证期数 / 期数 / 方向 / 左右界

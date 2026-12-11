@@ -34,7 +34,7 @@ internal static class AttrPickerView
 
 		Label hint = new Label
 		{
-			Text = "点名字追加到上面的属性输入框",
+			Text = "",
 			FontSize = 11,
 			TextColor = SubColor
 		};
@@ -101,7 +101,7 @@ internal static class AttrPickerView
 				};
 				grid.Children.Add(b);
 			}
-			hint.Text = XyClassValue.NameOf(c) + "：共 " + mod + " 个属性值，点名字追加";
+			hint.Text = XyClassValue.NameOf(c) + "：共 " + mod + " 个属性值";
 		};
 
 		int start = Math.Max(0, Math.Min(initialClass, XyClassValue.TotalCount - 1));

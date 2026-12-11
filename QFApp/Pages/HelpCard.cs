@@ -8,29 +8,42 @@ using QFApp.Services;
 namespace QFApp.Pages;
 
 /// <summary>
-/// 「功能注解」里的官方说明卡 —— 直接显示 APK 自带帮助原文（assets/help/windowN.txt，
+/// 「官方说明」折叠卡 —— 直接显示 APK 自带帮助原文（assets/help/windowN.txt，
 /// 由 Services/WindowHelp.cs 读 Resources\Raw\qf\help\windowN.txt 并清洗成手机可读）。
 ///
-/// 默认折叠 3 行，点「展开官方说明」看全文；窗口没有帮助文件时 Build 返回 null，调用方跳过即可。
-/// 工作台（窗口1~6、8）把同样的内容接在自己的「功能注解」卡里，这里给方案设计（窗口7）
-/// 和脚本（窗口9）两个独立页面用。
+/// 默认只占一行「📖 官方说明 · 点开」，点一下展开全文、再点收起；
+/// 展开状态记在 UiState（ui.window{N}.helpOpen），下次进页面还是上次的状态。
+/// 窗口没有帮助文件时 Build 返回 null，调用方跳过即可。
 /// </summary>
 internal static class HelpCard
 {
+	/// <summary>展开状态在 UiState 里的键名（完整键 = ui.window{N}.helpOpen）。</summary>
+	public const string OpenKey = "helpOpen";
+
 	public static View Build(int windowNo)
 	{
 		string text = WindowHelp.Of(windowNo);
 		if (string.IsNullOrEmpty(text)) return null;
 
-		VerticalStackLayout inner = new VerticalStackLayout { Spacing = 2 };
-		inner.Children.Add(new Label
-		{
-			Text = "功能注解 · 官方说明（" + WindowHelp.WindowName(windowNo) + "）",
-			FontSize = 10,
-			TextColor = Color.FromArgb("#7A8794"),
-			FontAttributes = FontAttributes.Bold
-		});
+		bool open = UiState.Get(windowNo, OpenKey, false);
 
+		Label head = new Label
+		{
+			Text = HeadText(open),
+			FontSize = 11,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			FontAttributes = FontAttributes.Bold,
+			VerticalOptions = LayoutOptions.Center,
+			VerticalTextAlignment = TextAlignment.Center
+		};
+		Label caret = new Label
+		{
+			Text = open ? "▴" : "▾",
+			FontSize = 11,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			VerticalOptions = LayoutOptions.Center,
+			VerticalTextAlignment = TextAlignment.Center
+		};
 		Label body = new Label
 		{
 			Text = text,
@@ -38,30 +51,36 @@ internal static class HelpCard
 			TextColor = Color.FromArgb("#5A6672"),
 			LineHeight = 1.15,
 			LineBreakMode = LineBreakMode.WordWrap,
-			MaxLines = 3
+			IsVisible = open
 		};
-		inner.Children.Add(body);
 
-		bool expanded = false;
-		Button more = new Button
+		Grid row = new Grid
 		{
-			Text = "展开官方说明 ▾",
-			FontSize = 10,
-			HeightRequest = 26,
-			Padding = new Thickness(6, 0),
-			CornerRadius = 6,
-			BackgroundColor = Colors.Transparent,
-			TextColor = Color.FromArgb("#2F6BFF"),
-			HorizontalOptions = LayoutOptions.Start,
-			IsVisible = WindowHelp.LineCount(text) > 3
+			HeightRequest = 30,
+			ColumnSpacing = 4,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
 		};
-		more.Clicked += delegate
+		row.Add(head, 0, 0);
+		row.Add(caret, 1, 0);
+
+		TapGestureRecognizer tap = new TapGestureRecognizer();
+		tap.Tapped += delegate
 		{
-			expanded = !expanded;
-			body.MaxLines = expanded ? -1 : 3;
-			more.Text = expanded ? "收起官方说明 ▴" : "展开官方说明 ▾";
+			open = !open;
+			head.Text = HeadText(open);
+			caret.Text = open ? "▴" : "▾";
+			body.IsVisible = open;
+			UiState.Set(windowNo, OpenKey, open);
 		};
-		inner.Children.Add(more);
+		row.GestureRecognizers.Add(tap);
+
+		VerticalStackLayout inner = new VerticalStackLayout { Spacing = 4 };
+		inner.Children.Add(row);
+		inner.Children.Add(body);
 
 		return new Border
 		{
@@ -69,8 +88,13 @@ internal static class HelpCard
 			Stroke = Color.FromArgb("#E5EAF0"),
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 8 },
-			Padding = new Thickness(10, 6),
+			Padding = new Thickness(10, 2),
 			Content = inner
 		};
+	}
+
+	private static string HeadText(bool open)
+	{
+		return open ? "📖 官方说明 · 收起" : "📖 官方说明 · 点开";
 	}
 }

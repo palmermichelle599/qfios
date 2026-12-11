@@ -19,7 +19,7 @@ namespace QFApp.Pages;
 
 /// <summary>
 /// 窗口7 · 方案设计 —— 版式照数据大师：
-///   方案流程（上面板，未选时提示「从左侧选择方案文件加载」）
+///   方案流程（上面板，未选时只显示「未加载方案」）
 ///   页签：管理 / 设计 / 信息 / 运算
 ///   面包屑：方案组 &gt; 各类 &gt; 1公式查询  [文件夹+] [文件+] [刷新]
 ///   方案文件列表（点一个就加载并显示步骤）
@@ -32,7 +32,7 @@ public class PlanPage : ContentPage
 
 	private readonly Label _flow = new Label
 	{
-		Text = "从左侧选择方案文件加载",
+		Text = "未加载方案",
 		FontSize = 13,
 		TextColor = SubColor,
 		HorizontalOptions = LayoutOptions.Center,
@@ -233,9 +233,6 @@ public class PlanPage : ContentPage
 	private CalcProgressCard _calcCard;
 	private bool _running;
 	private System.Threading.CancellationTokenSource _cts;
-	/// <summary>开跑前概率估算的 log10(期望命中数)；不估算时为 NaN，用于空结果补一句。</summary>
-	private double _planSanityLog10E = double.NaN;
-	private int _planSanityWindowN, _planSanityModN;
 
 	// ---------------------------------------------------------------- 设置记忆（窗口7）
 	// 统一走 Services/UiState.cs：键 = ui.window7.xxx（通用档）/ ui.window7.plan{hash}.xxx（按方案一档）。
@@ -273,7 +270,7 @@ public class PlanPage : ContentPage
 	private ScrollView _pageScroll;
 	private Border _flowPanelBox;
 	private ScrollView _flowPanelScroll;
-	private Label _flowPanelHeader;
+	private View _flowPanelHeader;
 	// 保存成功的提示：不弹框，只在页面底部闪一行灰字（失败才 DisplayAlert）
 	private readonly Label _toast = new Label
 	{
@@ -387,7 +384,7 @@ public class PlanPage : ContentPage
 	/// 页头「▶ 开始 / ⏹ 停止」：空闲 → 按「计算方案」下拉启动计算；计算中 → 走 StopRun 取消
 	/// （XyProgress.RequestCancel，结果区显示「已中断：已算 N/M」）。
 	/// </summary>
-	private async void ToggleRun()
+	private void ToggleRun()
 	{
 		if (_running)
 		{
@@ -397,64 +394,8 @@ public class PlanPage : ContentPage
 		string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
 		// 「目录连算」和「更多功能」里那一项是同一件事：走 RunMoreAsync 才按源码写 XY\方案连算
 		if (f == "目录连算") { _ = RunMoreAsync("目录连算"); return; }
-		// 「这个设置几乎算不出公式」预警：按当前方案里窗口1 的设置表先估一次，
-		// 期望命中数 <0.01/ <1 都先弹确认框；只提示，不改方案、不改计算。
-		_planSanityLog10E = double.NaN;
-		try
-		{
-			double le;
-			string warn = QFApp.Services.XyPlanSanity.WarnPlan(_tree, out le);
-			if (!string.IsNullOrEmpty(warn))
-			{
-				_planSanityLog10E = le;
-				_planSanityWindowN = PlanSanityWindowN();
-				_planSanityModN = PlanSanityModN();
-				bool go = await DisplayAlertAsync(
-					le < Math.Log10(QFApp.Services.XyPlanSanity.StrongBelow) ? "这个设置可能算不出公式" : "设置提醒",
-					warn, "继续", "取消");
-				if (!go) return;
-			}
-		}
-		catch
-		{
-			// 估算失败绝不能挡住正常开跑
-		}
+		// 点「▶ 开始」直接开算：不弹开跑前确认框。
 		_ = RunAsync(f, _opTerms.Text);
-	}
-
-	/// <summary>方案里窗口1「设置窗口控件值」的连续期数（估不出来返回 0，只影响补句文案）。</summary>
-	private int PlanSanityWindowN()
-	{
-		try
-		{
-			for (int i = 0; i < _tree.Flat.Count; i++)
-			{
-				XyFanStep st = _tree.Flat[i];
-				if (st != null && st.Window == 1 && st.WorkType == 1)
-					return (int)PlanStepCheck.SetValuesOf(_tree, st)[41];
-			}
-		}
-		catch { }
-		return 0;
-	}
-
-	/// <summary>方案里窗口1 设置表的公式类模数（估不出来按 49）。</summary>
-	private int PlanSanityModN()
-	{
-		try
-		{
-			for (int i = 0; i < _tree.Flat.Count; i++)
-			{
-				XyFanStep st = _tree.Flat[i];
-				if (st != null && st.Window == 1 && st.WorkType == 1)
-				{
-					int cls = (int)PlanStepCheck.SetValuesOf(_tree, st)[3];
-					return (cls >= 0 && cls < MxyEngine.ClassMods.Length) ? MxyEngine.ClassMods[cls] : 49;
-				}
-			}
-		}
-		catch { }
-		return 49;
 	}
 
 	/// <summary>刷新页头按钮状态：计算中红「⏹ 停止」，空闲蓝「▶ 开始」（位置不变）。</summary>
@@ -546,14 +487,45 @@ public class PlanPage : ContentPage
 			HeightRequest = _treePanelHeight
 		};
 		VerticalStackLayout flowIn = new VerticalStackLayout { Spacing = 6 };
-		Label flowHeader = new Label { Text = "🌳 方案流程（点按选中，长按弹出步骤菜单）", FontSize = 14, TextColor = TitleColor };
-		_flowPanelHeader = flowHeader;
-		flowIn.Children.Add(flowHeader);
+		Label flowHeader = new Label { Text = "🌳 方案流程", FontSize = 14, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center, VerticalTextAlignment = TextAlignment.Center };
+		// 操作方式不摆在界面上：标题右边的「?」点开才说明（点按选中 / 长按菜单 / 红字无效）
+		Button flowHelp = new Button
+		{
+			Text = "?",
+			FontSize = 12,
+			FontAttributes = FontAttributes.Bold,
+			WidthRequest = 28,
+			HeightRequest = 28,
+			Padding = new Thickness(0),
+			CornerRadius = 14,
+			BackgroundColor = Color.FromArgb("#EEF2F6"),
+			TextColor = Color.FromArgb("#2F6BFF"),
+			VerticalOptions = LayoutOptions.Center
+		};
+		flowHelp.Clicked += async delegate
+		{
+			try { await DisplayAlert("方案流程", "点按一行选中步骤并回填参数；长按弹出步骤菜单（返回设置 / 复制 / 删除…）。红色 = 无效步骤。", "好"); }
+			catch { }
+		};
+		Grid flowHeadRow = new Grid
+		{
+			HeightRequest = 30,
+			ColumnSpacing = 6,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		flowHeadRow.Add(flowHeader, 0, 0);
+		flowHeadRow.Add(flowHelp, 1, 0);
+		_flowPanelHeader = flowHeadRow;
+		flowIn.Children.Add(flowHeadRow);
 		// 树块在固定高度的框里滚动（横竖都能滚）：不再把页面撑高
 		ScrollView flowScroll = new ScrollView
 		{
 			Content = _flowList,
-			HeightRequest = Math.Max(120, _treePanelHeight - 46),
+			HeightRequest = Math.Max(120, _treePanelHeight - 56),
 			Orientation = ScrollOrientation.Both
 		};
 		_flowPanelScroll = flowScroll;
@@ -712,7 +684,7 @@ public class PlanPage : ContentPage
 		// 运算页（照图：期次/连算N期/方向/同位/计算方案/详细内容/执行/清除）
 		_ops.IsVisible = false;
 		// 运算页顶部的「方案流程」：和设计页同一份文本（BuildTreeLines），等宽 + 横向滚动，只读
-		_ops.Children.Add(new Label { Text = "🌳 方案流程（点选查看，只读）", FontSize = 13, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) });
+		_ops.Children.Add(new Label { Text = "🌳 方案流程", FontSize = 13, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) });
 		_opTreeSelBar = new BoxView
 		{
 			Color = Color.FromArgb("#332F6BFF"),
@@ -774,7 +746,8 @@ public class PlanPage : ContentPage
 		_ops.Children.Add(_opTreeBox);
 		_opTreeInfo = new Label
 		{
-			Text = "点一行看这一步的只读信息",
+			Text = "",
+			IsVisible = false,
 			FontSize = 11,
 			TextColor = SubColor,
 			LineBreakMode = LineBreakMode.WordWrap
@@ -845,7 +818,8 @@ public class PlanPage : ContentPage
 		opMore.Add(moreBtn, 0, 0);
 		_moreStatus = new Label
 		{
-			Text = "方案级功能：删除部分结果 / 目录连算 / 连算结果 / 同位 / 提取 / 合并…",
+			Text = "",
+			IsVisible = false,
 			FontSize = 11,
 			TextColor = SubColor,
 			VerticalOptions = LayoutOptions.Center,
@@ -911,15 +885,6 @@ public class PlanPage : ContentPage
 		_progress.IsVisible = false;
 		_ops.Children.Add(_progText);
 
-		_emptyHint = new Label
-		{
-			Text = "加载方案后点击「执行」",
-			FontSize = 12,
-			TextColor = SubColor,
-			HorizontalOptions = LayoutOptions.Center,
-			Margin = new Thickness(0, 30, 0, 0)
-		};
-		_ops.Children.Add(_emptyHint);
 		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 220 });
 		BuildDesign();
 		root.Children.Add(_design);
@@ -1312,7 +1277,7 @@ public class PlanPage : ContentPage
 		_infoPanel.Children.Clear();
 		if (_current == null)
 		{
-			_infoPanel.Children.Add(new Label { Text = "先在「管理」tab 里选一个方案。", FontSize = 12, TextColor = SubColor });
+			_infoPanel.Children.Add(new Label { Text = "未选择方案", FontSize = 12, TextColor = SubColor });
 			return;
 		}
 
@@ -1380,13 +1345,6 @@ public class PlanPage : ContentPage
 		okRow.Add(new Label { Text = "校验结果：", FontSize = 12, TextColor = SubColor }, 0, 0);
 		okRow.Add(new Label { Text = vtext, FontSize = 12, TextColor = vcolor, LineBreakMode = LineBreakMode.WordWrap }, 1, 0);
 		_infoPanel.Children.Add(okRow);
-		_infoPanel.Children.Add(new Label
-		{
-			Text = "规则来源：FanganXy.cpp:709 按窗口分发到 BaseData.cpp 39366~40126 的 JudgeValidBuzou*；任一步骤无效则整个方案无效。",
-			FontSize = 10,
-			TextColor = SubColor,
-			LineBreakMode = LineBreakMode.WordWrap
-		});
 
 		_infoPanel.Children.Add(new Label { Text = "步骤详情", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 8, 0, 0) });
 
@@ -1449,14 +1407,7 @@ public class PlanPage : ContentPage
 				}
 			}
 		}
-		_infoPanel.Children.Add(new Label
-		{
-			Text = "判定级别照源码：有效 = m_nValidFangan=2；有错 = 1（有规则本地判不了，源码这条路径不产生 1）；无效 = 0（任一步骤 return 0 就整个方案无效）。无效即中止计算，结果区只出逍遥原文「方案检验无效,计算过程中止.」——桌面版 XyRunner.Run 也是同一道闸。属性类下标超出「本机已装属性库」（内置 25 + XY 目录里 自定属性.sh5 的条数）时，只要引擎内置属性表能解析就照算，只在结果区顶部提示「按内置属性表计算」；连内置表都解析不了（如 9999）才判无效。方案目录自带 自定属性.sh5 的，按方案自带的那套算（和逍遥一致）。还没实现的规则：① 开奖记录未加载时，依赖 g_nTxRecordTotal 的期次上界/对错期数分段；② 文本参数（m_iPosPathfile）为空或本机目录不存在——逍遥运行时会从窗口/默认值取，.fan 里读不到。",
-			FontSize = 10,
-			TextColor = SubColor,
-			LineBreakMode = LineBreakMode.WordWrap,
-			Margin = new Thickness(0, 10, 0, 0)
-		});
+		// 判定规则不铺在界面上讲：需要时看官方说明卡 / 校验明细
 	}
 
 	private void InfoRow(string key, string val)
@@ -1563,13 +1514,6 @@ public class PlanPage : ContentPage
 		};
 		saveStep.Clicked += delegate { SaveStep(); };
 		_design.Children.Add(saveStep);
-
-		_design.Children.Add(new Label
-		{
-			Text = "点按步骤选中并回填参数，长按步骤弹出操作菜单（返回设置/复制/删除…）；红字=无效步骤",
-			FontSize = 11,
-			TextColor = SubColor
-		});
 
 		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
 		_dNum1.TextChanged += delegate { ApplyDesign(); };
@@ -1922,12 +1866,13 @@ public class PlanPage : ContentPage
 		int idx = OpTreeStepIndex(line);
 		if (idx < 0 || _current == null || idx >= _current.Steps.Count)
 		{
-			if (_opTreeInfo != null) _opTreeInfo.Text = "点一行看这一步的只读信息";
+			if (_opTreeInfo != null) { _opTreeInfo.Text = ""; _opTreeInfo.IsVisible = false; }
 			return;
 		}
 		FanFile.Step st = _current.Steps[idx];
 		int rm = st.ResultMake;     // +28 m_bResultMake
 		int rs = st.ResultSaveTo;   // +32 m_nResultSaveTo
+		_opTreeInfo.IsVisible = true;
 		_opTreeInfo.Text = "第 " + (idx + 1) + " 步 · " + st.ClassName + "." + ActionText(idx)
 			+ "\n窗口 " + st.Sub + " · 动作 " + st.Act
 			+ " · 数字参数1=" + st.WorkHelp1 + " · 数字参数2=" + st.WorkHelp2
@@ -2096,7 +2041,7 @@ public class PlanPage : ContentPage
 			if (lineNodes != null) _opTreeLines.AddRange(lineNodes);
 			_opTreeSelLine = -1;
 			if (_opTreeSelBar != null) _opTreeSelBar.IsVisible = false;
-			if (_opTreeInfo != null) _opTreeInfo.Text = "点一行看这一步的只读信息";
+			if (_opTreeInfo != null) { _opTreeInfo.Text = ""; _opTreeInfo.IsVisible = false; }
 		}
 		catch
 		{
@@ -3241,13 +3186,6 @@ public class PlanPage : ContentPage
 			FontAttributes = FontAttributes.Bold,
 			LineBreakMode = LineBreakMode.WordWrap
 		});
-		root.Children.Add(new Label
-		{
-			Text = "字段照逍遥源码这一步真正用的参数（m_nWorkHelp1/2、文本参数）。保存后写回方案，流程树会立刻更新。",
-			FontSize = 11,
-			TextColor = SubColor,
-			LineBreakMode = LineBreakMode.WordWrap
-		});
 
 		foreach (StepField f in fields)
 		{
@@ -4149,13 +4087,6 @@ public class PlanPage : ContentPage
 			outp = "[注意] 方案含无效步骤（见「管理」页 ✗），按原版规则整个方案无效，以下结果仅供参考。\n" + outp;
 		}
 		string shown = "[" + func + " · " + sw.ElapsedMilliseconds + " 毫秒]\n" + (string.IsNullOrEmpty(baseLine) ? "" : baseLine + DrawStore.StaleSuffix() + "\n") + ResultFormat.Tidy(outp);
-		// 跑空结果后补一句：开跑前估过 E<1、这次确实一条公式都没有，就说明「空属正常」
-		if (!double.IsNaN(_planSanityLog10E) && _planSanityLog10E < 0.0 && PlanLooksEmpty(outp))
-		{
-			shown = shown.TrimEnd() + "\r\n提示：本次设置期望命中约 " + QFApp.Services.XyPlanSanity.FormatE(_planSanityLog10E)
-				+ " 条，空结果属正常；可把级别改为「" + _planSanityWindowN + "期内命中"
-				+ QFApp.Services.XyPlanSanity.SuggestHitM(_planSanityWindowN, _planSanityModN) + "期」或降低连续期数。";
-		}
 		ResultPanel.Set(_result, shown);
 		// 校验没过：除了结果区，再弹一次（逍遥原文 + 哪一步哪条），别让人以为「跑完了没结果」
 		if (planRejected)
@@ -4163,14 +4094,6 @@ public class PlanPage : ContentPage
 			try { await DisplayAlertAsync("方案检验无效", PlanStepCheck.InvalidPlanText + "\r\n" + planWhy, "好"); }
 			catch { }
 		}
-	}
-
-	/// <summary>方案输出里「一条公式都没找到」的特征（照窗口1 查询的收尾文本）。</summary>
-	private static bool PlanLooksEmpty(string s)
-	{
-		if (string.IsNullOrWhiteSpace(s)) return true;
-		return s.IndexOf("本次没有符合条件的公式", StringComparison.Ordinal) >= 0
-			|| s.IndexOf("共找到符合条件的公式0条", StringComparison.Ordinal) >= 0;
 	}
 
 
@@ -4193,7 +4116,7 @@ public class PlanPage : ContentPage
 		_menuList.Children.Clear();
 		_menuList.Children.Add(new Label
 		{
-			Text = "更多功能（逍遥窗口7「功能」下拉）",
+			Text = "更多功能",
 			FontSize = 11,
 			TextColor = SubColor,
 			Padding = new Thickness(12, 6, 12, 4)
@@ -4282,7 +4205,7 @@ public class PlanPage : ContentPage
 	{
 		try
 		{
-			if (_moreStatus != null) _moreStatus.Text = msg ?? "";
+			if (_moreStatus != null) { _moreStatus.Text = msg ?? ""; _moreStatus.IsVisible = !string.IsNullOrEmpty(msg); }
 		}
 		catch
 		{
@@ -4898,13 +4821,7 @@ internal sealed class PlanPathPickerPage : ContentPage
 		}
 		else
 		{
-			bottom.Children.Add(new Label
-			{
-				Text = "点上面的 .txt / .xyk 文件即选中；也可以先 ＋ 新建目录、进子目录里找。",
-				FontSize = 11,
-				TextColor = PSub,
-				LineBreakMode = LineBreakMode.WordWrap
-			});
+			// 底部不再放「怎么点」的说明：文件行本身就是选择入口
 		}
 		Button cancel = new Button
 		{
@@ -5046,11 +4963,11 @@ internal sealed class PlanPathPickerPage : ContentPage
 					_list.Children.Add(Row("📄", Path.GetFileName(f), size, delegate { _ = FinishAsync(file); }));
 				}
 				if (dirs.Count == 0 && files.Count == 0)
-					_list.Children.Add(new Label { Text = "这个目录是空的：可以 ＋ 新建目录，或回上一级找 .txt / .xyk。", FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
+					_list.Children.Add(new Label { Text = "这个目录是空的", FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
 			}
 			else if (dirs.Count == 0)
 			{
-				_list.Children.Add(new Label { Text = "这个目录下还没有子目录：可以 ＋ 新建一个，或直接点「选这个目录」。", FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
+				_list.Children.Add(new Label { Text = "没有子目录", FontSize = 12, TextColor = PSub, Margin = new Thickness(16) });
 			}
 		}
 		catch (Exception ex)

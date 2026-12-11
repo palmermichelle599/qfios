@@ -268,7 +268,7 @@ public class FilesPage : ContentPage
 		string dir = string.IsNullOrEmpty(_rel) ? baseDir : System.IO.Path.Combine(baseDir, _rel);
 		_crumb.Text = "XY" + (string.IsNullOrEmpty(_rel) ? "" : " / " + _rel.Replace(System.IO.Path.DirectorySeparatorChar, '/').Replace("/", " / "));
 
-		_foot.Text = "正在读取目录…（可先滚动，界面不会假死）";
+		_foot.Text = "正在读取目录…";
 		SetFootButtons(false, false);
 		_list.Children.Add(_footer);
 

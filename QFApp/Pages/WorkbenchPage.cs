@@ -25,8 +25,6 @@ public class WorkbenchPage : ContentPage
 	private readonly string _mode;
 	private readonly Picker _sort = new Picker { Title = "号码球序" };
 	private readonly Picker _level = new Picker { Title = "公式级别" };
-	/// <summary>级别段数提示（源码 Finish()：不同级别要 1~12 段期数）。</summary>
-	private Label _levelNote;
 	private readonly Picker _period = new Picker { Title = "查询期" };
 	/// <summary>
 	/// 公式显示格式（源码窗口1 IDD_XY_DIALOG1 COMBO5，Dth742.rc 253；DLGINIT 里的 6 项，
@@ -39,8 +37,6 @@ public class WorkbenchPage : ContentPage
 	};
 	private readonly Picker _showMode = new Picker { Title = "公式显示格式" };
 	private readonly Picker _display = new Picker { Title = "显示方式" };
-	/// <summary>「公式显示和保存」当前项的去向提示（6 项各写到哪儿）。</summary>
-	private Label _displayNote;
 	// 源码默认值（BaseData.cpp 18172-18175 / 18162-18165）：保存公式 [16]=0、专用格式 [14]=0。
 	private readonly CheckBox _saveFormula = new CheckBox { IsChecked = false };
 	private readonly CheckBox _zyk = new CheckBox();
@@ -105,9 +101,6 @@ public class WorkbenchPage : ContentPage
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
 	/// <summary>从公式库导入的公式（窗口1 用；非空时查询只算这些，不再用参数池）。</summary>
 	private string _imported = "";
-	/// <summary>开跑前那次概率估算的 log10(期望命中数)；不估算时为 NaN。</summary>
-	private double _lastSanityLog10E = double.NaN;
-	private int _lastSanityWindowN, _lastSanityModN;
 
 	// ---------- 界面记忆（统一走 Services/UiState.cs，键 = ui.window{N}.xxx） ----------
 	/// <summary>本页负责的窗口编号（query=1、verify=2 … group=6）。六个窗口各记一份，互不串味。</summary>
@@ -172,7 +165,7 @@ public class WorkbenchPage : ContentPage
 		_level.Items.Add("X期最大连错Y期再连错Z期");           // 21
 		_level.Items.Add("未筛选的顺序全公式集");             // 22
 		_level.SelectedIndex = 0;   // 源码默认 m_anXy1SetValue[2]=0 = 一级公式
-		_level.SelectedIndexChanged += delegate { s_level = _level.SelectedIndex; ApplyLevelRange(); };
+		_level.SelectedIndexChanged += delegate { s_level = _level.SelectedIndex; };
 		_stage.Items.Add("连准");
 		_stage.Items.Add("连错");
 		_stage.SelectedIndex = 0;
@@ -187,7 +180,6 @@ public class WorkbenchPage : ContentPage
 				s_stageN = v;
 			}
 		};
-		ApplyLevelRange();
 
 		// 公式显示格式（COMBO5，[8]）：默认 0 = 带数值带结果（BaseData.cpp 18135-18138 的 Ini 默认值 0）
 		foreach (string name in ShowModeNames) _showMode.Items.Add(name);
@@ -197,7 +189,7 @@ public class WorkbenchPage : ContentPage
 		// 第 5 项源码是「公式添入批量窗口」（Dth742.rc DLGINIT / BaseData.cpp 32394），不是「批里」。
 		foreach (string name in FormulaOutput.Names) _display.Items.Add(name);
 		_display.SelectedIndex = 0;
-		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; UpdateDisplayNote(); };
+		_display.SelectedIndexChanged += delegate { s_displayMode = _display.SelectedIndex; };
 
 		// 专用格式（CHECK101）只有勾了「保存公式」（CHECK102）才可用：
 		// XiaoYaoDlg.cpp 3214 / 10522：CHECK101->EnableWindow(m_anXy1SetValue[16] > 0)。
@@ -243,7 +235,6 @@ public class WorkbenchPage : ContentPage
 
 		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(16, 8, 16, 24) };
 		
-		root.Children.Add(new Label { Text = DescOf(mode), FontSize = 12, TextColor = SubColor });
 		root.Children.Add(_info);
 
 		Border box = new Border
@@ -272,9 +263,6 @@ public class WorkbenchPage : ContentPage
 		lv.Add(Field("阶段", _stage), 1, 0);
 		lv.Add(Field("期数", _stageN), 2, 0);
 		form.Children.Add(lv);
-		_levelNote = new Label { FontSize = 10, TextColor = Color.FromArgb("#7A8794"), LineBreakMode = LineBreakMode.WordWrap };
-		form.Children.Add(_levelNote);
-		ApplyLevelRange();
 
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
@@ -309,13 +297,8 @@ public class WorkbenchPage : ContentPage
 		showRow2.Add(Field("公式输出方式", _display), 0, 0);
 		showRow2.Add(Check("专用格式", _zyk), 1, 0);
 		showIn.Children.Add(showRow2);
-
-		// 去向提示：6 个输出选项各写到哪儿，选完立刻显示，避免「以为选了但悄悄按第一项处理」
-		_displayNote = new Label { FontSize = 10, TextColor = Color.FromArgb("#7A8794"), LineBreakMode = LineBreakMode.WordWrap };
-		showIn.Children.Add(_displayNote);
 		showBox.Content = showIn;
 		form.Children.Add(showBox);
-		UpdateDisplayNote();
 
 		// ⑤ 排除相同 / 强制使用参数；只需要找到 / 历史分析
 		Grid r5 = new Grid
@@ -392,19 +375,48 @@ public class WorkbenchPage : ContentPage
 		r7.Add(_stopBtn, 2, 0);
 		form.Children.Add(r7);
 
-		// ⑦½ 功能注解：浅灰卡片 + 小字，随「功能选择」实时刷新；默认 3 行，可展开。
-		// 上面优先显示 APK 自带的官方帮助原文（assets/help/windowN.txt，按窗口归属），
-		// 下面接本版逐功能的手写注解（保留原有 67 条，见 FuncDocOf）。
+		// ⑦½ 功能注解：默认只占一行「功能注解 · 点开」，点开才显示官方说明 + 本功能注解；
+		// 展开状态按窗口记在 UiState（ui.windowN.helpOpen），下次进来还是上次的状态。
 		Border docBox = new Border
 		{
 			BackgroundColor = Color.FromArgb("#F6F8FA"),
 			Stroke = Color.FromArgb("#E5EAF0"),
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 8 },
-			Padding = new Thickness(10, 6)
+			Padding = new Thickness(10, 2)
 		};
-		VerticalStackLayout docIn = new VerticalStackLayout { Spacing = 2 };
-		docIn.Children.Add(new Label { Text = "功能注解", FontSize = 10, TextColor = Color.FromArgb("#7A8794"), FontAttributes = FontAttributes.Bold });
+		bool docOpen = UiState.Get(_win, HelpCard.OpenKey, false);
+		Label docHead = new Label
+		{
+			Text = docOpen ? "功能注解 · 收起" : "功能注解 · 点开",
+			FontSize = 11,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			FontAttributes = FontAttributes.Bold,
+			VerticalOptions = LayoutOptions.Center,
+			VerticalTextAlignment = TextAlignment.Center
+		};
+		Label docCaret = new Label
+		{
+			Text = docOpen ? "▴" : "▾",
+			FontSize = 11,
+			TextColor = Color.FromArgb("#2F6BFF"),
+			VerticalOptions = LayoutOptions.Center,
+			VerticalTextAlignment = TextAlignment.Center
+		};
+		Grid docHeadRow = new Grid
+		{
+			HeightRequest = 30,
+			ColumnSpacing = 4,
+			ColumnDefinitions =
+			{
+				new ColumnDefinition { Width = GridLength.Star },
+				new ColumnDefinition { Width = GridLength.Auto }
+			}
+		};
+		docHeadRow.Add(docHead, 0, 0);
+		docHeadRow.Add(docCaret, 1, 0);
+
+		VerticalStackLayout docIn = new VerticalStackLayout { Spacing = 2, IsVisible = docOpen };
 
 		// 官方说明（窗口号来自 WindowSpecs，帮助文本已清洗成手机可读）
 		string helpText = WindowHelp.Of(_spec == null ? 0 : _spec.WindowNo);
@@ -474,7 +486,22 @@ public class WorkbenchPage : ContentPage
 			_funcDocMore.Text = _funcDocExpanded ? "收起 ▴" : "展开 ▾";
 		};
 		docIn.Children.Add(_funcDocMore);
-		docBox.Content = docIn;
+
+		TapGestureRecognizer docTap = new TapGestureRecognizer();
+		docTap.Tapped += delegate
+		{
+			docOpen = !docOpen;
+			docHead.Text = docOpen ? "功能注解 · 收起" : "功能注解 · 点开";
+			docCaret.Text = docOpen ? "▴" : "▾";
+			docIn.IsVisible = docOpen;
+			UiState.Set(_win, HelpCard.OpenKey, docOpen);
+		};
+		docHeadRow.GestureRecognizers.Add(docTap);
+
+		VerticalStackLayout docOut = new VerticalStackLayout { Spacing = 0 };
+		docOut.Children.Add(docHeadRow);
+		docOut.Children.Add(docIn);
+		docBox.Content = docOut;
 		form.Children.Add(docBox);
 
 		form.Children.Add(_funcNote);
@@ -731,26 +758,13 @@ public class WorkbenchPage : ContentPage
 	{
 		switch (mode)
 		{
-			case "query": return "公式查询";			case "verify": return "公式验证";
+			case "query": return "公式查询";
+			case "verify": return "公式验证";
 			case "batch": return "批量计算";
 			case "stats": return "号码统计";
 			case "synth": return "结果综合";
 			case "group": return "分组功能";
 			default: return "计算";
-		}
-	}
-
-	private static string DescOf(string mode)
-	{
-		switch (mode)
-		{
-			case "query": return "对区间内每期求值，统计 1–49 各号码命中次数";
-			case "verify": return "对每条公式统计命中「平码六」的次数，按命中排序";
-			case "batch": return "逐期计算，列出每期结果最集中的号码";
-			case "stats": return "按命中次数排序输出号码分布";
-			case "synth": return "单期：每组 N 行，取组内次数≥下限的号码，跨组累计";
-			case "group": return "单期：按每组 N 行分组，列出每组号码次数";
-			default: return "";
 		}
 	}
 
@@ -1147,21 +1161,6 @@ public class WorkbenchPage : ContentPage
 		await DisplayAlertAsync("已保存", "已保存 " + lines.Count + " 条公式到 XY/" + relPath, "好");
 	}
 
-	/// <summary>
-	/// 级别 → 需要几段「对错期数」。源码 W1P.Finish/JudgeXy1DuiCuoModeItemsValid：
-	/// 0..4 级用 1 段；5 级 2 段、6 级 3 段…15 级 12 段；16..21 级用 2 段（Thr1 + Thr3/4）；
-	/// 22 级=未筛选（不限）。界面目前只填第 1 段（阶段期数），其余段内核按源码默认 1 处理。
-	/// </summary>
-	private void ApplyLevelRange()
-	{
-		if (_levelNote == null) return;
-		int lv = _level.SelectedIndex;
-		int seg = lv < 0 ? 1 : (lv < 5 ? 1 : (lv < 16 ? lv - 3 : (lv < 22 ? 2 : 0)));
-		_levelNote.Text = seg <= 0
-			? "该级别=未筛选（不限段数）；「期数」只作第一段阈值，范围 1..1500"
-			: "该级别按源码需要 " + seg + " 段期数；当前只填第 1 段，范围 1..1500";
-	}
-
 	private static Grid ThreeCol()
 	{
 		Grid g = new Grid { ColumnSpacing = 8 };
@@ -1408,46 +1407,6 @@ public class WorkbenchPage : ContentPage
 		return (i >= 0 && i < MxyEngine.ClassNames.Length) ? MxyEngine.ClassNames[i] : "单特类";
 	}
 
-	/// <summary>
-	/// 窗口1 开跑前的概率预警（只提示，不改计算）。
-	/// 只对真正按「级别」筛候选的查询类功能估算：级别 0/1 的候选 = 参数池组合 × 数值项档数，
-	/// 与引擎 PoolFormulas 的枚举口径一致；导入公式 / 其它级别不估（口径不同，硬估会误导）。
-	/// </summary>
-	private string QuerySanity(string func, out double log10E)
-	{
-		log10E = double.NaN;
-		if (_mode != "query") return null;
-		if (!string.IsNullOrEmpty(_imported)) return null;        // 导入公式：候选数是公式行数，不是组合数
-		if (func != "查询" && func != "球模查询" && func != "区域查询") return null;
-		int level = _level.SelectedIndex;                          // [2] 公式级别
-		int terms = _terms.SelectedIndex + 1;                      // [6]+1 公式项数
-		// 阶段期数 = [41] 第 1 段阈值；级别 1 的命中数 [42] 界面只按源码默认 1 走（见 ApplyLevelRange）。
-		return XyPlanSanity.Warn(ClassName(), terms, level, s_stageN, 1,
-			ParamPool.Count, ClassMod(), s_stageKind == 1, out log10E);
-	}
-
-	/// <summary>内核输出里「一条公式都没找到」的特征（照 XyFuncs_Window1 的收尾文本）。</summary>
-	private static bool LooksEmptyResult(string s)
-	{
-		if (string.IsNullOrWhiteSpace(s)) return true;
-		return s.IndexOf("本次没有符合条件的公式", StringComparison.Ordinal) >= 0
-			|| s.IndexOf("共找到符合条件的公式0条", StringComparison.Ordinal) >= 0;
-	}
-
-	/// <summary>
-	/// 空结果补一句：只有「开跑前估算过 E&lt;1」且本次结果确实为空才追加，
-	/// 免得把正常的空结果当成程序没跑。
-	/// </summary>
-	private string AddSanityHint(string shown, bool empty)
-	{
-		if (!empty || double.IsNaN(_lastSanityLog10E) || _lastSanityLog10E >= 0.0) return shown;
-		string line = "提示：本次设置期望命中约 " + XyPlanSanity.FormatE(_lastSanityLog10E)
-			+ " 条，空结果属正常；可把级别改为「" + _lastSanityWindowN + "期内命中"
-			+ XyPlanSanity.SuggestHitM(_lastSanityWindowN, _lastSanityModN) + "期」或降低连续期数。";
-		if (string.IsNullOrEmpty(shown)) return line;
-		return shown.TrimEnd() + "\r\n" + line;
-	}
-
 	private List<FormulaParser.Formula> ResolveFormulas(out string note)
 	{
 		string text = _imported ?? "";
@@ -1538,22 +1497,6 @@ public class WorkbenchPage : ContentPage
 		}
 		string funcPickerName = WindowSpec.CleanName(func);
 
-		// 「这个设置几乎算不出公式」预警（只提示，不改计算）：窗口1 的级别 0/1 按概率估一次，
-		// 期望命中数 <0.01 强提示、<1 弱提示，先让用户确认再开跑，避免白等几分钟拿空结果。
-		_lastSanityLog10E = double.NaN;
-		double sanityLog10E;
-		string sanity = QuerySanity(funcPickerName, out sanityLog10E);
-		if (!string.IsNullOrEmpty(sanity))
-		{
-			_lastSanityLog10E = sanityLog10E;
-			_lastSanityWindowN = s_stageN;
-			_lastSanityModN = ClassMod();
-			bool go = await DisplayAlertAsync(
-				sanityLog10E < Math.Log10(XyPlanSanity.StrongBelow) ? "这个设置可能算不出公式" : "设置提醒",
-				sanity, "继续", "取消");
-			if (!go) return;
-		}
-
 		// 原版功能注册表优先（按源码移植的实现），后面才是历史兜底。
 		// 一定要丢到后台线程：查询组合量可达千万级，跑在 UI 线程上就是「卡死」。
 		if (XyFuncRegistry.Has(funcPickerName))
@@ -1568,10 +1511,7 @@ public class WorkbenchPage : ContentPage
 			try
 			{
 				string outp = await XyFuncRegistry.RunOffThreadAsync(funcPickerName, runCtx, 180000);
-				bool empty = LooksEmptyResult(outp);
 				outp = ApplyDisplayChoice(outp);
-				// 跑空结果后补一句：之前估算 E<1 时说明「空属正常」，避免用户以为程序没跑
-				outp = AddSanityHint(outp, empty);
 				ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + outp));
 			}
 			catch (OperationCanceledException)
@@ -1656,9 +1596,7 @@ public class WorkbenchPage : ContentPage
 		}
 		try
 		{
-			bool empty = _mode == "query" && LooksEmptyResult(work.Result);
 			string res = _mode == "query" ? ApplyDisplayChoice(work.Result) : work.Result;
-			if (empty) res = AddSanityHint(res, true);
 			ResultPanel.Set(_out, ResultFormat.Tidy(baseLine + "\r\n" + res));
 			_calcCard.Finish("计算完成");
 		}
@@ -1790,16 +1728,6 @@ public class WorkbenchPage : ContentPage
 	private string ApplyDisplayChoice(string outp)
 	{
 		return FormulaOutput.Apply(_display.SelectedIndex, outp);
-	}
-
-	/// <summary>刷新「公式显示和保存」下面的去向提示（选项 → 写到哪个窗口）。</summary>
-	private void UpdateDisplayNote()
-	{
-		if (_displayNote == null) return;
-		int mode = _display.SelectedIndex;
-		string s = FormulaOutput.Describe(mode);
-		_displayNote.Text = s;
-		_displayNote.TextColor = Color.FromArgb("#7A8794");
 	}
 
 	private XyFuncContext BuildContext(int from, int to, string func)
