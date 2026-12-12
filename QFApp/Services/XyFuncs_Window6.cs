@@ -926,7 +926,17 @@ internal sealed class Xy6FenzuEngine
 	public XyFuncContext Ctx;
 	public int ModeJishuan;                                     // 0 逍遥 1 球模 2 区域
 	public List<List<Xy6Tiaojian>> Tiaojian = new List<List<Xy6Tiaojian>>();
-	public int[] Total = new int[50];                           // 汇总（号码）
+	public int[] Total = new int[50];                           // 汇总（按 TotalCls 的值空间，不是号码）
+	/// <summary>
+	/// 累计结果的公式类与模数 —— 源码 `xiazhuB.m_nfield[54]` / `m_NewShuxingDickDA1Xy[类].m_nTotal`。
+	/// **初值 -1 = 还没有任何一组提取过**（源码 `xiazhuB = xiazhuResult` 且 `m_nfield[54] = -1`）。
+	/// 第一组提取时整份采用它（BuzouTiquDataShangchuan 41606-41611），所以 Total 天然是
+	/// **该类自己的值空间**（肖位类就是 1..12 的肖序），不是号码空间。
+	/// 旧实现把每组提取都折算成号码再累加，`ShowTongji` 又按肖位类的名表逐项取名，
+	/// 于是「肖序」被当成「号码」显示 —— 特围方案_副本 342..346 五期生肖整体错位就是这么来的。
+	/// </summary>
+	public int TotalCls = -1;
+	public int TotalMod;
 	public int GroupCur;                                        // 已处理组数
 	public int GroupTiqu;                                       // 有提取的组数
 	public int PerGroup;
@@ -1216,23 +1226,82 @@ internal sealed class Xy6FenzuEngine
 		return nRet;
 	}
 
-	/// <summary>跨组累计 —— BuzouTiquDataShangchuan 41597（非单特类的先折算成号码）。</summary>
+	/// <summary>
+	/// 跨组累计 —— 逐条对抄 BuzouTiquDataShangchuan 41597（CalXy6NewFenzuTiqu 58489 每组的
+	/// `BuzouTiquDataShangchuan(xiazhuB, xiazhu)`）：
+	///   41604-41605  子类无效（&lt;0 或越界）→ 什么都不做
+	///   41606-41611  父还没定（m_nfield[54] &lt; 0）→ **整份采用子**，类也跟着子走
+	///   41614-41618  父子同类 → 按模数逐项相加（就在该类的值空间里加）
+	///   41620-41651  父子不同类 → 两边都折成号码再加，父的类变成 0（单特类）
+	/// 旧实现无条件走「折成号码」那一支，等于把肖位类的 12 个肖序当成 12 个号码存下来，
+	/// 输出时又按肖位类名表取名 → 生肖整体错位（同套次数、名字镜像）。
+	/// </summary>
 	private void Accumulate(Xy6Rec rec, int[] tiqu)
 	{
-		if (rec == null) return;
+		if (rec == null || tiqu == null) return;
 		int mod = rec.Mod;
 		if (mod <= 0) return;
-		if (rec.Cls == 0)
+
+		// 41606-41611：父空 → 采用子
+		if (TotalCls < 0)
 		{
-			for (int n = 1; n <= 49; n++) if (tiqu[n] > 0) Total[n]++;
+			TotalCls = rec.Cls;
+			TotalMod = mod;
+			for (int v = 1; v <= mod; v++) if (tiqu[v] > 0) Total[v]++;
 			return;
 		}
-		int year = Ctx.Year;
+		// 41614-41618：同类 → 值空间内逐项相加
+		if (TotalCls == rec.Cls)
+		{
+			for (int v = 1; v <= mod; v++) if (tiqu[v] > 0) Total[v]++;
+			return;
+		}
+		// 41620-41651：跨类 → 双方折成号码，父类变 0
+		int year = Ctx == null ? DateTime.Now.Year : Ctx.Year;
+		int[] buf = new int[50];
+		int dstMod = TotalMod > 0 ? TotalMod : XyClassValue.ModOf(TotalCls);
 		for (int n = 1; n <= 49; n++)
 		{
-			int v = XyClassValue.Of(rec.Cls, n, year);
-			if (v >= 1 && v <= mod && tiqu[v] > 0) Total[n]++;
+			int v = XyClassValue.Of(TotalCls, n, year);
+			if (v >= 1 && v <= dstMod && Total[v] > 0) buf[n] += Total[v];
+			int w = XyClassValue.Of(rec.Cls, n, year);
+			if (w >= 1 && w <= mod && tiqu[w] > 0) buf[n]++;
 		}
+		for (int i = 0; i < 50; i++) Total[i] = buf[i];
+		TotalCls = 0;
+		TotalMod = 49;
+	}
+
+	/// <summary>把另一个引擎的累计并进来（目录分组提取要跨文件求和）。口径同 41597。</summary>
+	public void MergeOther(Xy6FenzuEngine other)
+	{
+		if (other == null || other.TotalCls < 0) return;
+		if (TotalCls < 0)
+		{
+			TotalCls = other.TotalCls;
+			TotalMod = other.TotalMod;
+			for (int v = 0; v < 50; v++) Total[v] += other.Total[v];
+			return;
+		}
+		if (TotalCls == other.TotalCls)
+		{
+			for (int v = 0; v < 50; v++) Total[v] += other.Total[v];
+			return;
+		}
+		int year = Ctx == null ? DateTime.Now.Year : Ctx.Year;
+		int dstMod = TotalMod > 0 ? TotalMod : XyClassValue.ModOf(TotalCls);
+		int srcMod = other.TotalMod > 0 ? other.TotalMod : XyClassValue.ModOf(other.TotalCls);
+		int[] buf = new int[50];
+		for (int n = 1; n <= 49; n++)
+		{
+			int v = XyClassValue.Of(TotalCls, n, year);
+			if (v >= 1 && v <= dstMod && Total[v] > 0) buf[n] += Total[v];
+			int w = XyClassValue.Of(other.TotalCls, n, year);
+			if (w >= 1 && w <= srcMod && other.Total[w] > 0) buf[n] += other.Total[w];
+		}
+		for (int i = 0; i < 50; i++) Total[i] = buf[i];
+		TotalCls = 0;
+		TotalMod = 49;
 	}
 
 	/// <summary>跑完所有组，返回逐组文本（原版 m_strXyTemp1 的内容）。</summary>
@@ -1283,13 +1352,18 @@ internal sealed class Xy6FenzuEngine
 	{
 		StringBuilder sb = new StringBuilder();
 		int end = Math.Max(0, Math.Min(Ctx.EndIndex, Ctx.Rows.Count - 1));
-		int[] kaichu = Xy56.Kaichu(Ctx, 0);
+		int cls = TotalCls < 0 ? 0 : TotalCls;
+		int mod = TotalMod > 0 ? TotalMod : (cls == 0 ? 49 : XyClassValue.ModOf(cls));
+		// ★/☆ 要按**累计结果的类**取本期开出值（源码 ShowXyTongjiShuju(..., anSpecialNo[54], ...)）；
+		// 按 0（单特类）取会把 12 个肖序当成 12 个号码标星。
+		int[] kaichu = Xy56.Kaichu(Ctx, cls);
 		sb.AppendLine(string.Format("{0},{1}分组提取结果数据({2}库共{3}组,每组{4}条):",
 			XyFal.TargetQiB(Ctx.Rows, end), modeText, srcName, GroupCur, PerGroup));
 		// 期数口径（2026-12-10 统一）：块头 = 目标期，FALS = 目标期位置
 		// （BaseData.cpp 58529 `%s,%s分组提取结果数据…` + `%s[FALS%04d]`，v% 与 %04d 同源）
 		sb.AppendLine(XyFal.TargetQiB(Ctx.Rows, end) + "[FALS" + XyFal.OfBase(end).ToString("0000") + "]");
-		sb.Append(Xy56.TongjiText(Total, 49, 0, Ctx.Year, kaichu, true));
+		// 58532 ShowXyTongjiShuju(anSpecialNo, ..., anSpecialNo[54], ...)：按累计结果自己的类输出
+		sb.Append(Xy56.TongjiText(Total, mod, cls, Ctx.Year, kaichu, true));
 		return sb.ToString();
 	}
 }
@@ -1899,7 +1973,9 @@ public class Xy6MuluFenzuTiqu : IXyFunc
 				body.AppendLine();
 				body.AppendLine("文件：" + Path.GetFileName(files[i]));
 				body.Append(one.RunGroups(formulas, Path.GetFileName(files[i]), showTiqu));
-				for (int v = 0; v < 50; v++) eng.Total[v] += one.Total[v];
+				// 跨文件求和也要走 41597 的口径（同类直接加，跨类折号码），
+				// 不能像原来那样无条件 `eng.Total[v] += one.Total[v]` —— 那会把不同类混在一起。
+				eng.MergeOther(one);
 				eng.GroupCur += one.GroupCur;
 				eng.GroupTiqu += one.GroupTiqu;
 				// 汇总口径沿用本文件的组大小（原版也是同一套 m_anXy6Second）
