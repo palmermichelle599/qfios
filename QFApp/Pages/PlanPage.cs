@@ -1476,6 +1476,28 @@ public class PlanPage : ContentPage
 		};
 		saveStep.Clicked += delegate { SaveStep(); };
 		_design.Children.Add(saveStep);
+		Button batchText = new Button
+		{
+			Text = "批量改文本…",
+			FontSize = 13,
+			CornerRadius = 18,
+			HeightRequest = 40,
+			WidthRequest = 130,
+			HorizontalOptions = LayoutOptions.Start,
+			BackgroundColor = Color.FromArgb("#EEF4FF"),
+			TextColor = Color.FromArgb("#1B3A8B")
+		};
+		batchText.Clicked += async delegate
+		{
+			if (_current == null || string.IsNullOrEmpty(_currentPath)) { await DisplayAlertAsync("批量改文本", "先打开一个方案。", "好"); return; }
+			try
+			{
+				string p2 = _currentPath;
+				await Navigation.PushAsync(new PlanTextBatchPage(p2, delegate { LoadPlan(p2); }));
+			}
+			catch (Exception ex) { await DisplayAlertAsync("批量改文本", ex.Message, "好"); }
+		};
+		_design.Children.Add(batchText);
 
 		_dAct.SelectedIndexChanged += delegate { ApplyDesign(); };
 		_dNum1.TextChanged += delegate { ApplyDesign(); };
