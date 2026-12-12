@@ -241,6 +241,12 @@ public class PlanEditorPage : ContentPage
 
 	// ---------------- 步骤
 
+	private VerticalStackLayout _stepRowsHost;
+	private readonly List<Border> _rowViews = new List<Border>();
+	private Label _sameHint;
+	private Button _editOneBtn, _editSameBtn, _pickSameBtn;
+	private int _selStep = -1;
+
 	private void BuildStepTab()
 	{
 		if (_doc == null)
@@ -248,17 +254,38 @@ public class PlanEditorPage : ContentPage
 			_body.Children.Add(new Label { Text = "先在「文件」里打开一个 .fan 方案。", FontSize = 14, TextColor = SubColor, Margin = new Thickness(12) });
 			return;
 		}
-		_body.Children.Add(new Label { Text = Path.GetFileName(_path) + "｜" + _doc.Scheme.StepCount + " 步", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(12, 6) });
+		_body.Children.Add(new Label { Text = Path.GetFileName(_path) + "｜" + _doc.Scheme.StepCount + " 步（点一行看详情，可直接改）", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(12, 6) });
+		_stepRowsHost = new VerticalStackLayout { Spacing = 2 };
 		_body.Children.Add(new Border
 		{
 			BackgroundColor = Colors.White,
 			StrokeThickness = 0,
 			StrokeShape = new RoundRectangle { CornerRadius = 8 },
 			Margin = new Thickness(12, 4),
-			Padding = new Thickness(10),
-			Content = _stepText
+			Padding = new Thickness(6),
+			Content = _stepRowsHost
 		});
-		_body.Children.Add(_detail);
+		_sameHint = new Label { Text = "点一行步骤看详情", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B"), Margin = new Thickness(12, 4) };
+		_body.Children.Add(_sameHint);
+		_detail.Text = "";
+		_body.Children.Add(new Border
+		{
+			BackgroundColor = Colors.White,
+			StrokeThickness = 0,
+			StrokeShape = new RoundRectangle { CornerRadius = 8 },
+			Margin = new Thickness(12, 2),
+			Padding = new Thickness(10),
+			Content = _detail
+		});
+		_editOneBtn = Small("改这一步", async delegate { await EditStepsAsync(new List<int> { _selStep }, "这一步"); });
+		_editSameBtn = Small("改这 N 个同类步骤", async delegate { await EditStepsAsync(_sameType, "同类步骤"); });
+		_pickSameBtn = Small("选其它同类步骤…", async delegate { await PickSameStepsAsync(); });
+		HorizontalStackLayout acts = new HorizontalStackLayout { Spacing = 6, Margin = new Thickness(12, 2) };
+		acts.Children.Add(_editOneBtn);
+		acts.Children.Add(_editSameBtn);
+		acts.Children.Add(_pickSameBtn);
+		_body.Children.Add(acts);
+		_body.Children.Add(Small("💾 保存 / 另存副本（编辑输出）", async delegate { await SaveCopyAsync(); }));
 		if (_stepLines.Count > _stepShown)
 		{
 			Button more = Small("加载更多步骤（已显示 " + _stepShown + " / 共 " + _stepLines.Count + " 行）", delegate
@@ -268,7 +295,92 @@ public class PlanEditorPage : ContentPage
 			});
 			_body.Children.Add(more);
 		}
+		UpdateStepButtons();
 		RenderSteps();
+	}
+
+	// RenderSteps 已合并进上方 BuildStepTab 区域的新实现
+
+	private void SelectStep(int idx)
+	{
+		if (_doc == null || idx < 0 || idx >= _doc.Scheme.StepCount) return;
+		_selStep = idx;
+		for (int i = 0; i < _rowViews.Count; i++)
+			if (_rowViews[i] != null) _rowViews[i].BackgroundColor = i == idx ? Color.FromArgb("#EAF1FF") : Colors.White;
+		_titleDetail(idx);
+		_sameType = new List<int>();
+		try
+		{
+			EdFanStep cur = _doc.Node(idx);
+			for (int i = 0; i < _doc.Scheme.StepCount; i++)
+			{
+				EdFanStep s = _doc.Node(i);
+				if (s == null) continue;
+				if (s.Window == cur.Window && s.WorkType == cur.WorkType) _sameType.Add(i);
+			}
+			_sameHint.Text = "本方案里同类步骤（窗口" + cur.Window + " 动作" + cur.WorkType + "）共 " + _sameType.Count + " 个";
+		}
+		catch { _sameHint.Text = "同类步骤统计失败"; }
+		UpdateStepButtons();
+	}
+
+	private void UpdateStepButtons()
+	{
+		try
+		{
+			if (_sameHint == null) return;
+			bool has = _selStep >= 0 && _selStep < _doc.Scheme.StepCount;
+			if (_editOneBtn != null) _editOneBtn.IsEnabled = has;
+			if (_editSameBtn != null) { _editSameBtn.IsEnabled = has && _sameType.Count > 0; _editSameBtn.Text = "改这 " + Math.Max(0, _sameType.Count) + " 个同类步骤"; }
+			if (_pickSameBtn != null) _pickSameBtn.IsEnabled = has && _sameType.Count > 1;
+		}
+		catch { }
+	}
+
+	private async Task EditStepsAsync(List<int> steps, string what)
+	{
+		if (_doc == null || steps == null || steps.Count == 0) { _status.Text = "先点一行步骤。"; return; }
+		string pick = await Pickers.Choose(this, "改哪个字段", new[] { "属性", "项数", "级别", "分析期数", "对错期数" }, 0);
+		if (string.IsNullOrEmpty(pick)) return;
+		string val = await DisplayPromptAsync("改成", pick + " 新值（整数）", "确定", "取消", "0", keyboard: Keyboard.Numeric);
+		int v;
+		if (string.IsNullOrEmpty(val) || !int.TryParse(val, out v)) return;
+		int fieldNo = pick == "属性" ? 3 : pick == "项数" ? 6 : pick == "级别" ? 0 : pick == "分析期数" ? 42 : 33;
+		int old = -1, blocks = 0;
+		HashSet<int> seen = new HashSet<int>();
+		foreach (int si in steps)
+		{
+			EdSetValue b = _doc.BlockOf(si);
+			if (b == null) continue;
+			if (old < 0) old = b.Fields[fieldNo];
+			if (seen.Add(b.Index)) blocks++;
+		}
+		string head = "将改 " + steps.Count + " 步 / " + blocks + " 块：" + pick + " " + old + "→" + v + "（" + what + "）";
+		if (!await DisplayAlertAsync("批量修改", head + "\n\n只改内存，点「保存 / 另存副本」才落盘。", "继续", "取消")) return;
+		try
+		{
+			List<KeyValuePair<int, int>> fv = new List<KeyValuePair<int, int>> { new KeyValuePair<int, int>(fieldNo, v) };
+			_doc.ApplySetFields(steps.ToArray(), fv);
+			_status.Text = "已改 " + steps.Count + " 步 / " + blocks + " 块（" + pick + " " + old + "→" + v + "），点「保存 / 另存副本」落盘";
+			_titleDetail(_selStep);
+		}
+		catch (Exception ex) { _status.Text = "批量修改失败：" + ex.Message; }
+	}
+
+	private async Task PickSameStepsAsync()
+	{
+		if (_doc == null || _sameType.Count == 0) return;
+		List<string> names = new List<string>();
+		foreach (int si in _sameType)
+		{
+			EdFanStep s = _doc.Node(si);
+			names.Add("第 " + (si + 1) + " 步  " + ActionCatalog.ActionName(s.Window, s.WorkType));
+		}
+		string pick = await Pickers.Choose(this, "选一个同类步骤（可再点一次追加）", names, 0);
+		if (string.IsNullOrEmpty(pick)) return;
+		int at = names.IndexOf(pick);
+		if (at < 0) return;
+		await EditStepsAsync(new List<int> { _sameType[at] }, "单个同类步骤");
 	}
 
 	private void RenderSteps()
