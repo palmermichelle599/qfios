@@ -1451,9 +1451,40 @@ public class PlanPage : ContentPage
 		Button pickFile = new Button { Text = "选择文件", FontSize = 12, HeightRequest = 34, Padding = new Thickness(10, 0), CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
 		pickFile.Clicked += async delegate
 		{
-			// 有些步骤（如公式挑选）参数是一个 txt 公式文件；同样存相对 XY 的写法
-			string file = await Pages.FilesPage.PickAsync(this, "选择步骤参数文件", ".txt|.xyk|.nq|.csv");
-			if (!string.IsNullOrEmpty(file)) _dText.Text = XyDirs.ToXyRelative(file);
+			// 小窗口文件浏览器：①仅当前步骤 / ②所有文本步骤同一个文件 / ③按序号依次填
+			try
+			{
+				if (_current == null || _current.Steps.Count == 0) return;
+				List<KeyValuePair<int, string>> textSteps = new List<KeyValuePair<int, string>>();
+				for (int si = 0; si < _current.Steps.Count; si++)
+				{
+					FanFile.Step st = _current.Steps[si];
+					if (st == null) continue;
+					if (FanParamEdit.StringIndex(_current, st) <= 0) continue;
+					textSteps.Add(new KeyValuePair<int, string>(si, FanParamEdit.GetText(_current, st) ?? ""));
+				}
+				string startDir = "";
+				try { startDir = UiState.Get(7, "design.textdir", ""); } catch { }
+				if (string.IsNullOrEmpty(startDir))
+				{
+					try { if (Directory.Exists(Path.Combine(XyDirs.PlanDir, "9肖"))) startDir = "9肖"; } catch { }
+				}
+				PlanFilePickerPage picker = new PlanFilePickerPage(textSteps, _sel < 0 ? 0 : _sel, startDir, delegate (int step, string rel)
+				{
+					try
+					{
+						if (step < 0 || step >= _current.Steps.Count) return;
+						FanFile.Step st = _current.Steps[step];
+						if (FanParamEdit.SetText(_current, st, rel))
+						{
+							if (step == _sel) { _dText.Text = rel; _dTextLoaded = rel; }
+						}
+					}
+					catch { }
+				});
+				await Navigation.PushModalAsync(picker);
+			}
+			catch (Exception ex) { await DisplayAlertAsync("选择文件", ex.Message, "好"); }
 		};
 		textRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		textRow.Add(pickFile, 3, 0);
