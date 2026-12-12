@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -40,8 +40,8 @@ public class PlanPage : ContentPage
 		HorizontalTextAlignment = TextAlignment.Center
 	};
 	private readonly VerticalStackLayout _list = new VerticalStackLayout { Spacing = 0 };
-	private readonly VerticalStackLayout _ops = new VerticalStackLayout { Spacing = 8 };
-	private readonly Label _result = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly VerticalStackLayout _ops = new VerticalStackLayout { Spacing = 6 };
+	private readonly Label _result = new Label { FontSize = 18, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _crumb = new Label { Text = "方案组 > 各类 > 1公式查询", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 	private readonly Button[] _tabs = new Button[3];
 	private Grid _tabBar;
@@ -472,13 +472,13 @@ public class PlanPage : ContentPage
 		Title = "方案设计 窗口7";
 		BackgroundColor = PageColor;
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(12, 8, 12, 24) };
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(12, 6, 12, 16) };
 
 		// 版式：树块固定高度（竖屏 30% 屏高，夹在 180~300pt），内容在框内横竖滚动；
 		// 这样下面的期次/连算/执行永远在首屏，不用先滚过整棵树。
 		double screenH = ScreenHeightPoints();
 		_treePanelHeight = Math.Max(190, Math.Min(320, screenH * 0.33));
-		_opTreePanelHeight = Math.Max(170, Math.Min(260, screenH * 0.28));
+		_opTreePanelHeight = Math.Max(150, Math.Min(210, screenH * 0.22));
 
 		// 功能注解 · 官方说明（窗口7 = assets/help/window7.txt）：默认 3 行，可展开
 		View planHelp = HelpCard.Build(7);
@@ -771,82 +771,33 @@ public class PlanPage : ContentPage
 		_ops.Children.Add(op1);
 
 		Grid op2 = new Grid { ColumnSpacing = 6 };
-		for (int i = 0; i < 2; i++) op2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		op2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		op2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		op2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		op2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		op2.Add(F("同位", _opTongwei), 0, 0);
 		op2.Add(F("计算方案", _opCalc), 1, 0);
+		Button clear = new Button { Text = "清除", BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor, CornerRadius = 10, HeightRequest = 38, WidthRequest = 76, VerticalOptions = LayoutOptions.End };
+		clear.Clicked += delegate { _result.Text = ""; };
+		op2.Add(clear, 2, 0);
+		HorizontalStackLayout detail2 = new HorizontalStackLayout { Spacing = 3, VerticalOptions = LayoutOptions.End, Margin = new Thickness(4, 0, 0, 6) };
+		detail2.Children.Add(_opDetail);
+		detail2.Children.Add(new Label { Text = "详细介绍", FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		op2.Add(detail2, 3, 0);
 		_ops.Children.Add(op2);
 
-		Grid op3 = new Grid { ColumnSpacing = 6 };
-		op3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		op3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		op3.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		HorizontalStackLayout detail = new HorizontalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center };
-		detail.Children.Add(_opDetail);
-		detail.Children.Add(new Label { Text = "详细内容", FontSize = 12, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center });
-		op3.Add(detail, 0, 0);
-		Button exec = new Button { Text = "执行", BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, CornerRadius = 10, HeightRequest = 38, WidthRequest = 90, VerticalOptions = LayoutOptions.Center };
-		_execBtn = exec;
-		exec.IsVisible = false;   // 执行入口统一到页头「▶ 开始 / ⏹ 停止」，运算页不再放第二个「执行」
-		exec.Clicked += delegate
-		{
-			if (_running)
-			{
-				StopRun();
-				return;
-			}
-			string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
-			// 「计算方案」下拉里的「目录连算」和「更多功能」里的那一项是同一件事，
-			// 统一走 RunMoreAsync：只有那条路会按源码口径把结果写进 XY\方案连算（61058/61069）。
-			if (f == "目录连算") { _ = RunMoreAsync("目录连算"); return; }
-			_ = RunAsync(f, _opTerms.Text);
-		};
-		op3.Add(exec, 1, 0);
-		Button clear = new Button { Text = "清除", BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor, CornerRadius = 10, HeightRequest = 38, WidthRequest = 90, VerticalOptions = LayoutOptions.Center };
-		clear.Clicked += delegate { _result.Text = ""; };
-		op3.Add(clear, 2, 0);
-		_ops.Children.Add(op3);
-
-		// 「更多功能」：照逍遥窗口7 的「功能」下拉（Dth742.rc:2117-2135 的 IDC_XIAOYAO7_COMBO8，
-		// 12 项 = 计算方案 + 下面这 11 项）补的方案级功能。不排一长串按钮，全部收进一个下拉菜单，
-		// 点「更多功能 ▾」在页面底部弹出（见 ShowMoreMenu），每项跑完都有弹框 + 结果区 + 状态行的反馈。
-		Grid opMore = new Grid { ColumnSpacing = 6 };
-		opMore.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		opMore.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		Button moreBtn = new Button
-		{
-			Text = "更多功能 ▾",
-			BackgroundColor = Color.FromArgb("#EEF2F6"),
-			TextColor = TitleColor,
-			CornerRadius = 10,
-			HeightRequest = 34,
-			WidthRequest = 104,
-			FontSize = 12,
-			VerticalOptions = LayoutOptions.Center
-		};
+		// 「更多功能 ▾ / 复制结果 / 分享」并排一行（靠右），不再各占一行
+		Grid opActions = new Grid { ColumnSpacing = 6 };
+		opActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		opActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		opActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		opActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		_moreStatus = new Label { Text = "", IsVisible = false, FontSize = 10, TextColor = SubColor, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+		opActions.Add(_moreStatus, 0, 0);
+		Button moreBtn = new Button { Text = "更多功能 ▾", BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor, CornerRadius = 8, HeightRequest = 32, WidthRequest = 96, FontSize = 11, VerticalOptions = LayoutOptions.Center };
 		moreBtn.Clicked += delegate { ShowMoreMenu(); };
-		opMore.Add(moreBtn, 0, 0);
-		_moreStatus = new Label
-		{
-			Text = "",
-			IsVisible = false,
-			FontSize = 11,
-			TextColor = SubColor,
-			VerticalOptions = LayoutOptions.Center,
-			LineBreakMode = LineBreakMode.TailTruncation
-		};
-		opMore.Add(_moreStatus, 1, 0);
-		_ops.Children.Add(opMore);
-
-		HorizontalStackLayout shareRow = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End };
-		Button copyRes = new Button
-		{
-			Text = "📋 复制结果",
-			FontSize = 12,
-			HeightRequest = 34,
-			CornerRadius = 8,
-			BackgroundColor = Color.FromArgb("#EEF2F6"),
-			TextColor = Color.FromArgb("#1F2A36")
-		};
+		opActions.Add(moreBtn, 1, 0);
+		Button copyRes = new Button { Text = "📋", FontSize = 14, HeightRequest = 32, WidthRequest = 42, CornerRadius = 8, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36"), VerticalOptions = LayoutOptions.Center };
 		copyRes.Clicked += async delegate
 		{
 			try
@@ -859,16 +810,8 @@ public class PlanPage : ContentPage
 				await DisplayAlert("复制失败", ex.Message, "好");
 			}
 		};
-		shareRow.Children.Add(copyRes);
-		Button shareRes = new Button
-		{
-			Text = "📤 分享",
-			FontSize = 12,
-			HeightRequest = 34,
-			CornerRadius = 8,
-			BackgroundColor = Color.FromArgb("#2F6BFF"),
-			TextColor = Colors.White
-		};
+		opActions.Add(copyRes, 2, 0);
+		Button shareRes = new Button { Text = "📤", FontSize = 14, HeightRequest = 32, WidthRequest = 42, CornerRadius = 8, Padding = new Thickness(0), BackgroundColor = Color.FromArgb("#2F6BFF"), TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
 		shareRes.Clicked += async delegate
 		{
 			try
@@ -885,8 +828,8 @@ public class PlanPage : ContentPage
 				await DisplayAlert("分享失败", ex.Message, "好");
 			}
 		};
-		shareRow.Children.Add(shareRes);
-		_ops.Children.Add(shareRow);
+		opActions.Add(shareRes, 3, 0);
+		_ops.Children.Add(opActions);
 
 		_calcCard = new CalcProgressCard();
 		_ops.Children.Add(_calcCard);
@@ -894,7 +837,9 @@ public class PlanPage : ContentPage
 		_progress.IsVisible = false;
 		_ops.Children.Add(_progText);
 
-		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = 220 });
+		// 结果区：占屏幕下半部分（约 55%），不再固定 220 —— 可见行数明显变多
+		double resultH = Math.Max(360, Math.Min(760, ScreenHeightPoints() * 0.55));
+		_ops.Children.Add(new ScrollView { Content = _result, HeightRequest = resultH });
 		BuildDesign();
 		root.Children.Add(_design);
 		root.Children.Add(_infoPanel);

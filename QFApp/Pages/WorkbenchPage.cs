@@ -97,7 +97,7 @@ public class WorkbenchPage : ContentPage
 	private static int s_mod = 49;
 	private static int s_dir = 6;   // 计算方向：0..5 平码一~六，6 特别号
 	private readonly Picker _dir = new Picker { Title = "计算方向", WidthRequest = 110 };
-	private readonly Label _out = new Label { FontSize = 12, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
+	private readonly Label _out = new Label { FontSize = 18, TextColor = TitleColor, FontFamily = "Menlo", LineHeight = 1.35, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _info = new Label { FontSize = 12, TextColor = SubColor };
 	/// <summary>从公式库导入的公式（窗口1 用；非空时查询只算这些，不再用参数池）。</summary>
 	private string _imported = "";
@@ -233,7 +233,7 @@ public class WorkbenchPage : ContentPage
 
 		BackgroundColor = PageColor;
 
-		VerticalStackLayout root = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(16, 8, 16, 24) };
+		VerticalStackLayout root = new VerticalStackLayout { Spacing = 6, Padding = new Thickness(12, 6, 12, 16) };
 		
 		root.Children.Add(_info);
 
@@ -375,137 +375,6 @@ public class WorkbenchPage : ContentPage
 		r7.Add(_stopBtn, 2, 0);
 		form.Children.Add(r7);
 
-		// ⑦½ 功能注解：默认只占一行「功能注解 · 点开」，点开才显示官方说明 + 本功能注解；
-		// 展开状态按窗口记在 UiState（ui.windowN.helpOpen），下次进来还是上次的状态。
-		Border docBox = new Border
-		{
-			BackgroundColor = Color.FromArgb("#F6F8FA"),
-			Stroke = Color.FromArgb("#E5EAF0"),
-			StrokeThickness = 1,
-			StrokeShape = new RoundRectangle { CornerRadius = 8 },
-			Padding = new Thickness(10, 2)
-		};
-		bool docOpen = UiState.Get(_win, HelpCard.OpenKey, false);
-		Label docHead = new Label
-		{
-			Text = docOpen ? "功能注解 · 收起" : "功能注解 · 点开",
-			FontSize = 11,
-			TextColor = Color.FromArgb("#2F6BFF"),
-			FontAttributes = FontAttributes.Bold,
-			VerticalOptions = LayoutOptions.Center,
-			VerticalTextAlignment = TextAlignment.Center
-		};
-		Label docCaret = new Label
-		{
-			Text = docOpen ? "▴" : "▾",
-			FontSize = 11,
-			TextColor = Color.FromArgb("#2F6BFF"),
-			VerticalOptions = LayoutOptions.Center,
-			VerticalTextAlignment = TextAlignment.Center
-		};
-		Grid docHeadRow = new Grid
-		{
-			HeightRequest = 30,
-			ColumnSpacing = 4,
-			ColumnDefinitions =
-			{
-				new ColumnDefinition { Width = GridLength.Star },
-				new ColumnDefinition { Width = GridLength.Auto }
-			}
-		};
-		docHeadRow.Add(docHead, 0, 0);
-		docHeadRow.Add(docCaret, 1, 0);
-
-		VerticalStackLayout docIn = new VerticalStackLayout { Spacing = 2, IsVisible = docOpen };
-
-		// 官方说明（窗口号来自 WindowSpecs，帮助文本已清洗成手机可读）
-		string helpText = WindowHelp.Of(_spec == null ? 0 : _spec.WindowNo);
-		_helpDoc = new Label
-		{
-			FontSize = 10,
-			TextColor = Color.FromArgb("#5A6672"),
-			LineHeight = 1.15,
-			LineBreakMode = LineBreakMode.WordWrap,
-			MaxLines = 3,
-			Text = helpText,
-			IsVisible = helpText.Length > 0
-		};
-		docIn.Children.Add(_helpDoc);
-		_helpMore = new Button
-		{
-			Text = "展开官方说明 ▾",
-			FontSize = 10,
-			HeightRequest = 26,
-			Padding = new Thickness(6, 0),
-			CornerRadius = 6,
-			BackgroundColor = Colors.Transparent,
-			TextColor = Color.FromArgb("#2F6BFF"),
-			HorizontalOptions = LayoutOptions.Start,
-			IsVisible = WindowHelp.LineCount(helpText) > 3
-		};
-		_helpMore.Clicked += delegate
-		{
-			_helpExpanded = !_helpExpanded;
-			if (_helpDoc != null) _helpDoc.MaxLines = _helpExpanded ? -1 : 3;
-			_helpMore.Text = _helpExpanded ? "收起官方说明 ▴" : "展开官方说明 ▾";
-		};
-		docIn.Children.Add(_helpMore);
-		docIn.Children.Add(new BoxView
-		{
-			HeightRequest = 1,
-			Color = Color.FromArgb("#E3E9F0"),
-			Margin = new Thickness(0, 4),
-			IsVisible = helpText.Length > 0
-		});
-		docIn.Children.Add(new Label { Text = "本功能", FontSize = 10, TextColor = Color.FromArgb("#7A8794"), FontAttributes = FontAttributes.Bold });
-		_funcDoc = new Label
-		{
-			FontSize = 10,
-			TextColor = Color.FromArgb("#5A6672"),
-			LineHeight = 1.15,
-			LineBreakMode = LineBreakMode.WordWrap,
-			MaxLines = 3
-		};
-		docIn.Children.Add(_funcDoc);
-		_funcDocMore = new Button
-		{
-			Text = "展开 ▾",
-			FontSize = 10,
-			HeightRequest = 26,
-			Padding = new Thickness(6, 0),
-			CornerRadius = 6,
-			BackgroundColor = Colors.Transparent,
-			TextColor = Color.FromArgb("#2F6BFF"),
-			HorizontalOptions = LayoutOptions.Start,
-			IsVisible = false
-		};
-		_funcDocMore.Clicked += delegate
-		{
-			_funcDocExpanded = !_funcDocExpanded;
-			if (_funcDoc != null) _funcDoc.MaxLines = _funcDocExpanded ? -1 : 3;
-			_funcDocMore.Text = _funcDocExpanded ? "收起 ▴" : "展开 ▾";
-		};
-		docIn.Children.Add(_funcDocMore);
-
-		TapGestureRecognizer docTap = new TapGestureRecognizer();
-		docTap.Tapped += delegate
-		{
-			docOpen = !docOpen;
-			docHead.Text = docOpen ? "功能注解 · 收起" : "功能注解 · 点开";
-			docCaret.Text = docOpen ? "▴" : "▾";
-			docIn.IsVisible = docOpen;
-			UiState.Set(_win, HelpCard.OpenKey, docOpen);
-		};
-		docHeadRow.GestureRecognizers.Add(docTap);
-
-		VerticalStackLayout docOut = new VerticalStackLayout { Spacing = 0 };
-		docOut.Children.Add(docHeadRow);
-		docOut.Children.Add(docIn);
-		docBox.Content = docOut;
-		form.Children.Add(docBox);
-
-		form.Children.Add(_funcNote);
-		UpdateFuncDoc();   // 初始按当前功能填一次注解
 
 		box.Content = form;
 		_formHost = box;
@@ -518,7 +387,9 @@ public class WorkbenchPage : ContentPage
 			Stroke = Color.FromArgb("#E8ECF1"),
 			StrokeThickness = 1,
 			StrokeShape = new RoundRectangle { CornerRadius = 12 },
-			Padding = new Thickness(12)
+			Padding = new Thickness(8),
+			// 结果区至少占半屏（约 55%），设置区只占上面一小截
+			HeightRequest = Math.Max(340, ScreenHeightDip() * 0.55)
 		};
 		VerticalStackLayout outIn = new VerticalStackLayout { Spacing = 6 };
 
@@ -1913,6 +1784,18 @@ public class WorkbenchPage : ContentPage
 		return sb.ToString();
 	}
 
+
+	/// <summary>屏幕高度（DIP，去掉像素密度）：用来让结果区至少占半屏。</summary>
+	private static double ScreenHeightDip()
+	{
+		try
+		{
+			Microsoft.Maui.Devices.DisplayInfo d = Microsoft.Maui.Devices.DeviceDisplay.MainDisplayInfo;
+			double s = d.Density <= 0 ? 1 : d.Density;
+			return d.Height / s;
+		}
+		catch { return 800; }
+	}
 	private static string DoVerify(int a, int b, List<FormulaParser.Formula> formulas, int topN, string note, string func = "")
 	{
 		// 照原版 GetXyGongshiYangzhengData 的输出格式：公式头 → 统计行 → 逐期明细

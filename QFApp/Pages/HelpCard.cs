@@ -22,6 +22,13 @@ internal static class HelpCard
 
 	public static View Build(int windowNo)
 	{
+		// 用户要求：界面上不再显示「功能注解 / 官方说明 / 帮助卡」（帮助原文文件保留在
+		// Resources\Raw\qf\help\windowN.txt，需要时仍可查；这里只是不渲染）。
+		return null;
+	}
+
+	private static View BuildLegacy(int windowNo)
+	{
 		string text = WindowHelp.Of(windowNo);
 		if (string.IsNullOrEmpty(text)) return null;
 

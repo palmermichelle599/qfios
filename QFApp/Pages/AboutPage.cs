@@ -50,7 +50,7 @@ public class AboutPage : ContentPage
 		root.Children.Add(titleBtn);
 		root.Children.Add(new Label { Text = "版本 " + Theme.BuildStamp, FontSize = 12, TextColor = SubColor });
 
-		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n当前模式：" + AppMode.Text + "（首页可切换在线/离线；离线只用本地缓存和包内数据）"));
+		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n当前模式：" + AppMode.Text + "（首页可切换在线/离线）"));
 
 		string planDir = "";
 		try
@@ -80,8 +80,7 @@ public class AboutPage : ContentPage
 		{
 			attrLine = "读取失败：" + ex.Message;
 		}
-		root.Children.Add(Card("自定属性 / 自定参数", attrLine + "\n" + attrDetail
-			+ "\n（XY 里放了 自定属性.sh5 / 自定参数.ca5 就优先用它们；自己替换的文件优先，内置的只在缺失时补位）"));
+		root.Children.Add(Card("自定属性 / 自定参数", attrLine + "\n" + attrDetail));
 
 		// 越狱/Filza：直接把沙盒目录露出来，方便用 Filza 拖文件
 		string dataDir = "";
@@ -153,9 +152,7 @@ public class AboutPage : ContentPage
 		((VerticalStackLayout)fileCard.Content).Children.Add(fileBtns);
 		root.Children.Add(fileCard);
 
-		root.Children.Add(Card("统计口径", "生肖＝号码相对位（(n-1)%12+1），永不随年份变；\n肖位按「今年」推算；五行按甲子偏移逐年轮换；波色固定。\n2026 马 = 01/13/25/37/49。"));
 
-		root.Children.Add(Card("功能", "窗口1–9 全部功能已移植：公式查询/验证/批量/统计/综合/分组/方案/随机/脚本，\n共 74 个原版功能（注册名 98 个）。"));
 
 		Content = new ScrollView { Content = root };
 	}
