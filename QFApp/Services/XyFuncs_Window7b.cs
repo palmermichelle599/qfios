@@ -272,6 +272,16 @@ internal sealed class XyFanState
 /// <summary>步骤文本 ↔ 次数数组（TiquTiaojianData 的输入/输出口径）。</summary>
 internal static class XyFanText
 {
+	/// <summary>
+	/// 静态构造：注册 GBK/GB18030 代码页。
+	/// .NET 只内置 Unicode/ASCII/Latin1；不注册 CodePages，`Encoding.GetEncoding(936)` 会抛异常，
+	/// 方案里的中文条件（GBK）就解不出来 → 查询匹配 0 条（手机端原来没注册，桌面版在别处注册过）。
+	/// </summary>
+	static XyFanText()
+	{
+		try { System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); } catch { }
+	}
+
 	public static int Clamp(int v, int lo, int hi)
 	{
 		if (v < lo) return lo;

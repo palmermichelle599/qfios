@@ -10,6 +10,10 @@ public class App : Application
 {
 	protected override Window CreateWindow(IActivationState activationState)
 	{
+		// GBK/GB18030 代码页：.NET 默认只带 Unicode/ASCII，方案文本（逍遥 .fan 里的中文条件是 GBK）
+		// 没有注册代码页就解不出来 → 条件变乱码 → 查询一条公式都匹配不到。
+		// 桌面版在 PlanOps.Init() 注册过，手机端原来没注册，这里补上（越早越好）。
+		try { System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance); } catch { }
 		// 三肖统计：到点自动补星（后台每分钟检查，过了开奖时间就拉数据）
 		try { Services.StarKeeper.Start(); } catch { }
 		// 抓取定时器：开奖时间（新澳 21:36）之后自动补一次；常驻也靠它，5 分钟检查一次（失败静默）
