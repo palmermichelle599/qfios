@@ -2323,7 +2323,7 @@ public class PlanPage : ContentPage
 			return;
 		}
 		// 每次改结构先留一份原样备份，然后重载流程树；成功只在底部闪一行灰字，不弹框
-		WritePlanAndReload(data, result, newIndex, "已加子步骤：第 " + (parent + 1) + " 步下面（原文件已备份为 .fan.bak）");
+		WritePlanAndReload(data, result, newIndex, "已加子步骤：第 " + (parent + 1) + " 步下面");
 	}
 
 	private string CurDir
@@ -3559,7 +3559,7 @@ public class PlanPage : ContentPage
 		try
 		{
 			// oldData 为空说明调用方没拿到磁盘原字节，这时不写 .bak，免得把唯一一份原样冲掉
-			if (oldData != null && oldData.Length > 0) FanGuard.Write(_currentPath + ".bak", oldData);
+			// 用户要求：不生成 .bak 备份，直接写回方案文件
 			FanGuard.Write(_currentPath, newData);
 		}
 		catch (Exception ex)

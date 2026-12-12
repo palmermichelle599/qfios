@@ -519,7 +519,7 @@ public static class PlanGenFuncs
 			if (writeBack)
 			{
 				it.Dest = fan;
-				it.Action = "修改(先备份 .bak)";
+				it.Action = "修改";
 			}
 			else
 			{
@@ -545,7 +545,7 @@ public static class PlanGenFuncs
 		p.Detail = "源码 59004/59093：递归扫目录里每个 .fan，找窗口6 动作1 的设置值，按 同位/最低同位/绝对同位/"
 			+ "最高同位/同次/最高绝对同位 拼出提取条件文本；再把这个文本写进每个窗口1 动作12/13（幸运同位/幸运妹妹同位）"
 			+ "步骤的字符串参数（PosPathfile=1）。\n"
-			+ (writeBack ? "本次会**原地改**逍遥方案组里的文件，改前每个文件留一份 .bak。\n" : "本次不改逍遥：改好的副本写到 " + root + " 下同样的相对路径。\n")
+			+ (writeBack ? "本次会原地改逍遥方案组里的文件。\n" : "本次不改逍遥：改好的副本写到 " + root + " 下同样的相对路径。\n")
 			+ "有幸运条件且能找到窗口1 动作12/13 的方案 " + modified + " 个，跳过 " + skipped + " 个。\n";
 		for (int i = 0; i < skipWhy.Count; i++) p.Detail += "  跳过·" + skipWhy[i] + "\n";
 		if (p.Items.Count > 0) p.Detail += "前几个：\n" + Head(p.Items, 6);
@@ -654,11 +654,7 @@ public static class PlanGenFuncs
 		if (check.Root == null || check.Flat.Count != sc.Flat.Count)
 			throw new InvalidOperationException("写回后复核失败（步骤数变了）");
 
-		if (writeBack && string.Equals(Path.GetFullPath(it.Dest), Path.GetFullPath(it.Src), StringComparison.OrdinalIgnoreCase))
-		{
-			string bak = it.Src + ".bak";
-			if (!File.Exists(bak)) File.Copy(it.Src, bak, true);
-		}
+		// 用户要求：不生成 .bak 备份（原地改就直接覆盖）
 		Write(it.Dest, sc2.Data);
 	}
 
