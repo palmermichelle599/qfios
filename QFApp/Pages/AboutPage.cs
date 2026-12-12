@@ -48,7 +48,20 @@ public class AboutPage : ContentPage
 			await ShowUiMemoryResetAsync();
 		};
 		root.Children.Add(titleBtn);
-		root.Children.Add(new Label { Text = "版本 " + Theme.BuildStamp, FontSize = 12, TextColor = SubColor });
+		root.Children.Add(new Label { Text = "数据大师 电脑版 v" + QFApp.Services.BuildInfo.AppVersion, FontSize = 13, TextColor = TitleColor });
+		root.Children.Add(new Label { Text = "引擎 " + QFApp.Services.BuildInfo.EngineBuild, FontSize = 12, TextColor = SubColor });
+		try
+		{
+			int latest = 0, count = 0;
+			foreach (Draw d in DrawStore.Rows)
+			{
+				if (d == null) continue;
+				count++;
+				if (d.Balls != null && d.Balls.Length >= 7) latest = d.Period;
+			}
+			root.Children.Add(new Label { Text = "数据 " + latest + " 期（" + System.IO.Path.GetFileName(DrawRepo.LocalPath(DrawRepo.Cur)) + "，共 " + count + " 期）", FontSize = 12, TextColor = SubColor });
+		}
+		catch { }
 
 		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n当前模式：" + AppMode.Text + "（首页可切换在线/离线）"));
 
