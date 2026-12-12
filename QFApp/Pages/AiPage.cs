@@ -397,7 +397,7 @@ public class AiPage : ContentPage
 		});
 		Button docs = Btn("📚 资料", false, delegate
 		{
-			RunSafe(() => Navigation.PushModalAsync(Modal(new DocPage())), "打开资料页");
+			RunSafe(() => Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(Modal(new DocPage()))), "打开资料页");
 		});
 		form.Children.Add(docs);
 
@@ -467,7 +467,7 @@ public class AiPage : ContentPage
 		modelRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 		Button models = Btn("📦 模型", true, delegate
 		{
-			RunSafe(() => Navigation.PushModalAsync(Modal(new ModelPage())), "打开模型页");
+			RunSafe(() => Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(Modal(new ModelPage()))), "打开模型页");
 		});
 		models.WidthRequest = 100;
 		models.HeightRequest = 30;
@@ -485,7 +485,7 @@ public class AiPage : ContentPage
 		};
 		grabData.Clicked += delegate
 		{
-			RunSafe(() => Navigation.PushModalAsync(Modal(new AiGrabPage())), "打开 AI 抓数据");
+			RunSafe(() => Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(Modal(new AiGrabPage()))), "打开 AI 抓数据");
 		};
 		toggle.VerticalOptions = LayoutOptions.Center;
 		modelRow.Add(models, 0, 0);

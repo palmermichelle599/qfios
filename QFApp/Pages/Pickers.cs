@@ -33,13 +33,13 @@ namespace QFApp.Pages
 				// 普通导航栈优先；PushAsync 不可用（页面不在 NavigationPage 里）时退回模态，
 				// 不能像以前那样静默 return "" —— 调用方会表现为「点了没反应」。
 				if (host.Navigation != null) await host.Navigation.PushAsync(page);
-				else await host.Navigation.PushModalAsync(new NavigationPage(page), false);
+				else await host.Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(page)), false);
 			}
 			catch
 			{
 				try
 				{
-					await host.Navigation.PushModalAsync(new NavigationPage(page), false);
+					await host.Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(page)), false);
 				}
 				catch
 				{

@@ -33,7 +33,25 @@ public class HomePage : ContentPage
 		Title = Theme.AppTitle;
 		BackgroundColor = Theme.PageBackground;
 
-		Content = new ScrollView { Content = BuildRoot() };
+		// 首屏构建失败也要能看到原因，不能白屏
+		try
+		{
+			Content = new ScrollView { Content = BuildRoot() };
+		}
+		catch (Exception ex)
+		{
+			try { QFApp.Services.UiPerf.Crash("主页·构建", ex); } catch { }
+			Content = new ScrollView
+			{
+				Content = new Label
+				{
+					Text = "加载失败：" + ex.GetType().Name + " " + ex.Message + "\n\n" + (ex.StackTrace ?? ""),
+					FontSize = 12,
+					TextColor = Color.FromArgb("#E53935"),
+					Margin = new Thickness(16)
+				}
+			};
+		}
 		_ = RefreshDrawsAsync();
 		_ = XyDirs.EnsureAsync();   // 首次运行把包内 .fan 方案导入 XY\方案组
 	}
@@ -327,7 +345,7 @@ public class HomePage : ContentPage
 		{
 			// 独立整页：有自己的标题栏与返回，不影响方案页状态
 			try { _ = Navigation.PushAsync(new PlanEditorPage()); }
-			catch { try { _ = Navigation.PushModalAsync(new NavigationPage(new PlanEditorPage())); } catch { } }
+			catch { try { _ = Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(new PlanEditorPage()))); } catch { } }
 		}));
 
 		root.Children.Add(Section("数据与设置"));
@@ -340,7 +358,7 @@ public class HomePage : ContentPage
 			}
 			catch
 			{
-				try { _ = Navigation.PushModalAsync(new NavigationPage(new DrawListPage())); } catch { }
+				try { _ = Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(new DrawListPage()))); } catch { }
 			}
 		}));
 		root.Children.Add(Row("⚙️", "自定义属性", "大年初一变肖 · 属性库 " + XyAttr.Count + " 条", delegate

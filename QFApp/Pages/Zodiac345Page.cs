@@ -180,7 +180,7 @@ public class Zodiac345Page : ContentPage
 			try { await Navigation.PushAsync(new Zodiac345HistoryPage()); }
 			catch
 			{
-				try { await Navigation.PushModalAsync(new NavigationPage(new Zodiac345HistoryPage())); } catch { }
+				try { await Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(new Zodiac345HistoryPage()))); } catch { }
 			}
 		};
 		root.Children.Add(hist);
@@ -283,7 +283,7 @@ public class Zodiac345Page : ContentPage
 		}
 		catch
 		{
-			try { await Navigation.PushModalAsync(new NavigationPage(new ScrapeSourcePage())); } catch { }
+			try { await Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(new ScrapeSourcePage()))); } catch { }
 		}
 	}
 

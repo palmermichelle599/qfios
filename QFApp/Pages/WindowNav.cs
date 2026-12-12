@@ -345,7 +345,7 @@ internal static class WindowNav
 				// 页面不在导航栈里（异常场景）：退回模态打开，至少能切过去
 				Page root = Application.Current != null ? Application.Current.MainPage : null;
 				if (root == null) return;
-				await root.Navigation.PushModalAsync(new NavigationPage(target));
+				await root.Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(target)));
 			}
 		}
 		catch (Exception ex)

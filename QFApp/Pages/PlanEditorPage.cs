@@ -100,8 +100,16 @@ public class PlanEditorPage : ContentPage
 		rootGrid.Add(_status, 0, 3);
 		Content = rootGrid;
 
-		SetTab(0);
-		_ = LoadDirAsync("");
+		try
+		{
+			SetTab(0);
+			_ = LoadDirAsync("");
+		}
+		catch (Exception ex)
+		{
+			try { QFApp.Services.UiPerf.Crash("方案编辑器·首屏", ex); } catch { }
+			try { _status.Text = "加载失败：" + ex.Message; } catch { }
+		}
 	}
 
 	private Button Small(string text, EventHandler click)
@@ -184,7 +192,7 @@ public class PlanEditorPage : ContentPage
 				return r;
 			});
 		}
-		catch (Exception ex) { _status.Text = "读取失败：" + ex.Message; }
+		catch (Exception ex) { try { QFApp.Services.UiPerf.Crash("方案编辑器·读取目录", ex); } catch { } _status.Text = "读取失败：" + ex.Message; }
 		if (list != null) foreach (PlanEntry e in list) _all.Add(e);
 		ApplyFilter();
 		_status.Text = "目录 " + _all.Count + " 项";

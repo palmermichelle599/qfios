@@ -1482,7 +1482,7 @@ public class PlanPage : ContentPage
 					}
 					catch { }
 				});
-				await Navigation.PushModalAsync(picker);
+				await Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(picker));
 			}
 			catch (Exception ex) { await DisplayAlertAsync("选择文件", ex.Message, "好"); }
 		};
@@ -3908,7 +3908,22 @@ public class PlanPage : ContentPage
 				catch (Exception ex) { QFApp.Services.UiPerf.Crash("方案页·建树", ex); }
 				try { if (_runBtn != null) _runBtn.IsEnabled = true; if (_opsEntryBtn != null) _opsEntryBtn.IsEnabled = true; } catch { }
 				if (__seq != _planBuildSeq || !string.Equals(path, _currentPath, StringComparison.Ordinal)) return;
-				if (__lines == null) return;
+				if (__lines == null)
+				{
+					// 后台建树失败：回退同步建树，保证步骤树能显示（可用性优先于性能）
+					try
+					{
+						__lines = BuildTreeLines(nodeRows, path, badSteps, out __cols, out __nodes);
+					}
+					catch (Exception ex2) { QFApp.Services.UiPerf.Crash("方案页·建树回退", ex2); }
+				}
+				if (__lines == null || __lines.Count == 0)
+				{
+					// 回退也失败：明确显示「解析失败」，不留空白
+					try { if (_flow != null) _flow.Text = "解析失败：步骤树没建出来（已回退同步仍失败）。点「刷新列表」或重新打开方案。"; } catch { }
+					try { if (_runBtn != null) _runBtn.IsEnabled = true; if (_opsEntryBtn != null) _opsEntryBtn.IsEnabled = true; } catch { }
+					return;
+				}
 				treeLines = __lines;
 				treeColors2 = __cols;
 				tbNodes2 = __nodes;

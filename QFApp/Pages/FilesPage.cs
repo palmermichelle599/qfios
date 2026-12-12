@@ -561,7 +561,7 @@ public class FilesPage : ContentPage
 			}
 			else
 			{
-				await host.Navigation.PushModalAsync(new NavigationPage(page), false);
+				await host.Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(page)), false);
 			}
 		}
 		catch
@@ -613,7 +613,7 @@ public class FilesPage : ContentPage
 		{
 			INavigation nav = host.Navigation;
 			if (nav != null) await nav.PushAsync(page);
-			else await host.Navigation.PushModalAsync(new NavigationPage(page), false);
+			else await host.Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(new NavigationPage(page)), false);
 		}
 		catch
 		{

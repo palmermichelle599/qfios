@@ -16,6 +16,19 @@ namespace QFApp.Services;
 /// </summary>
 public static class UiPerf
 {
+		/// <summary>所有模态页统一全屏（iOS 默认 pageSheet 会从底部半屏弹出）。</summary>
+		public static Microsoft.Maui.Controls.Page Modal(Microsoft.Maui.Controls.Page page)
+		{
+			try
+			{
+				if (page == null) return page;
+				Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.Page.SetModalPresentationStyle(
+					page.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>(),
+					Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
+			}
+			catch { }
+			return page;
+		}
 	public const long SlowMs = 200;
 
 	private static readonly object Gate = new object();

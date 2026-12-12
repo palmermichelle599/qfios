@@ -58,7 +58,7 @@ internal static class PickList
 						Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
 				}
 				catch { }
-				await page.Navigation.PushModalAsync(np);
+				await page.Navigation.PushModalAsync(QFApp.Services.UiPerf.Modal(np));
 			}
 			catch (Exception ex)
 			{
