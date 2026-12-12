@@ -276,6 +276,79 @@ public static class AiConfig
 	/// 任何失败都返回 <see cref="UpdateStatus.Failed"/> 且保留旧配置；不抛异常。
 	/// </summary>
 	/// <param name="source">调用来源（只写进日志注释，如「启动」「手动」）。</param>
+	/// <summary>保存 API Key：Preferences(ai_key) + XY\AI配置.json 的 apiKey 字段（两边都存，读时 Preferences 优先）。</summary>
+	public static void SaveApiKey(string key)
+	{
+		try
+		{
+			Microsoft.Maui.Storage.Preferences.Set("ai_key", key ?? "");
+		}
+		catch (Exception ex) { LastError = "Preferences 写入失败：" + ex.Message; }
+		try
+		{
+			string path = FilePath;
+			string json = System.IO.File.Exists(path) ? System.IO.File.ReadAllText(path) : "{}";
+			string esc = (key ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+			int at = json.IndexOf("\"apiKey\"", StringComparison.Ordinal);
+			if (at >= 0)
+			{
+				int colon = json.IndexOf(':', at);
+				if (colon > 0)
+				{
+					int q1 = json.IndexOf('"', colon + 1);
+					if (q1 > 0)
+					{
+						int q2 = q1 + 1;
+						while (q2 < json.Length && json[q2] != '"') q2++;
+						if (q2 < json.Length) json = json.Substring(0, q1 + 1) + esc + json.Substring(q2);
+					}
+				}
+			}
+			else
+			{
+				int close = json.LastIndexOf('}');
+				if (close < 0) json = "{\"apiKey\":\"" + esc + "\"}";
+				else
+				{
+					string head = json.Substring(0, close).TrimEnd();
+					string comma = head.EndsWith("{", StringComparison.Ordinal) ? "" : ",";
+					json = head + comma + "\"apiKey\":\"" + esc + "\"" + json.Substring(close);
+				}
+			}
+			System.IO.File.WriteAllText(path, json);
+		}
+		catch (Exception ex) { LastError = "AI配置.json 写入失败：" + ex.Message; }
+	}
+
+	/// <summary>读已保存的 Key：Preferences 优先，其次 XY\AI配置.json 的 apiKey。</summary>
+	public static string SavedKey
+	{
+		get
+		{
+			try
+			{
+				string k = Microsoft.Maui.Storage.Preferences.Get("ai_key", "");
+				if (!string.IsNullOrEmpty(k)) return k;
+			}
+			catch { }
+			try
+			{
+				string path = FilePath;
+				if (!System.IO.File.Exists(path)) return "";
+				string json = System.IO.File.ReadAllText(path);
+				int at = json.IndexOf("\"apiKey\"", StringComparison.Ordinal);
+				if (at < 0) return "";
+				int colon = json.IndexOf(':', at);
+				int q1 = colon > 0 ? json.IndexOf('"', colon + 1) : -1;
+				if (q1 < 0) return "";
+				int q2 = q1 + 1;
+				while (q2 < json.Length && json[q2] != '"') q2++;
+				return q2 > q1 ? json.Substring(q1 + 1, q2 - q1 - 1) : "";
+			}
+			catch { return ""; }
+		}
+	}
+
 	public static async Task<UpdateResult> UpdateAsync(string source)
 	{
 		Stopwatch sw = Stopwatch.StartNew();

@@ -62,6 +62,7 @@ public class AiPage : ContentPage
 	private const int MaxHistoryEntries = 400;
 
 	private readonly Entry _key = new Entry { Placeholder = "sk-…（DeepSeek API Key，只存在本机）", IsPassword = true, FontSize = 12 };
+	private readonly Label _aiModeLabel = new Label { FontSize = 11, TextColor = SubColor, Margin = new Thickness(2, 0, 0, 0) };
 	private readonly Entry _model = new Entry { Text = "deepseek-chat", FontSize = 12 };
 	private readonly Entry _base = new Entry { Text = "https://api.deepseek.com", FontSize = 12 };
 	// 视觉模型（可选）：填了就能直接发图，不必靠 OCR
@@ -240,6 +241,7 @@ public class AiPage : ContentPage
 		toolRow.Children.Add(exportLog);
 		toolRow.Children.Add(clearLog);
 		root.Children.Add(toolRow);
+		root.Children.Add(_aiModeLabel);
 
 		Label titleLabel = new Label { Text = "🤖 AI 助手", FontSize = 17, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(0, 2, 0, 0) };
 		root.Children.Add(titleLabel);
@@ -359,7 +361,14 @@ public class AiPage : ContentPage
 
 		VerticalStackLayout form = new VerticalStackLayout { Spacing = 8 };
 		form.Children.Add(new Label { Text = "API Key（可留空）", FontSize = 11, TextColor = SubColor });
-		form.Children.Add(_key);
+		Grid keyRow = new Grid { ColumnSpacing = 6 };
+		keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		keyRow.Add(_key, 0, 0);
+		Button eye = Btn("👁 显示", false, delegate { _key.IsPassword = !_key.IsPassword; });
+		eye.FontSize = 11;
+		keyRow.Add(eye, 1, 0);
+		form.Children.Add(keyRow);
 		form.Children.Add(new Label { Text = "视觉模型（可选，填了能直接发图识别）", FontSize = 11, TextColor = Color.FromArgb("#8A97A5") });
 		form.Children.Add(_vKey);
 		form.Children.Add(_vModel);
@@ -373,7 +382,7 @@ public class AiPage : ContentPage
 		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		Button save = Btn("💾 记住 Key", false, delegate
+		Button save = Btn("💾 保存 Key", false, delegate
 		{
 			// Preferences 在 iOS 上也可能抛（沙盒/钥匙串异常），一律兜住
 			try
@@ -391,9 +400,11 @@ public class AiPage : ContentPage
 				ShowFatal("保存设置失败：" + ex.Message);
 				return;
 			}
+			try { QFApp.Services.AiConfig.SaveApiKey(_key.Text ?? ""); } catch { }
 			if (savedToggle != null) savedToggle.Text = "⚙️ AI 设置（已保存）";
+			UpdateAiModeLabel();
 			if (savedCard != null) savedCard.IsVisible = false;
-			RunSafe(() => DisplayAlert("已保存", "Key 只保存在本机。已收起设置。", "好"), "保存提示");
+			RunSafe(() => DisplayAlert("已保存", "已保存（" + MaskKey(_key.Text ?? "") + "）\\nKey 只保存在本机。", "好"), "保存提示");
 		});
 		Button docs = Btn("📚 资料", false, delegate
 		{
@@ -436,6 +447,16 @@ public class AiPage : ContentPage
 		{
 			RunSafe(() => Microsoft.Maui.ApplicationModel.Launcher.Default.OpenAsync(new Uri("https://chat.deepseek.com")), "打开网页版");
 		});
+		Button clearKey = Btn("🗑 清除 Key", false, delegate
+		{
+			try { QFApp.Services.AiConfig.SaveApiKey(""); } catch { }
+			try { Microsoft.Maui.Storage.Preferences.Remove("ai_key"); } catch { }
+			_key.Text = "";
+			UpdateAiModeLabel();
+			RunSafe(() => DisplayAlert("已清除", "已回到本地知识模式（未配置 Key）。", "好"), "清除 Key");
+		});
+		btns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
+		btns.Add(clearKey, 3, 0);
 		btns.Add(save, 0, 0);
 		btns.Add(web, 1, 0);
 		Button refresh = Btn("🔄 更新模型", false, delegate { RunSafe(RefreshModelsAsync, "更新模型列表"); });
@@ -668,7 +689,7 @@ public class AiPage : ContentPage
 
 		try
 		{
-			_key.Text = Microsoft.Maui.Storage.Preferences.Get("ai_key", "");
+			_key.Text = QFApp.Services.AiConfig.SavedKey;
 			_model.Text = Microsoft.Maui.Storage.Preferences.Get("ai_model", "deepseek-chat");
 			_base.Text = Microsoft.Maui.Storage.Preferences.Get("ai_base", "https://api.deepseek.com");
 			_vKey.Text = Microsoft.Maui.Storage.Preferences.Get("ai_vkey", "");
@@ -680,6 +701,7 @@ public class AiPage : ContentPage
 			LogSoft(ex, "读取设置");
 			ShowFatal("读取 AI 设置失败（可以手动重填）：" + ex.Message);
 		}
+		try { UpdateAiModeLabel(); } catch { }
 		try { LoadHistory(); } catch (Exception ex) { LogSoft(ex, "恢复聊天记录"); }
 		if (_history.Count == 0)
 		{
@@ -694,7 +716,31 @@ public class AiPage : ContentPage
 		}
 	}
 
+
 	/// <summary>记一条日志（面包屑 + 完整堆栈），本身永不抛。</summary>
+	/// <summary>Key 掩码：前 3 + **** + 后 4。</summary>
+	private static string MaskKey(string key)
+	{
+		key = (key ?? "").Trim();
+		if (key.Length == 0) return "（空）";
+		if (key.Length <= 8) return key.Substring(0, Math.Min(3, key.Length)) + "****";
+		return key.Substring(0, 3) + "****" + key.Substring(key.Length - 4);
+	}
+
+	private void UpdateAiModeLabel()
+	{
+		try
+		{
+			string k = (_key.Text ?? "").Trim();
+			if (k.Length == 0) k = QFApp.Services.AiConfig.SavedKey;
+			_aiModeLabel.Text = k.Length > 0
+				? ("远端模型模式（Key 已保存 " + MaskKey(k) + "）")
+				: "本地知识模式（未配置 Key）";
+			_aiModeLabel.TextColor = k.Length > 0 ? Color.FromArgb("#2E9E7B") : SubColor;
+		}
+		catch { }
+	}
+
 	private static void LogSoft(Exception ex, string what)
 	{
 		try { App.LogNote("AI页 " + what + " 失败"); } catch { }
