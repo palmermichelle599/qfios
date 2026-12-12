@@ -108,7 +108,18 @@ public class BallHistoryPage : ContentPage
 			try
 			{
 				list.Children.Clear();
-				if (DrawStore.LoadedType != DrawRepo.Current) DrawStore.LoadAsync(true).GetAwaiter().GetResult();
+				// 不在这里同步等数据（会把 UI 卡住）：数据没载入就先显示一行提示，
+				// 后台载完再重建一次列表。
+				if (DrawStore.LoadedType != DrawRepo.Current)
+				{
+					list.Children.Add(new Label { Text = "正在载入开奖数据…", FontSize = 12, TextColor = Colors.Gray });
+					_ = System.Threading.Tasks.Task.Run(async delegate
+					{
+						try { await DrawStore.LoadAsync(true); } catch { }
+						try { Dispatcher.Dispatch(delegate { rebuild(); }); } catch { }
+					});
+					return;
+				}
 				List<Draw> rows = DrawStore.Rows;
 				bool showAll = _allSwitch.IsToggled;
 				int cap = _cap == int.MaxValue ? rows.Count : _cap;   // 默认 100 期，点「显示完整历史」后不设限

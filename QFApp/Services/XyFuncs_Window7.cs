@@ -1863,6 +1863,8 @@ internal static class XyFanganOps
 		List<string> periodBlocks = new List<string>();   // 每期的输出块，最后按「目标期在前」倒序贴出
 
 		XyProgress.Begin();
+		// 计算区：这期间任何代码试图写 .fan 都会被 FanGuard 拦下（方案文件只读，用户没改就不该变）
+		using (FanGuard.EnterCompute(Path.GetFileNameWithoutExtension(path)))
 		try
 		{
 		for (int pos = start; pos <= end && pos < (rows == null ? 0 : rows.Count); pos++)
@@ -2010,7 +2012,9 @@ internal static class XyFanganOps
 		{
 			sb.Append("方案结果：").Append(XyFanResult.FileOf(path)).Append('\n');
 		}
-		if (notes.Length > 0)
+		// 「执行说明」这类过程提示默认不显示（用户要求：界面只留结果和失败原因）；
+		// 排查时设 QFAPP_DIAG=1 才输出。
+		if (notes.Length > 0 && Environment.GetEnvironmentVariable("QFAPP_DIAG") == "1")
 		{
 			sb.Append("\n执行说明：\n");
 			sb.Append(notes);

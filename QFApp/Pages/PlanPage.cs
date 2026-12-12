@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -977,21 +977,18 @@ public class PlanPage : ContentPage
 			List<Draw> rows = DrawStore.Rows;
 			if (rows.Count > 0)
 			{
-				// 期数口径（2026-12-10 统一，用户口径「期数要显示下一期，但计算按最新开出的算」）：
-				// 期次框列的是**目标期**（要算的那一期），末尾多一项「最新开出的下一期」并默认选它；
-				// 内部基准 = 选中项 - 1（见 SelectedOpBaseRow）。
+				// 期数口径（2026-12-12 按用户要求改成「以最新开出的一期为准」）：
+				// 期次框只列**已开出**的期，默认选最新开出的那一期，它就是计算基准；
+				// 结果里标的是它的下一期（预测期）。不再额外加一项「下一期」。
 				int from = Math.Max(0, rows.Count - 60);
 				for (int i = from; i < rows.Count; i++)
 				{
-					if (!IsDrawnRow(rows[i])) continue;   // 只列「已开出」的期（当目标期用）
+					if (!IsDrawnRow(rows[i])) continue;
 					_opPeriod.Items.Add(rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期");
 				}
 				if (_opPeriod.Items.Count == 0) return;
-				string nextP = NextTargetLabel(_opPeriod.Items[_opPeriod.Items.Count - 1]);
-				if (!string.IsNullOrEmpty(nextP) && !_opPeriod.Items.Contains(nextP)) _opPeriod.Items.Add(nextP);
-				// 默认：最后一项 = 最新开出的下一期（目标期）
+				// 默认：最后一项 = 最新开出的一期（计算基准）
 				_opPeriod.SelectedIndex = _opPeriod.Items.Count - 1;
-				// 上次选的**目标期**标签由 UiBinder.Period 恢复（见下面 finally 里的 LoadDeferred）
 			}
 		}
 		finally
@@ -1050,9 +1047,8 @@ public class PlanPage : ContentPage
 
 	/// <summary>
 	/// 方案运算「期次」选中项 → **基准行**下标。
-	/// 期次框列的是目标期（要算的那一期），所以基准 = 目标期的上一期：
-	///   选中的标签在开奖表里找到第 r 行 → 基准 = r - 1；
-	///   选中的是末尾「最新开出的下一期」（表里没有这一行）→ 基准 = 最新开出那一行。
+	/// 2026-12-12 口径（用户要求）：期次框列的是**最新开出的一期**，它就是基准；
+	/// 计算结果标的是它的下一期（预测期）。所以基准 = 选中项那一行本身。
 	/// </summary>
 	private int SelectedOpBaseRow(int total)
 	{
@@ -1066,12 +1062,7 @@ public class PlanPage : ContentPage
 			{
 				if (!IsDrawnRow(rows[i])) continue;
 				string key = rows[i].Date.Substring(0, 4) + "年" + DrawText.Period(rows[i]) + "期";
-				if (key == sel)
-				{
-					int b = i - 1;
-					if (b < 0) b = 0;
-					return b;
-				}
+				if (key == sel) return i;
 			}
 		}
 		return LastDrawnRowIndex(rows);
@@ -2406,8 +2397,8 @@ public class PlanPage : ContentPage
 				catch
 				{
 				}
-				if (tpl != null) File.WriteAllBytes(path, tpl);
-				else File.WriteAllBytes(path, new byte[] { 84, 71, 70, 78, 80 });
+				if (tpl != null) FanGuard.Write(path, tpl);
+				else FanGuard.Write(path, new byte[] { 84, 71, 70, 78, 80 });
 			}
 			DirIndex.ClearDir(CurDir);
 			LoadList();
@@ -3568,8 +3559,8 @@ public class PlanPage : ContentPage
 		try
 		{
 			// oldData 为空说明调用方没拿到磁盘原字节，这时不写 .bak，免得把唯一一份原样冲掉
-			if (oldData != null && oldData.Length > 0) File.WriteAllBytes(_currentPath + ".bak", oldData);
-			File.WriteAllBytes(_currentPath, newData);
+			if (oldData != null && oldData.Length > 0) FanGuard.Write(_currentPath + ".bak", oldData);
+			FanGuard.Write(_currentPath, newData);
 		}
 		catch (Exception ex)
 		{

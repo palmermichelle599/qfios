@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -158,7 +158,7 @@ public static class XyAttrFile
 	{
 		try
 		{
-			using (Stream s = Task.Run(delegate { return FileSystem.OpenAppPackageFileAsync(name); }).GetAwaiter().GetResult())
+			using (Stream s = PackageAsset.Open(name))
 			{
 				if (s == null) return null;
 				using (MemoryStream ms = new MemoryStream())

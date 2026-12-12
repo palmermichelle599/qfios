@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
@@ -420,7 +420,7 @@ public static class XyDirs
 		try
 		{
 			// iOS 上同步阻塞取包内资源可能死锁，这里用 Task.Run 包一层
-			using Stream s = Task.Run(delegate { return FileSystem.OpenAppPackageFileAsync(name); }).GetAwaiter().GetResult();
+			using Stream s = PackageAsset.Open(name);
 			using MemoryStream ms = new MemoryStream();
 			s.CopyTo(ms);
 			return ms.ToArray();

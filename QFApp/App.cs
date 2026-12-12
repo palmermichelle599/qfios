@@ -49,7 +49,9 @@ public class App : Application
 		// 首次启动：XY\ 里没有 自定属性.sh5 / 自定参数.ca5 就把包内置那份复制过去
 		// （和逍遥同一路径；已有则不动）。必须放在建界面之前 —— 页面一构造就要读属性表，
 		// 晚了本次启动就会一直用「内置 JSON」那份。
+		// 同时在后台预热包内资源（属性/参数表几百 KB），避免切窗口时在 UI 线程上同步读包而卡住。
 		try { XyAttrFile.EnsureInstalled(); } catch { }
+		try { PackageAsset.Preload(); } catch { }
 
 		// 直接进主界面（去掉启动画面）：不经过 SplashPage，启动只停一个纯白 launch screen
 		Window w;

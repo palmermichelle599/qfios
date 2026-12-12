@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -345,7 +345,7 @@ public sealed class XyAttrData
 	{
 		try
 		{
-			using (Stream s = System.Threading.Tasks.Task.Run(delegate { return Microsoft.Maui.Storage.FileSystem.OpenAppPackageFileAsync(name); }).GetAwaiter().GetResult())
+			using (Stream s = PackageAsset.Open(name))
 			{
 				if (s == null) return null;
 				using (StreamReader r = new StreamReader(s, new UTF8Encoding(false), true))
