@@ -295,7 +295,9 @@ internal static class PlanStepCheck
 		byte[] tbl = CanshuTableOf(sc, fs);
 		if (tbl == null) return -1;
 		int n = 0;
-		int max = Math.Min(Math.Min(MxyEngine.CanshuMax, 1024), tbl.Length);
+		// 逍遥「共N个」只数**基础 81 个参数**里勾了几个（自定位 ≥81 不计入），
+		// 所以同一份 49码方案在逍遥里是 43 个，而不是把自定位也加上的 127 个。
+		int max = Math.Min(81, tbl.Length);
 		for (int i = 0; i < max; i++) if (tbl[i] != 0) n++;
 		return n;
 	}
