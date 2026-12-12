@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Dispatching;
@@ -296,7 +296,7 @@ public class HomePage : ContentPage
 		// 它自成一套页面，进来后自己管自己的导航栈，不碰本 App 的 MainTabs。
 		// 用户要求：放在首页最上面。
 		root.Children.Add(Section("统计器"));
-		root.Children.Add(Row("📈", "统计器", "号码 / 生肖统计 · 挑码 · 选号（原 APK 统计器）", delegate
+		root.Children.Add(Row("📈", "统计器", "号码 / 生肖统计 · 挑码 · 选号", delegate
 		{
 			QFApp.Pages.HeCai.HeCaiEntry.Open(this);
 		}));
@@ -305,7 +305,7 @@ public class HomePage : ContentPage
 		root.Children.Add(Section("计算"));
 		string zxIcon = "🐲";
 		try { zxIcon = QFApp.Services.ZodiacIcon.EmojiOf(QFApp.Services.ZodiacIcon.CurrentYear()); } catch { }
-		root.Children.Add(Row(zxIcon, "三/四/五肖统计", "抓网页统计三肖四肖五肖（可删编号、带校验）", delegate
+		root.Children.Add(Row(zxIcon, "三/四/五肖统计", "在线抓取统计", delegate
 		{
 			_ = Navigation.PushAsync(new Zodiac345Page());
 		}));
