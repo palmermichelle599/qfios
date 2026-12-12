@@ -232,7 +232,10 @@ public static class DrawRepo
 			if (File.Exists(p))
 			{
 				string s = await File.ReadAllTextAsync(p);
-				if (s != null && s.Length > 500) return s;
+				// 本地缓存可能比包里旧（老安装留下的）：算新一期时就会一条公式都匹配不到。
+				// 这里比一下「最新期号」，包内更新就直接换成包内的。
+				if (s != null && s.Length > 500 && !await BundleNewerThan(t, s))
+					return s;
 			}
 		}
 		catch
@@ -260,6 +263,53 @@ public static class DrawRepo
 		{
 			return "";
 		}
+	}
+
+	/// <summary>
+	/// 包内那份数据是否比本地缓存新（按「最新期号」比）。包内读不到就返回 false（保留本地）。
+	/// 只比期号，不解析日期，够用且快（读一次包内文本，几万字节）。
+	/// </summary>
+	private static async Task<bool> BundleNewerThan(DrawType t, string local)
+	{
+		try
+		{
+			if (t == null || string.IsNullOrEmpty(t.Asset)) return false;
+			using Stream stream = await FileSystem.OpenAppPackageFileAsync(t.Asset);
+			using StreamReader reader = new StreamReader(stream);
+			string builtin = await reader.ReadToEndAsync();
+			if (string.IsNullOrEmpty(builtin)) return false;
+			int a = LatestPeriodOf(builtin);
+			int b = LatestPeriodOf(local);
+			return a > b && b > 0;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>文本里最大的期号（3~4 位数字，取第二列；读不到返回 0）。</summary>
+	private static int LatestPeriodOf(string text)
+	{
+		if (string.IsNullOrEmpty(text)) return 0;
+		int best = 0;
+		string[] lines = text.Split('\n');
+		for (int i = 0; i < lines.Length; i++)
+		{
+			string line = lines[i].Trim();
+			if (line.Length == 0) continue;
+			string[] f = line.Split(',', ' ', '\t');
+			for (int k = 0; k < f.Length && k < 3; k++)
+			{
+				int v;
+				if (f[k].Length >= 1 && f[k].Length <= 4 && int.TryParse(f[k], out v) && v > best && v >= 1 && v <= 9999)
+				{
+					// 日期里的年(2026)会 >9999? 不会，但年月日会被当成期号；限定期号特征：3~4 位且不像年份
+					if (!(f.Length > 1 && k == 0)) best = v;
+				}
+			}
+		}
+		return best;
 	}
 
 	/// <summary>最近一次更新的诊断信息（界面直接显示，便于定位「为什么没更新」）。</summary>

@@ -294,12 +294,17 @@ internal static class PlanStepCheck
 	{
 		byte[] tbl = CanshuTableOf(sc, fs);
 		if (tbl == null) return -1;
-		int n = 0;
-		// 逍遥「共N个」只数**基础 81 个参数**里勾了几个（自定位 ≥81 不计入），
-		// 所以同一份 49码方案在逍遥里是 43 个，而不是把自定位也加上的 127 个。
+		// 逍遥「共N个」的数法：只数**基础 81 个参数**里勾了的（自定位 ≥81 不算），
+		// 并且按「勾选标志 = 1」数（0x01 是逍遥写进表的勾选值；0xFF 之类是别的标志位，不算勾选）。
 		int max = Math.Min(81, tbl.Length);
-		for (int i = 0; i < max; i++) if (tbl[i] != 0) n++;
-		return n;
+		int one = 0, any = 0;
+		for (int i = 0; i < max; i++)
+		{
+			if (tbl[i] != 0) any++;
+			if (tbl[i] == 1) one++;
+		}
+		// 表里如果确实全用 1 表示勾选（有 1 就按 1 数），否则退回「非 0 即勾」
+		return one > 0 ? one : any;
 	}
 
 	/// <summary>按窗口分发，逐条照抄源码的 JudgeValidBuzou*。fs=null 表示结构读不出，记未校验。</summary>
