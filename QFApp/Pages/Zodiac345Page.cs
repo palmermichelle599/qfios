@@ -95,9 +95,11 @@ public class Zodiac345Page : ContentPage
 	private string _ql = "本期";
 	private CancellationTokenSource _cts;
 
+	private VerticalStackLayout _advPanel;
+
 	public Zodiac345Page()
 	{
-		Title = "三/四/五/一肖/七尾统计";
+		Title = "在线抓取统计";
 		BackgroundColor = Color.FromArgb("#EEF4FF");
 
 		VerticalStackLayout root = new() { Spacing = 8, Padding = new Thickness(10) };
@@ -142,15 +144,29 @@ public class Zodiac345Page : ContentPage
 
 		Grid row = new() { ColumnSpacing = 8 };
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = 60 });
-		row.ColumnDefinitions.Add(new ColumnDefinition { Width = 80 });
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
 		row.Add(new Label { Text = "期数", FontSize = 12, VerticalOptions = LayoutOptions.Center }, 0, 0);
 		row.Add(_qi, 1, 0);
-		Button run = new() { Text = "开始抓取", FontSize = 14, CornerRadius = 8, HeightRequest = 36, BackgroundColor = Color.FromArgb("#5856D6"), TextColor = Colors.White };
-		run.Clicked += async delegate { await RunAsync(); };
-		row.Add(run, 2, 0);
-		_run = run;
 		root.Children.Add(row);
+		Button run = new() { Text = "▶ 开始抓取（在线）", FontSize = 15, FontAttributes = FontAttributes.Bold, CornerRadius = 10, HeightRequest = 46, BackgroundColor = Color.FromArgb("#5856D6"), TextColor = Colors.White };
+		run.Clicked += async delegate { await RunAsync(); };
+		_run = run;
+		root.Children.Add(run);
+
+		// 高级 / 手动（默认收起）：手动网址、抓取源管理、删除号码都在这里
+		Button advToggle = new() { Text = "⚙ 高级 / 手动 ▾", FontSize = 11, CornerRadius = 8, HeightRequest = 30, HorizontalOptions = LayoutOptions.Start, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = Color.FromArgb("#1F2A36") };
+		VerticalStackLayout advPanel = new() { Spacing = 6, IsVisible = false };
+		advToggle.Clicked += delegate
+		{
+			advPanel.IsVisible = !advPanel.IsVisible;
+			advToggle.Text = advPanel.IsVisible ? "⚙ 高级 / 手动 ▴" : "⚙ 高级 / 手动 ▾";
+		};
+		advPanel.Children.Add(new Label { Text = "手动网址（可选；默认用抓取源里的网址）", FontSize = 10.5F, TextColor = Color.FromArgb("#8A97A5") });
+		advPanel.Children.Add(_url);
+		advPanel.Children.Add(_srcMgrBtn);
+		_advPanel = advPanel;
+		root.Children.Add(advToggle);
+		root.Children.Add(advPanel);
 
 		Grid bar = new() { ColumnSpacing = 6 };
 		bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
@@ -208,7 +224,7 @@ public class Zodiac345Page : ContentPage
 		};
 		del.Add(doReset, 3, 0);
 		_delRow = del;
-		root.Children.Add(del);
+		if (_advPanel != null) _advPanel.Children.Add(del); else root.Children.Add(del);
 
 		root.Children.Add(_out);
 		Content = new ScrollView { Content = root };
