@@ -600,7 +600,7 @@ public class ScrapeSourcePage : ContentPage
 	{
 		try
 		{
-			Dispatcher.Dispatch(async delegate
+			Dispatcher.DispatchSafe("ScrapeSourcePage", async delegate
 			{
 				await Task.Delay(80);
 				try { await _scroll.ScrollToAsync(_form, ScrollToPosition.Start, true); } catch { }

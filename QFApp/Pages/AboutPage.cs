@@ -52,35 +52,71 @@ public class AboutPage : ContentPage
 
 		root.Children.Add(Card("数据源", "新澳门：wuweicb9.com 实时接口（CBAM1DHK1）\n香港彩：wuweicb9.com 实时接口（CBHK1）\n当前模式：" + AppMode.Text + "（首页可切换在线/离线）"));
 
-		string planDir = "";
-		try
+		Label planDirBody = new Label { Text = "统计中…", FontSize = 12, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+		Border planDirCard = new Border
 		{
-			XyDirs.Ensure();
-			planDir = XyDirs.PlanDir;
-		}
-		catch
+			BackgroundColor = Colors.White,
+			StrokeThickness = 0,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = new Thickness(14, 12)
+		};
+		VerticalStackLayout planDirIn = new VerticalStackLayout { Spacing = 6 };
+		planDirIn.Children.Add(new Label { Text = "方案目录", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		planDirIn.Children.Add(planDirBody);
+		planDirCard.Content = planDirIn;
+		root.Children.Add(planDirCard);
+		System.Threading.Tasks.Task.Run(delegate
 		{
-		}
-		root.Children.Add(Card("方案目录", planDir + "\n首次运行会把包内 328 个 .fan 方案导入该目录。"));
+			string planDir = "";
+			try
+			{
+				XyDirs.Ensure();
+				planDir = XyDirs.PlanDir;
+			}
+			catch (Exception ex) { planDir = "读取失败：" + ex.Message; }
+			string text = planDir + "\n首次运行会把包内 328 个 .fan 方案导入该目录。";
+			Dispatcher.DispatchSafe("关于页·方案目录", delegate { try { planDirBody.Text = text; } catch { } });
+		});
 
-		// 自定属性 / 自定参数：用的是哪份数据、多少条 —— 用户换过 XY\自定属性.sh5 之后能一眼确认。
-		string attrLine = "";
-		string attrDetail = "";
-		try
+		// 自定属性 / 自定参数：先显示「统计中…」，读包/统计放后台，回主线程只填文字
+		Label attrBody = new Label { Text = "统计中…", FontSize = 12, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
+		Border attrCard = new Border
 		{
-			XyAttrFile.EnsureInstalled();
-			attrLine = XyAttr.SummaryLine;
-			string apath = XyAttrFile.InstalledAttrPath();
-			if (!string.IsNullOrEmpty(apath)) attrDetail = "属性文件：" + apath;
-			string ppath = XyAttrFile.InstalledParamPath();
-			if (!string.IsNullOrEmpty(ppath)) attrDetail += (attrDetail.Length > 0 ? "\n" : "") + "参数文件：" + ppath;
-			if (attrDetail.Length == 0) attrDetail = "XY 里没有这两个文件（用内置表）；打包内置的会在下次启动时补到 XY。";
-		}
-		catch (Exception ex)
+			BackgroundColor = Colors.White,
+			StrokeThickness = 0,
+			StrokeShape = new RoundRectangle { CornerRadius = 12 },
+			Padding = new Thickness(14, 12)
+		};
+		VerticalStackLayout attrIn = new VerticalStackLayout { Spacing = 6 };
+		attrIn.Children.Add(new Label { Text = "自定属性 / 自定参数", FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = TitleColor });
+		attrIn.Children.Add(attrBody);
+		attrCard.Content = attrIn;
+		root.Children.Add(attrCard);
+		System.Threading.Tasks.Task.Run(delegate
 		{
-			attrLine = "读取失败：" + ex.Message;
-		}
-		root.Children.Add(Card("自定属性 / 自定参数", attrLine + "\n" + attrDetail));
+			string line = "";
+			string detail = "";
+			try
+			{
+				XyAttrFile.EnsureInstalled();
+				line = XyAttr.SummaryLine;
+				string apath = XyAttrFile.InstalledAttrPath();
+				if (!string.IsNullOrEmpty(apath)) detail = "属性文件：" + apath;
+				string ppath = XyAttrFile.InstalledParamPath();
+				if (!string.IsNullOrEmpty(ppath)) detail += (detail.Length > 0 ? "\n" : "") + "参数文件：" + ppath;
+				if (detail.Length == 0) detail = "XY 里没有这两个文件（用内置表）；打包内置的会在下次启动时补到 XY。";
+			}
+			catch (Exception ex)
+			{
+				line = "读取失败：" + ex.Message;
+			}
+			string text = line + "\n" + detail;
+			try
+			{
+				Dispatcher.DispatchSafe("关于页·属性统计", delegate { try { attrBody.Text = text; } catch { } });
+			}
+			catch { }
+		});
 
 		// 越狱/Filza：直接把沙盒目录露出来，方便用 Filza 拖文件
 		string dataDir = "";

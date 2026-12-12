@@ -1,6 +1,7 @@
 using System;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using QFApp.Services;
 using Microsoft.Maui.Graphics;
 
 namespace QFApp.Pages;
@@ -45,7 +46,7 @@ public class PlanRunPage : PlanPage
 			_autoStarted = true;
 			try
 			{
-				Dispatcher.Dispatch(delegate { _ = StartAutoRunAsync(); });
+				Dispatcher.DispatchSafe("PlanRunPage", delegate { _ = StartAutoRunAsync(); });
 			}
 			catch { }
 		}

@@ -177,6 +177,7 @@ public class FilesPage : ContentPage
 
 	protected override void OnAppearing()
 	{
+		long __uiT = QFApp.Services.UiPerf.Begin();
 		base.OnAppearing();
 		// iOS 的边缘右滑会把 NavigationPage 栈顶弹掉，回到没有内容的空页（表现为整页变白）。
 		// 文件页不需要返回手势，直接关掉。
@@ -205,6 +206,7 @@ public class FilesPage : ContentPage
 		{
 		}
 		Refresh();
+		QFApp.Services.UiPerf.End("文件页", __uiT);
 	}
 
 	private async System.Threading.Tasks.Task NewFolderAsync()
@@ -294,7 +296,7 @@ public class FilesPage : ContentPage
 		}
 		if (seq != _refreshSeq) return;   // 期间又切了目录/刷新：这次结果作废
 
-		Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(delegate
+		Dispatcher.DispatchSafe("文件页", delegate
 		{
 			if (seq != _refreshSeq) return;
 			_list.Children.Clear();

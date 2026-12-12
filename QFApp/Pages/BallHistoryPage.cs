@@ -116,7 +116,7 @@ public class BallHistoryPage : ContentPage
 					_ = System.Threading.Tasks.Task.Run(async delegate
 					{
 						try { await DrawStore.LoadAsync(true); } catch { }
-						try { Dispatcher.Dispatch(delegate { rebuild(); }); } catch { }
+						try { Dispatcher.DispatchSafe("BallHistoryPage", delegate { rebuild(); }); } catch { }
 					});
 					return;
 				}

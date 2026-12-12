@@ -233,22 +233,29 @@ public class Zodiac345Page : ContentPage
 	/// 按抓取源里现有的 Kind 重建类型下拉（内置固定 一肖/七尾，自定义类型追加在后面），
 	/// 尽量保持当前选择。抓取源管理页保存后返回这里就会刷新。
 	/// </summary>
+	/// <summary>统计类型：后台读 ScrapeRuleStore（可能读盘），回主线程只重建 Picker。</summary>
 	private void RefreshModeList()
 	{
 		string keep = CurrentKind;
-		List<string> kinds = new() { "", "一肖", "七尾" };
-		try
+		_ = System.Threading.Tasks.Task.Run(delegate
 		{
-			foreach (ScrapeRule r in ScrapeRuleStore.Current)
+			List<string> kinds = new List<string> { "", "一肖", "七尾" };
+			try
 			{
-				if (r == null || string.IsNullOrEmpty(r.Kind)) continue;
-				if (!kinds.Contains(r.Kind)) kinds.Add(r.Kind);
+				foreach (ScrapeRule r in ScrapeRuleStore.Current)
+				{
+					if (r == null || string.IsNullOrEmpty(r.Kind)) continue;
+					if (!kinds.Contains(r.Kind)) kinds.Add(r.Kind);
+				}
 			}
-		}
-		catch
-		{
-		}
+			catch { }
+			Dispatcher.DispatchSafe("生肖345页·统计类型", delegate { ApplyModeKinds(kinds, keep); });
+		});
+	}
 
+	/// <summary>主线程：只做 Picker 重建（数据已由 RefreshModeList 后台算好）。</summary>
+	private void ApplyModeKinds(List<string> kinds, string keep)
+	{
 		int oldIndex = _mode.SelectedIndex;
 		_rebuildingModes = true;
 		try
@@ -282,6 +289,7 @@ public class Zodiac345Page : ContentPage
 
 	protected override void OnAppearing()
 	{
+		long __uiT = QFApp.Services.UiPerf.Begin();
 		base.OnAppearing();
 		try
 		{
@@ -291,6 +299,7 @@ public class Zodiac345Page : ContentPage
 		catch
 		{
 		}
+		QFApp.Services.UiPerf.End("生肖345页", __uiT);
 	}
 
 	/// <summary>切换类型：换数据源、换来源清单、换删除行可见性，清空旧结果。</summary>
@@ -357,11 +366,35 @@ public class Zodiac345Page : ContentPage
 	}
 
 	/// <summary>按当前类型重建来源勾选清单（全部默认勾选）。</summary>
+	/// <summary>来源清单：后台读 ScrapeRuleStore/SourceScraper（可能读盘），回主线程只重建控件。</summary>
 	private void RebuildSources()
+	{
+		string kind = CurrentKind;
+		if (kind.Length == 0)
+		{
+			_srcChecks.Clear();
+			_srcPanel.Children.Clear();
+			_srcBtn.IsVisible = false;
+			_srcPanel.IsVisible = false;
+			return;
+		}
+		_ = System.Threading.Tasks.Task.Run(delegate
+		{
+			List<ScrapeRule> rules = null;
+			try { rules = SourceScraper.RulesOf(kind); } catch { }
+			Dispatcher.DispatchSafe("生肖345页·来源清单", delegate
+			{
+				try { BuildSourcesFrom(kind, rules ?? new List<ScrapeRule>()); } catch { }
+			});
+		});
+	}
+
+	/// <summary>主线程：只建来源勾选控件（rules 已由 RebuildSources 后台取好）。</summary>
+	private void BuildSourcesFrom(string kind, List<ScrapeRule> rules)
 	{
 		_srcChecks.Clear();
 		_srcPanel.Children.Clear();
-		string kind = CurrentKind;
+
 		if (kind.Length == 0)
 		{
 			_srcBtn.IsVisible = false;
@@ -382,7 +415,7 @@ public class Zodiac345Page : ContentPage
 		tools.Add(none, 2, 0);
 		_srcPanel.Children.Add(tools);
 
-		List<ScrapeRule> rules = SourceScraper.RulesOf(kind);
+
 		foreach (ScrapeRule rule in rules)
 		{
 			CheckBox cb = new() { IsChecked = true, VerticalOptions = LayoutOptions.Center };

@@ -92,7 +92,8 @@ public class PlanPage : ContentPage
 	private FanFile _cacheFan;
 	private XyFanScheme _cacheScheme;
 	// 大方案（几百上千步）一次只渲染前 N 行，点「显示更多」再往下加，避免 UILabel 排版上万字符
-	private const int TreePageSize = 200;
+	private const int TreePageSize = 500;
+	private int _planBuildSeq;   // 建树请求序号：快速切方案时旧结果丢弃
 	private int _treeShowCount = TreePageSize;
 	private List<string> _treeAllLines;
 	private List<Color> _treeAllColors;
@@ -952,6 +953,13 @@ public class PlanPage : ContentPage
 		// 回到本页时重读当前目录：外部往目录里加了 .fan（电脑上传、别的工具生成）也能马上看到，
 		// 不用等 DirIndex 的 5 分钟保鲜期，也不用用户手动点刷新。
 		if ((DateTime.UtcNow - _lastListRefreshUtc).TotalSeconds > 2) RefreshList();
+
+		// 离开页面时清空了大树；回来若树为空，从 PlanTreeCache 命中重建（同路径+mtime 不再读盘）
+		if (_treeAllLines == null && !string.IsNullOrEmpty(_currentPath))
+		{
+			try { LoadPlan(_currentPath); } catch (Exception ex) { QFApp.Services.UiPerf.Crash("窗口7 方案页(回到页面重建树)", ex); }
+		}
+		if (_treeAllLines == null && !string.IsNullOrEmpty(_currentPath)) { try { LoadPlan(_currentPath); } catch { } }
 	}
 
 	/// <summary>「2026年343期」→「2026年344期」（跨年 999 → 次年 001）。</summary>
@@ -972,6 +980,12 @@ public class PlanPage : ContentPage
 	{
 		HideStepMenuPopup();
 		// 离开页面：把运算页/设计区的当前值全写一遍并立刻落盘（兜底，防抖队列里没写完的也不丢）
+		try
+		{
+			if (_treeBlock != null) { _treeBlock.Text = ""; _treeBlock = null; }
+			_treeAllLines = null; _treeAllColors = null; _treeAllNodes = null;
+		}
+		catch { }
 		try { _ui.SaveNow(); _designUi.SaveNow(); _planUi.SaveNow(); } catch { }
 		base.OnDisappearing();
 	}
@@ -2044,7 +2058,7 @@ public class PlanPage : ContentPage
 				// 同上：先关浮层再执行会把当前行从视图树摘掉，统一排到下一帧
 				string act2 = item;
 				if (Dispatcher != null)
-					Dispatcher.Dispatch(delegate { OnOpStepMenuItem(capturedOpIndex, act2); });
+					Dispatcher.DispatchSafe("PlanPage", delegate { OnOpStepMenuItem(capturedOpIndex, act2); });
 				else
 					OnOpStepMenuItem(capturedOpIndex, act2);
 			};
@@ -3722,8 +3736,10 @@ public class PlanPage : ContentPage
 	// 原样搬成静态类，判定逻辑不在这里）。
 	private StepCheckResult CheckStep(XyFanScheme sc, XyFanStep st) { return PlanStepCheck.CheckStep(sc, st); }
 
-	private void LoadPlan(string path)
+	private async void LoadPlan(string path)
 	{
+		long __lpT0 = QFApp.Services.UiPerf.Begin();
+		try { XyProgress.RequestCancel(); } catch { }
 		System.Diagnostics.Stopwatch perfAll = System.Diagnostics.Stopwatch.StartNew();
 		HideStepMenuPopup();
 		try
@@ -3835,10 +3851,44 @@ public class PlanPage : ContentPage
 
 			// 3) 整块文本：设计页和运算页都调 BuildTreeLines（同一份文本，逐字符一致）。
 			//    行 0 = 根行「[-]-■方案名称: …」，之后每行一个步骤（XyStepTree.Line）。
-			List<Color> treeColors;
-			List<XyStepTree.Node> tbNodes;
-			List<string> treeLines = BuildTreeLines(nodeRows, path, badSteps, out treeColors, out tbNodes);
-			PerfLog("BuildTreeLines x" + treeLines.Count, sw.ElapsedMilliseconds);
+			List<Color> treeColors = null;
+			List<XyStepTree.Node> tbNodes = null;
+			PlanTreeCache.Entry __ce;
+			string __stamp = PlanTreeCache.Stamp(path);
+			List<string> treeLines; List<Color> treeColors2 = null; List<XyStepTree.Node> tbNodes2 = null;
+			if (PlanTreeCache.TryGet(path, __stamp, out __ce))
+			{
+				treeLines = __ce.Lines; treeColors2 = __ce.Colors; tbNodes2 = __ce.Nodes;
+			}
+			else
+			{
+				int __seq = ++_planBuildSeq;
+				try { if (_flow != null) _flow.Text = "正在解析方案…（" + nodeRows.Count + " 步）"; } catch { }
+				try { if (_runBtn != null) _runBtn.IsEnabled = false; if (_opsEntryBtn != null) _opsEntryBtn.IsEnabled = false; } catch { }
+				List<string> __lines = null;
+				List<Color> __cols = null;
+				List<XyStepTree.Node> __nodes = null;
+				try
+				{
+					await System.Threading.Tasks.Task.Run(delegate
+					{
+						__lines = BuildTreeLines(nodeRows, path, badSteps, out __cols, out __nodes);
+					});
+				}
+				catch (Exception ex) { QFApp.Services.UiPerf.Crash("方案页·建树", ex); }
+				try { if (_runBtn != null) _runBtn.IsEnabled = true; if (_opsEntryBtn != null) _opsEntryBtn.IsEnabled = true; } catch { }
+				if (__seq != _planBuildSeq || !string.Equals(path, _currentPath, StringComparison.Ordinal)) return;
+				if (__lines == null) return;
+				treeLines = __lines;
+				treeColors2 = __cols;
+				tbNodes2 = __nodes;
+				PlanTreeCache.Put(path, __stamp, treeLines, treeColors2, tbNodes2);
+			}
+
+
+
+
+			tbNodes = tbNodes2;
 			sw.Restart();
 			_treeAllLines = treeLines;
 			_treeAllColors = treeColors;
@@ -3872,7 +3922,7 @@ public class PlanPage : ContentPage
 			// 列表只切选中态（不重建：点一下 186KB 方案时重建列表会读盘+重排所有行）
 			try
 			{
-				if (Dispatcher != null) Dispatcher.Dispatch(delegate { RefreshListSelection(); });
+				if (Dispatcher != null) Dispatcher.DispatchSafe("PlanPage", delegate { RefreshListSelection(); });
 			}
 			catch
 			{
@@ -3896,6 +3946,7 @@ public class PlanPage : ContentPage
 			try { _planUi.Off(); _planPath = null; } catch { }
 			try { _ = DisplayAlert("读取失败", ex.Message, "好"); } catch { }
 		}
+		QFApp.Services.UiPerf.End("窗口7 方案页(LoadPlan)", __lpT0);
 	}
 
 	private async System.Threading.Tasks.Task RunAsync(string func, string termsText)
@@ -4664,7 +4715,7 @@ public class PlanPage : ContentPage
 				{
 					string item2 = capturedItem;
 					if (Dispatcher != null)
-						Dispatcher.Dispatch(delegate { HideStepMenuPopup(); RunStepMenu(capturedIndex, item2); });
+						Dispatcher.DispatchSafe("PlanPage", delegate { HideStepMenuPopup(); RunStepMenu(capturedIndex, item2); });
 					else
 					{
 						HideStepMenuPopup();

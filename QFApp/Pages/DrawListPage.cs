@@ -130,6 +130,7 @@ public class DrawListPage : ContentPage
 
 	protected override async void OnAppearing()
 	{
+		long __uiT = QFApp.Services.UiPerf.Begin();
 		base.OnAppearing();
 		await ReloadAsync();
 		RefreshConflictButton();
@@ -148,6 +149,7 @@ public class DrawListPage : ContentPage
 		catch
 		{
 		}
+		QFApp.Services.UiPerf.End("开奖记录页", __uiT);
 	}
 
 	private async System.Threading.Tasks.Task ReloadAsync()
@@ -278,9 +280,16 @@ public class DrawListPage : ContentPage
 
 	private void RefreshConflictButton()
 	{
-		int n = 0;
-		try { n = ScrapeCrossCheck.Count(); } catch { }
-		_conflictBtn.Text = "⚠ 冲突(" + n + ")";
+		// 读冲突计数放后台，回主线程只改按钮文字
+		_ = System.Threading.Tasks.Task.Run(delegate
+		{
+			int n = 0;
+			try { n = ScrapeCrossCheck.Count(); } catch { }
+			Dispatcher.DispatchSafe("开奖记录页·冲突计数", delegate
+			{
+				try { _conflictBtn.Text = "⚠ 冲突(" + n + ")"; } catch { }
+			});
+		});
 	}
 
 	/// <summary>

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using QFApp.Services;
 using Microsoft.Maui.Graphics;
 
 namespace QFApp.Pages;
@@ -39,7 +40,9 @@ internal static class ResultPanel
 		string t = text ?? "";
 		Raw[body] = t;
 		LastRendered[body] = t;
-		body.FormattedText = BuildColored(t);
+		bool truncated;
+		string shown = UiPerf.Truncate(t, 2000, 500, out truncated);
+		body.FormattedText = BuildColored(shown);
 		// 双击结果框直接复制（MAUI 没有原生长按菜单）
 		try
 		{

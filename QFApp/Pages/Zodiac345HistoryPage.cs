@@ -89,6 +89,7 @@ namespace QFApp.Pages
 		/// </summary>
 		protected override async void OnAppearing()
 		{
+		long __uiT = QFApp.Services.UiPerf.Begin();
 			base.OnAppearing();
 			try
 			{
@@ -107,6 +108,7 @@ namespace QFApp.Pages
 			catch
 			{
 			}
+		QFApp.Services.UiPerf.End("肖统计历史页", __uiT);
 		}
 
 		// ---------- 刷新（联网拉最新） ----------
@@ -541,7 +543,7 @@ namespace QFApp.Pages
 				r = await DrawRepo.FillToLatestAsync(delegate (string s)
 				{
 					// 逐期进度：可能在后台线程回调，切回界面线程再写标签
-					try { Dispatcher.Dispatch(delegate { ShowFetch(s, false); }); } catch { }
+					try { Dispatcher.DispatchSafe("Zodiac345HistoryPage", delegate { ShowFetch(s, false); }); } catch { }
 				});
 			}
 			catch (Exception ex)
@@ -718,43 +720,69 @@ namespace QFApp.Pages
 		}
 
 		/// <summary>只重排卡片（★ 变了就调这个，输入框不会失焦）。</summary>
+		private int _cardShow = 100;
+
 		private void RebuildCards()
 		{
-			try
+			// 读历史条目放后台（可能读 XML/JSON），回主线程只建卡片；卡片分页：前 100 条 + 「加载更多」
+			_ = System.Threading.Tasks.Task.Run(delegate
 			{
-				if (_cardsHost == null) return;
-				List<Zodiac345Store.Entry> list = CurrentEntries();
-				_cardsHost.Children.Clear();
+				List<Zodiac345Store.Entry> list = null;
+				try { list = CurrentEntries(); } catch { }
+				Dispatcher.DispatchSafe("肖统计历史页·历史卡片", delegate
+				{
+					try { BuildCards(list ?? new List<Zodiac345Store.Entry>()); } catch { }
+				});
+			});
+		}
 
-				View last = null;
-				View wanted = null;
-				if (_newestFirst)
-				{
-					// 自动滚动没生效时的保险：最新一期直接排在最上，不动手指也能看全
-					for (int i = list.Count - 1; i >= 0; i--)
-					{
-						View card = BuildCard(list[i]);
-						_cardsHost.Children.Add(card);
-						if (i == list.Count - 1) last = card;
-						if (_scrollToPeriod > 0 && PeriodOf(list[i].Qi) == _scrollToPeriod) wanted = card;
-					}
-				}
-				else
-				{
-					for (int i = 0; i < list.Count; i++)
-					{
-						View card = BuildCard(list[i]);
-						_cardsHost.Children.Add(card);
-						if (i == list.Count - 1) last = card;
-						if (_scrollToPeriod > 0 && PeriodOf(list[i].Qi) == _scrollToPeriod) wanted = card;
-					}
-				}
-				_lastCard = wanted ?? last;
-				_scrollToPeriod = 0;
-			}
-			catch
+		private void BuildCards(List<Zodiac345Store.Entry> list)
+		{
+			if (_cardsHost == null) return;
+			_cardsHost.Children.Clear();
+			View last = null;
+			View wanted = null;
+			int total = list.Count;
+			int show = Math.Min(_cardShow, total);
+			if (_newestFirst)
 			{
+				int start = total - 1;
+				int end = Math.Max(-1, total - show - 1);
+				for (int i = start; i > end; i--)
+				{
+					View card = BuildCard(list[i]);
+					_cardsHost.Children.Add(card);
+					if (i == start) last = card;
+					if (_scrollToPeriod > 0 && PeriodOf(list[i].Qi) == _scrollToPeriod) wanted = card;
+				}
 			}
+			else
+			{
+				int end = Math.Min(total, show);
+				for (int i = 0; i < end; i++)
+				{
+					View card = BuildCard(list[i]);
+					_cardsHost.Children.Add(card);
+					if (i == end - 1) last = card;
+					if (_scrollToPeriod > 0 && PeriodOf(list[i].Qi) == _scrollToPeriod) wanted = card;
+				}
+			}
+			if (total > show)
+			{
+				Button more = new Button
+				{
+					Text = "加载更多（已显示 " + show + " / 共 " + total + " 条）",
+					FontSize = 12,
+					HeightRequest = 34,
+					CornerRadius = 8,
+					BackgroundColor = Color.FromArgb("#EEF2F6"),
+					TextColor = Color.FromArgb("#1F2A36")
+				};
+				more.Clicked += delegate { _cardShow += 100; RebuildCards(); };
+				_cardsHost.Children.Add(more);
+			}
+			_lastCard = wanted ?? last;
+			_scrollToPeriod = 0;
 		}
 
 		/// <summary>
@@ -765,7 +793,7 @@ namespace QFApp.Pages
 		{
 			try
 			{
-				Dispatcher.Dispatch(async delegate
+				Dispatcher.DispatchSafe("Zodiac345HistoryPage", async delegate
 				{
 					bool ok = false;
 					try
