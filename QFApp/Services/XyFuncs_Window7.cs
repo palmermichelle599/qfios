@@ -1846,6 +1846,8 @@ internal static class XyFanganOps
 		// 以前在这里抄给 run 当「外部默认」，方案没写类时会被它覆盖 → 12 肖算成 49 码。
 		run.Scheme = scheme;
 		run.PlanClass = XyFanStepExec.DeclaredClass(scheme);
+		// 回归自检（--difftest）只算不写：绝不去改逍遥的 XY\方案结果（对拍用的参照文件）。
+		run.SaveResults = !ctx.NoResultSave;
 
 		int start = end - totalTerms + 1;
 		if (start < 1) start = 1;

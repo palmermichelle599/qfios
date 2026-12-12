@@ -1199,6 +1199,18 @@ internal static class XyW3Core
 
 		int total = 0;
 		foreach (XyFormulaSource s in sources) total += s.Formulas.Count;
+		// QFAPP_DIAG=1 时的分公式中间量（排查「期数/档位/条数」用，不影响计算）：
+		// 公式条数是「框里累计了多少条」，ParamA/B 是步骤 m_nWorkHelp1/2。
+		if (XyEnvFlag.On("QFAPP_DIAG"))
+		{
+			try
+			{
+				System.Console.Error.WriteLine("[fen] mode=" + mode + " 公式源=" + sources.Count
+					+ " 公式条数=" + total + " terms=" + ctx.Terms + " end=" + ctx.EndIndex
+					+ " ParamA=" + ctx.ParamA + " ParamB=" + ctx.ParamB);
+			}
+			catch { }
+		}
 		if (total == 0)
 		{
 			return XyFuncStatus.Fail(title + "\n没有可用的公式。\n"
@@ -1213,12 +1225,34 @@ internal static class XyW3Core
 			if (terms <= 0) return XyFuncStatus.Fail(title + "\n历史期数不足，无法分公式。");
 		}
 
+		// 分档区间 = 窗口设置里的「命中 nTiquMin ~ nTiquMax 期」。
+		// 源码 BaseData.cpp 28372-28377（MakeXy3NewFenGongshi）：
+		//   nTiquMin = m_nNiuniuCanshuA;   ← 步骤 m_nWorkHelp1
+		//   nTiquMax = m_nNiuniuCanshuB;   ← 步骤 m_nWorkHelp2
+		//   if(nTiquMin < 0) nTiquMin = 0;
+		//   if(nTiquMax > nTotalTerms) nTiquMax = nTotalTerms;
+		// **只有这两条夹紧**：B 传 0 就是「只看命中 0 期」，源码没有
+		// 「B<=0 就当 B=nTotalTerms」这条回落 —— 旧代码自己加了这条，
+		// 于是 A=0/B=0 的步骤（01.fan 第 13 步「分公式」）被放大成 0..1 两档，
+		// 报告里多出一段「命中1期」的 〖N次〗，而 Store 解析只认最后一段
+		// → 这一步 18 条公式只剩 1 条进累计，最终 49 码的次数表退化成 38 个 0，
+		// 「取非最低位」于是把 11 个非零码当最低档排掉，0次/1次 正好反过来。
+		// 下面 `if(minHit > maxHit) minHit = maxHit` 同样是本版加的（源码无），
+		// 一起删掉：源码在 min>max 时 for 循环一次都不走（结果为空），不是把区间压平。
+		//
+		// 【已知残留口径，本次没改】源码 28554-28590 是
+		//   for(nFit=nTiquMin; nFit<=nTiquMax; nFit++) { … TiquTiaojianData(…,pstepoffangan);
+		//                                                 BuzouTiquDataShangchuan(xiazhuResult,xiazhuB); }
+		// 即「每一档各自提取，再把提取结果叠加上交」；本版把整份报告文本交给
+		// XyFanText.Parse，而 Parse 只认**最后一段** 〖N次〗（见 XyFuncs_Window7b.cs 的 boundary 逻辑）。
+		// 区间只有一档时两者等价（当前所有方案的分公式步骤都是 命中0~0 期，辅助[0,0]）；
+		// 区间多档（如 命中0~3 期）时不等价 —— 要改得先把「每档一提取再合并」搬进
+		// RunWindow3 的 case 19..21，因为 TiquTiaojianData 是非线性的（取最低位/取两头），
+		// 先合并次数再提取 ≠ 先提取再合并。没有实测方案能验这条，按要求不动。
 		int minHit = ctx.ParamA;
 		int maxHit = ctx.ParamB;
 		if (minHit < 0) minHit = 0;
-		if (maxHit <= 0) maxHit = terms;
 		if (maxHit > terms) maxHit = terms;
-		if (minHit > maxHit) minHit = maxHit;
 
 		// 原版先清空 XY\分公式 目录（28359 DeleteDirFile），本版如实删除旧结果
 		string fenDir = XyGongshiIo.Dir("分公式");
@@ -1278,6 +1312,32 @@ internal static class XyW3Core
 				}
 				else if (val < arr.Length) arr[val]++;
 			}
+		}
+
+		// QFAPP_DIAG=1：每档「命中 k 期」有几条公式、累加了多少次数，以及最终的取档区间
+		// （minHit~maxHit）。判定「本次分公式到底往累计里交了多少」就看这里：
+		// 01.fan 347 期出问题时这一段是「0期:条=17,累计=17 1期:条=1,累计=1 minHit=0 maxHit=1」，
+		// 而正确口径是 minHit=0 maxHit=0（源码 BaseData.cpp 28376-28377 只夹上界）。
+		if (XyEnvFlag.On("QFAPP_DIAG"))
+		{
+			try
+			{
+				StringBuilder dbg = new StringBuilder("[fen2] effective=" + effective + " 分档:");
+				for (int k = 0; k <= terms; k++)
+				{
+					if (perBucket[k] == 0 && tallyBucket[k].Count == 0) continue;
+					long s = 0;
+					foreach (KeyValuePair<int, int[]> kv in tallyBucket[k])
+					{
+						for (int v = 0; v < kv.Value.Length; v++) s += kv.Value[v];
+					}
+					dbg.Append(' ').Append(k).Append("期:条=").Append(perBucket[k])
+						.Append(",累计=").Append(s);
+				}
+				dbg.Append(" minHit=").Append(minHit).Append(" maxHit=").Append(maxHit);
+				System.Console.Error.WriteLine(dbg.ToString());
+			}
+			catch { }
 		}
 
 		// 落盘：每个命中档一个文件（原版 F%03d期.txt，超过 40000 字符会续写同一个文件）

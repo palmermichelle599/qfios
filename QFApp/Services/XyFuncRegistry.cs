@@ -62,6 +62,13 @@ public sealed class XyFuncContext
 	public string Note = "";
 
 	/// <summary>
+	/// 只算不写：不往 XY\方案结果 写本期结果（BaocunFanganResult 48393）。
+	/// 只有「回归自检」会传 true —— 自检要跟逍遥的结果文件对拍，不能把参照数据改掉。
+	/// 源码里 m_bResultMake 之外的这一步没有开关，界面/命令行正常跑一律 false。
+	/// </summary>
+	public bool NoResultSave;
+
+	/// <summary>
 	/// 勾了「保存公式」时是否还按老逻辑自动落盘到 XY\临时公式 和 XY\公式库。
 	/// 窗口1 页面把它设成 false：改由页面弹内置目录选择器，让用户自己选目录/文件名。
 	/// 方案步骤里保持 true（后续步骤要从临时公式库读）。
