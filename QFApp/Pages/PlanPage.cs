@@ -2427,7 +2427,7 @@ public class PlanPage : ContentPage
 		_crumb.Text = CrumbText();
 
 		// ① 先摆「最近打开 / 常用」：只读 XY\最近方案.txt（几十行），首屏立刻有内容
-		_recents = RecentPlans.Load(XyDirs.Root, RecentPlans.MaxShown);
+		_recents = new List<RecentPlan>();   // 不再读「最近打开」
 		if (_listQuery.Length == 0) RenderRecents();
 
 		// ② 枚举期间的状态行（列表本身仍可滚动、可输入，不假死）
@@ -2584,32 +2584,9 @@ public class PlanPage : ContentPage
 	/// <summary>首屏「最近打开 / 常用」：点一行直接打开，和本目录里的文件行完全一样。</summary>
 	private void RenderRecents()
 	{
-		if (_recents == null || _recents.Count == 0) return;
-		_list.Children.Add(new Label
-		{
-			Text = "🕘 最近打开 / 常用（" + _recents.Count + "）",
-			FontSize = 12,
-			TextColor = SubColor,
-			Padding = new Thickness(12, 8, 12, 4)
-		});
-		for (int i = 0; i < _recents.Count; i++)
-		{
-			RecentPlan r = _recents[i];
-			if (r == null) continue;
-			string path = r.Path;
-			string size = r.Count > 1 ? r.Count + " 次" : "";
-			Grid row = Row("▮", r.Name, size, Color.FromArgb("#2E9E7B"),
-				delegate { LoadPlan(path); }, Color.FromArgb("#2E9E7B"), false, path);
-			_list.Children.Add(row);
-			_list.Children.Add(new BoxView { HeightRequest = 1, Color = Color.FromArgb("#EEF2F6") });
-		}
-		_list.Children.Add(new Label
-		{
-			Text = "本目录的方案（" + (string.IsNullOrEmpty(_rel) ? "方案组" : _rel) + "）",
-			FontSize = 12,
-			TextColor = SubColor,
-			Padding = new Thickness(12, 10, 12, 4)
-		});
+		// 用户要求：方案页不再显示「最近打开 / 常用」，列表直接从当前目录的文件夹/方案开始。
+		// 这里保留方法名（调用点不动），但不渲染任何内容。
+		if (_recents != null && _recents.Count > 0) _recents.Clear();
 	}
 
 	private void RenderDirRows()
@@ -3767,7 +3744,7 @@ public class PlanPage : ContentPage
 			}
 			_currentPath = path;
 			// 「最近打开 / 常用」：记到 XY\最近方案.txt。方案列表首屏先摆这 20 个，页面立刻有内容。
-			try { RecentPlans.Touch(XyDirs.Root, path); } catch { }
+			// 用户要求：不再记录「最近打开」方案
 			// 属性库：方案目录（或上一级）自带 XY\自定属性.sh5 的就用它（和逍遥读方案那套一致）；
 			// 没有才回落到 XY 根目录 / 内置属性表。必须在逐步校验之前切，否则 ✗ 判得和计算不一致。
 			try { XyInstalledAttr.UseForPlan(path); } catch { }
