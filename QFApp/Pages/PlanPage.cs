@@ -226,7 +226,7 @@ public class PlanPage : ContentPage
 	// 「更多功能」下拉的最近一次状态（成功/失败/进行中，明确反馈，不让人点了没反应）
 	private Label _moreStatus;
 	// 更多功能里「目录连算/新目录连算」用的提取方式（0 = 不提取，1..13 同 XyFanNames.ResultMakeName）
-	private int _moreTiquMode;
+	private int _moreTiquMode = 1;   // 默认取结果综合
 	private readonly ProgressBar _progress = new ProgressBar { Progress = 0, HeightRequest = 4 };
 	private readonly ActivityIndicator _busy = new ActivityIndicator { IsRunning = false, IsVisible = false, Color = Color.FromArgb("#2F6BFF") };
 	// 计算进度：照原版状态栏「开始时间(13:35:58), 正进行3262623次计算...」
@@ -1394,7 +1394,7 @@ public class PlanPage : ContentPage
 			"取最低位(只一项)", "取最高位(只一项)", "取次数", "直送数据中心"
 		};
 		foreach (string n in _makeNames) _dTiqu.Items.Add(n);
-		_dTiqu.SelectedIndex = 0;
+		_dTiqu.SelectedIndex = 1;   // 默认取结果综合
 
 		// 上交方式：0 = 上交父步骤，1..11 = 添加暂存器
 		_dSubmit.Items.Add("上交父步骤");
@@ -4385,16 +4385,9 @@ public class PlanPage : ContentPage
 						break;
 					}
 					List<string> modes = new List<string>();
-					modes.Add("不提取");
-					for (int i = 1; i <= 13; i++) modes.Add(XyFanNames.ResultMakeName(i));
-					string pick = await Pickers.Choose(this, name + " · 提取方式", modes, Math.Max(0, Math.Min(modes.Count - 1, _moreTiquMode)));
-					if (string.IsNullOrEmpty(pick))
-					{
-						SetMoreStatus(name + "：已取消（没选提取方式）");
-						return;
-					}
-					_moreTiquMode = modes.IndexOf(pick);
-					int pa = _moreTiquMode;
+					// 用户要求：目录连算零弹窗，固定提取方式 = 取结果综合（1）
+					int pa = 1;
+					_moreTiquMode = pa;
 					XyFuncContext ctx = new XyFuncContext
 					{
 						Input = planDir,
@@ -4455,16 +4448,8 @@ public class PlanPage : ContentPage
 				// ---- f. 目录方案提取（BaseData.cpp:45873，提取方式 = TiquModeSelectLianshuan）
 				case "目录方案提取":
 				{
-					List<string> modes = new List<string>();
-					for (int i = 1; i <= 13; i++) modes.Add(XyFanNames.ResultMakeName(i));
-					string pick = await Pickers.Choose(this, "目录方案提取 · 提取方式", modes,
-						Math.Max(0, Math.Min(modes.Count - 1, _moreTiquMode - 1)));
-					if (string.IsNullOrEmpty(pick))
-					{
-						SetMoreStatus(name + "：已取消（没选提取方式）");
-						return;
-					}
-					int mode = modes.IndexOf(pick) + 1;
+					// 用户要求：零弹窗，固定提取方式 = 取结果综合（1）
+					int mode = 1;
 					string pd = planDir;
 					int pt = baseRow, d = dir, y = year;
 					List<XyVerify.Row> rr = rows;
