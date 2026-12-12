@@ -92,13 +92,8 @@ public class App : Application
 			if (w != null)
 			{
 				w.Activated += delegate { _ = Services.ScrapeScheduler.CheckAsync("回前台"); };
-				// 切到别的 App（进后台）：把正在跑的计算**主动中断**。
-				// 不中断的话，iOS 会把进程挂起，计算线程卡在半路，切回来时界面要等它跑完才响应，
-				// 看起来就是「一切换就卡死」。
-				w.Deactivated += delegate
-				{
-					try { Services.XyProgress.RequestCancel(); } catch { }
-				};
+				// 切到别的 App 时**不中断正在跑的计算**（用户要求：后台运算别被打断）。
+				// iOS 会把进程挂起，回到前台后线程继续跑；这里不需要做任何事。
 			}
 		}
 		catch
