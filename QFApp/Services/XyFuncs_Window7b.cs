@@ -2449,23 +2449,73 @@ internal static class XyFanStepExec
 
 	// ---------------------------------------------------------------- 总入口
 
+	/// <summary>
+	/// 逐步执行轨迹：每执行完一个步骤回调一行（步骤号/窗口/动作/输出字数/成功失败/耗时）。
+	/// 界面层把它写成「运行日志」，用于和逍遥逐条对比；不设回调时零开销。
+	/// </summary>
+	public static Action<string> StepTrace;
+
 	public static bool RunStep(XyFanRun run, XyFanStep step)
 	{
+		if (StepTrace == null)
+		{
+			switch (step.Window)
+			{
+				case 0: return RunWindow0(run, step);
+				case 1: return RunWindow1(run, step);
+				case 2: return RunWindow2(run, step);
+				case 3: return RunWindow3(run, step);
+				case 4: return RunWindow4(run, step);
+				case 5: return RunWindow5(run, step);
+				case 6: return RunWindow6(run, step);
+				case 7: return RunWindow7(run, step);
+				case 8: return RunWindow8(run, step);
+				case 9: return RunWindow9(run, step);
+			}
+			run.Gaps.Add(Desc(step) + "：m_bWindow=" + step.Window + " 不在 0..9");
+			return false;
+		}
+
+		int gapsBefore = run.Gaps.Count;
+		var sw = System.Diagnostics.Stopwatch.StartNew();
+		bool ok;
 		switch (step.Window)
 		{
-			case 0: return RunWindow0(run, step);
-			case 1: return RunWindow1(run, step);
-			case 2: return RunWindow2(run, step);
-			case 3: return RunWindow3(run, step);
-			case 4: return RunWindow4(run, step);
-			case 5: return RunWindow5(run, step);
-			case 6: return RunWindow6(run, step);
-			case 7: return RunWindow7(run, step);
-			case 8: return RunWindow8(run, step);
-			case 9: return RunWindow9(run, step);
+			case 0: ok = RunWindow0(run, step); break;
+			case 1: ok = RunWindow1(run, step); break;
+			case 2: ok = RunWindow2(run, step); break;
+			case 3: ok = RunWindow3(run, step); break;
+			case 4: ok = RunWindow4(run, step); break;
+			case 5: ok = RunWindow5(run, step); break;
+			case 6: ok = RunWindow6(run, step); break;
+			case 7: ok = RunWindow7(run, step); break;
+			case 8: ok = RunWindow8(run, step); break;
+			case 9: ok = RunWindow9(run, step); break;
+			default:
+				run.Gaps.Add(Desc(step) + "：m_bWindow=" + step.Window + " 不在 0..9");
+				ok = false;
+				break;
 		}
-		run.Gaps.Add(Desc(step) + "：m_bWindow=" + step.Window + " 不在 0..9");
-		return false;
+		sw.Stop();
+		try
+		{
+			string extra = "";
+			if (!ok)
+			{
+				// 失败原因就用本次新增的说明最后一条（源码 nRet 之外没有别的信息）
+				for (int g = run.Gaps.Count - 1; g >= gapsBefore; g--)
+				{
+					if (g < run.Gaps.Count) { extra = "  失败：" + run.Gaps[g]; break; }
+				}
+			}
+			string line = string.Format(
+				"[步 {0}] 窗口{1} 动作{2} {3}{4} → {5}  ({6} ms)",
+				step.Index + 1, step.Window, step.WorkType, step.ClassName, step.ActionName,
+				ok ? "成功" : "失败", sw.ElapsedMilliseconds) + extra;
+			StepTrace(line);
+		}
+		catch { }
+		return ok;
 	}
 
 	// ------------------------------------------------------- 目录循环类（窗口0）

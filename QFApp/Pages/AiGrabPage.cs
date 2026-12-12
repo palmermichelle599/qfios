@@ -26,6 +26,7 @@ namespace QFApp.Pages;
 /// </summary>
 public class AiGrabPage : ContentPage
 {
+		private static int _grabNValue = 1;
 	private static readonly Color Bg = Color.FromArgb("#F3F5F7");
 	private static readonly Color TitleColor = Color.FromArgb("#1F2A36");
 	private static readonly Color SubColor = Color.FromArgb("#8A97A5");
@@ -184,6 +185,19 @@ public class AiGrabPage : ContentPage
 		kindBox.Children.Add(_saveTo);
 		_kind.TextChanged += delegate { RefreshSaveTo(); };
 		root.Children.Add(Card(kindBox));
+		// 期数口径（用户要求）：自动显示「本期抓 347 期（最新开出 346 期）」，只读；旁边可设连抓 N 期（1~10）
+		Label periodInfo = new Label { FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = Color.FromArgb("#1B3A8B"), LineBreakMode = LineBreakMode.WordWrap };
+		Entry grabN = new Entry { Text = "1", Keyboard = Keyboard.Numeric, WidthRequest = 52, FontSize = 12, HorizontalTextAlignment = TextAlignment.Center };
+		HorizontalStackLayout nRow = new HorizontalStackLayout { Spacing = 6 };
+		nRow.Children.Add(new Label { Text = "连抓", FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		nRow.Children.Add(grabN);
+		nRow.Children.Add(new Label { Text = "期（1~10，默认 1）", FontSize = 11, TextColor = SubColor, VerticalOptions = LayoutOptions.Center });
+		UpdateGrabPeriodInfo(periodInfo, grabN);
+		grabN.TextChanged += delegate { try { int v; if (int.TryParse((grabN.Text ?? "").Trim(), out v)) _grabNValue = Math.Max(1, Math.Min(10, v)); } catch { } UpdateGrabPeriodInfo(periodInfo, grabN); };
+		VerticalStackLayout pBox = new VerticalStackLayout { Spacing = 4 };
+		pBox.Children.Add(periodInfo);
+		pBox.Children.Add(nRow);
+		root.Children.Add(pBox);
 
 		// 期数口径（用户要求）：目标期 = 最新开出的一期 + 1，只显示不可编辑
 		try
@@ -303,6 +317,43 @@ public class AiGrabPage : ContentPage
 
 	// ------------------------------------------------------------------ 抓取
 
+	/// <summary>开奖记录里最新「已开出」的一期。</summary>
+	private static Draw LatestDrawn()
+	{
+		try
+		{
+			for (int i = DrawStore.Rows.Count - 1; i >= 0; i--)
+			{
+				Draw d = DrawStore.Rows[i];
+				if (d != null && d.Balls != null && d.Balls.Length >= 7 && d.Balls[0] >= 1) return d;
+			}
+		}
+		catch { }
+		return null;
+	}
+
+	private static int ParseGrabN() { return Math.Max(1, Math.Min(10, _grabNValue)); }
+
+	/// <summary>只读文案：本期抓 347 期（最新开出 346 期）；连抓 N 期时 本期抓 347 期 × 3（345~347）。</summary>
+	private void UpdateGrabPeriodInfo(Label label, Entry n)
+	{
+		try
+		{
+			Draw latest = LatestDrawn();
+			if (latest == null) { label.Text = "开奖记录里没有最新一期，请先更新数据"; return; }
+			int target = 0;
+			int.TryParse(DrawText.NextPeriod(latest).Trim().TrimStart('0'), out target);
+			int wantN = 1;
+			try { int.TryParse((n.Text ?? "").Trim(), out wantN); } catch { }
+			wantN = Math.Max(1, Math.Min(10, wantN));
+			int from = Math.Max(1, target - wantN + 1);
+			label.Text = wantN <= 1
+				? ("本期抓 " + target + " 期（最新开出 " + latest.Period + " 期）")
+				: ("本期抓 " + target + " 期 × " + wantN + "（" + from + "~" + target + "）");
+		}
+		catch { }
+	}
+
 	private async Task RunAsync()
 	{
 		if (_running) return;
@@ -355,7 +406,9 @@ public class AiGrabPage : ContentPage
 				}
 			});
 
-			AiGrabResult r = await AiGrab.RunAsync(kind, urls, want, progress, _cts.Token, sample);
+			if (LatestDrawn() == null) { ShowHint("开奖记录里没有最新一期，请先更新数据", false); return; }
+			int grabPeriods = ParseGrabN();
+			AiGrabResult r = await AiGrab.RunAsync(kind, urls, want, progress, _cts.Token, sample, grabPeriods);
 			ShowHint(r.Message, r.Ok);
 			if (r.Ok)
 			{

@@ -228,7 +228,7 @@ public static class AiGrab
 	/// 整个过程不抛异常：任何失败都折成 <see cref="AiGrabResult.Message"/> 里的一句人话。
 	/// </summary>
 	public static async Task<AiGrabResult> RunAsync(string kind, string urlsText, string want,
-		IProgress<string> progress, CancellationToken ct, string sampleText = null)
+		IProgress<string> progress, CancellationToken ct, string sampleText = null, int grabPeriods = 1)
 	{
 		AiGrabResult r = new AiGrabResult { Kind = (kind ?? "").Trim() };
 		string wantText = (want ?? "").Trim();
@@ -299,12 +299,22 @@ public static class AiGrab
 					{
 						string targetPeriod = DrawText.NextPeriod(latestDrawn).Trim();
 						string newest = entries[0].Period.ToString();
-						AiGrabEntry hit = null;
+						int tp0 = 0;
+						int.TryParse(targetPeriod.TrimStart('0'), out tp0);
+						int wantN = Math.Max(1, Math.Min(10, grabPeriods));
+						System.Collections.Generic.HashSet<string> targets = new System.Collections.Generic.HashSet<string>();
+						for (int k = 0; k < wantN; k++)
+						{
+							int pv = tp0 - k;
+							if (pv <= 0) break;
+							targets.Add(pv.ToString());
+						}
+						List<AiGrabEntry> hits = new List<AiGrabEntry>();
 						foreach (AiGrabEntry e2 in entries)
 						{
-							if (SamePeriod(e2.Period.ToString(), targetPeriod)) { hit = e2; break; }
+							if (targets.Contains(e2.Period.ToString())) hits.Add(e2);
 						}
-						if (hit == null)
+						if (hits.Count == 0)
 						{
 							string recent = "";
 							for (int ri = 0; ri < Math.Min(3, entries.Length); ri++) recent += (ri > 0 ? "、" : "") + entries[ri].Period + " 期";
@@ -313,11 +323,12 @@ public static class AiGrab
 						if (!SamePeriod(newest, targetPeriod))
 							return Fail(r, "❌ 抓到的不是最新一期（页面最新 " + newest + "，目标 " + targetPeriod + "），未保存。");
 						progress?.Report("正在保存…");
-						List<string> paths = SaveAll(r, new[] { hit }, url);
+						List<string> paths = SaveAll(r, hits.ToArray(), url);
 						if (paths.Count == 0) return Fail(r, "❌ 抓到了，但没存下来，稍后再试一次。");
 						Remember(got.Rule, wantText);
-						return Succeed(r, new[] { hit }, paths, url, html);
+						return Succeed(r, hits.ToArray(), paths, url, html);
 					}
+
 					progress?.Report("正在保存…");
 					List<string> paths2 = SaveAll(r, entries, url);
 					if (paths2.Count == 0) return Fail(r, "❌ 抓到了，但没存下来，稍后再试一次。");
