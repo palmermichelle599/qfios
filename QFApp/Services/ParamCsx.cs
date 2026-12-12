@@ -320,6 +320,9 @@ public static class ParamCsx
 	///   QFAPP_POOL=csx：默认选择.csx → 方案引用的 csx → 方案自带 1024 表 → 界面池。
 	/// 同时打一行 <c>[pool]</c> 诊断（来源 / 「回退方案表」）。
 	/// </summary>
+	/// <summary>最近一次解析出的参数池（写运行日志用）。</summary>
+	public static Pick LastPick;
+
 	public static Pick ResolvePlan(int[] fanTableIds)
 	{
 		Pick inst = GlobalCsxPick();
@@ -349,6 +352,7 @@ public static class ParamCsx
 			return null;
 		}
 
+		LastPick = p;
 		string desc = "（" + Describe(p.Ids) + "）";
 		if (fromInst)
 		{

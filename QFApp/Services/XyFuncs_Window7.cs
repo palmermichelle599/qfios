@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -2024,7 +2024,43 @@ internal static class XyFanganOps
 			sb.Append("\n执行失败的步骤（具体原因）：\n");
 			sb.Append(gaps);
 		}
+		// 把这次运行的现场写进 XY\运行日志.txt（界面不显示）：数据期数、基准/目标期、
+		// 参数个数、每步的公式条数、失败原因。用户把这个文件发回来就能定位，不用再猜。
+		try
+		{
+			System.Text.StringBuilder log = new System.Text.StringBuilder();
+			log.Append("\r\n==================== ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append(" ====================\r\n");
+			log.Append("方案：").Append(path).Append("\r\n");
+			log.Append("数据行数：").Append(rows == null ? 0 : rows.Count).Append("  基准行：").Append(start).Append("  目标行：").Append(end).Append("  方向：").Append(dir).Append("\r\n");
+			log.Append("参数池：").Append(PlanParamNote()).Append("\r\n");
+			log.Append("---- 结果全文 ----\r\n").Append(sb.ToString()).Append("\r\n");
+			log.Append("---- 执行说明（全部）----\r\n").Append(notes.ToString()).Append("\r\n");
+			log.Append("---- 失败步骤 ----\r\n").Append(gaps.ToString()).Append("\r\n");
+			string logDir = Environment.GetEnvironmentVariable("QFAPP_LOG_DIR");
+			if (string.IsNullOrEmpty(logDir)) logDir = XyDirs.Root;
+			string logPath = System.IO.Path.Combine(logDir ?? "", "运行日志.txt");
+			try { string ld = System.IO.Path.GetDirectoryName(logPath); if (!string.IsNullOrEmpty(ld) && !System.IO.Directory.Exists(ld)) System.IO.Directory.CreateDirectory(ld); } catch { }
+			System.IO.File.AppendAllText(logPath, log.ToString(), System.Text.Encoding.UTF8);
+		}
+		catch
+		{
+		}
 		return sb.ToString();
+	}
+
+	/// <summary>参数池一句话（来源 + 个数），写日志用。</summary>
+	private static string PlanParamNote()
+	{
+		try
+		{
+			QFApp.Services.ParamCsx.Pick p = QFApp.Services.ParamCsx.LastPick;
+			if (p == null) return "（未取到）";
+			return p.Label + "  " + p.Ids.Length + " 个";
+		}
+		catch
+		{
+			return "（读取失败）";
+		}
 	}
 
 	/// <summary>
