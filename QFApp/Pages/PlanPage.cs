@@ -343,7 +343,7 @@ public class PlanPage : ContentPage
 				Toast("先在列表里点一个方案");
 				return;
 			}
-			await Navigation.PushAsync(new PlanRunPage(_currentPath));
+			await Navigation.PushAsync(new PlanRunPage(_currentPath, true));   // 点「▶ 运算」= 直接开始算
 		}
 		catch (Exception ex)
 		{
@@ -401,6 +401,13 @@ public class PlanPage : ContentPage
 	}
 
 	/// <summary>刷新页头按钮状态：计算中红「⏹ 停止」，空闲蓝「▶ 开始」（位置不变）。</summary>
+	protected System.Threading.Tasks.Task RunCurrentPlanAsync()
+	{
+		string f = _opCalc.SelectedIndex >= 0 ? _opCalc.Items[_opCalc.SelectedIndex] : "方案计算";
+		if (f == "目录连算") return RunMoreAsync("目录连算");
+		return RunAsync(f, _opTerms.Text);
+	}
+
 	private void UpdateRunButton()
 	{
 		try

@@ -20,10 +20,15 @@ public class PlanRunPage : PlanPage
 #if IOS
 	private UIKit.UIScreenEdgePanGestureRecognizer _edge;
 #endif
+	private readonly bool _autoStart;
+	private bool _autoStarted;
 
-	public PlanRunPage(string path) : base()
+	/// <param name="autoStart">true = 进来就自动开始计算（用户点「▶ 运算」就是一次点击直接算，
+	/// 不用再在这个页面上点一次「▶ 开始」）。</param>
+	public PlanRunPage(string path, bool autoStart = false) : base()
 	{
 		Title = "方案运算 窗口7";
+		_autoStart = autoStart;
 		EnterRunMode(path);
 	}
 
@@ -35,6 +40,28 @@ public class PlanRunPage : PlanPage
 #if IOS
 		HookIosBackGesture();
 #endif
+		if (_autoStart && !_autoStarted)
+		{
+			_autoStarted = true;
+			try
+			{
+				Dispatcher.Dispatch(delegate { _ = StartAutoRunAsync(); });
+			}
+			catch { }
+		}
+	}
+
+	/// <summary>进来后自动算一次（等界面布局完再跑，避免第一帧还没画就卡住）。</summary>
+	private async System.Threading.Tasks.Task StartAutoRunAsync()
+	{
+		try
+		{
+			await System.Threading.Tasks.Task.Delay(120);
+			await RunCurrentPlanAsync();
+		}
+		catch
+		{
+		}
 	}
 
 	protected override void OnDisappearing()
