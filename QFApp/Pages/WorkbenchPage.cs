@@ -266,7 +266,7 @@ public class WorkbenchPage : ContentPage
 
 		// ③ 查询期 / 参数 / 项数
 		Grid r3 = ThreeCol();
-		r3.Add(Field("查询期(目标期)", PickList.Attach(this, _period, "查询期(目标期)")), 0, 0);
+			r3.Add(Field("期次", PickList.Attach(this, _period, "期次")), 0, 0);
 		r3.Add(Field("参数", _pickParams), 1, 0);
 		r3.Add(Field("项数", PickList.Attach(this, _terms, "项数")), 2, 0);
 		form.Children.Add(r3);
@@ -684,11 +684,11 @@ public class WorkbenchPage : ContentPage
 			for (int i = from; i <= last; i++)
 			{
 				if (!IsDrawn(rows[i])) continue;
-				_period.Items.Add(PeriodKey(rows[i]));      // 目标期 = 这一期（基准 = 上一期）
+				_period.Items.Add(PeriodKey(rows[i]));      // 期次 = 已开出的这一期（选中即基准）
 			}
 			if (_period.Items.Count == 0) return;
-			_period.Items.Add(NextPeriodKey(rows));          // 目标期 = 最新开出的下一期（预测期）
-			_period.SelectedIndex = _period.Items.Count - 1; // 默认：下一期
+
+			_period.SelectedIndex = _period.Items.Count - 1; // 默认：最新开出的那一期（= 基准）
 			// 上次选的期次（存的是目标期标签）还在列表里就恢复，否则就用上面的默认值。
 			// 注：列表里每一项都是「目标期」，恢复旧标签不会把基准期带回老日期以外的语义，
 			// 只是把基准改成「那个目标期的上一期」——和用户当时的选择一致。
@@ -781,7 +781,7 @@ public class WorkbenchPage : ContentPage
 			string key = (_period.Items[idx] ?? "").Trim();
 			if (key.Length > 0 && key == NextPeriodKey(rows)) return LastDrawnRow(rows);   // 目标=下一期 → 基准=最新开出
 			int target = FindPeriodRow(rows, key);
-			if (target > 0) return target - 1;                                             // 目标=已开出 → 基准=上一期
+			if (target > 0) return target;                                                 // 选中项就是基准（内部目标 = 基准 + 1）
 			if (target == 0) return 0;
 		}
 		return LastDrawnRow(rows);
@@ -797,7 +797,7 @@ public class WorkbenchPage : ContentPage
 		Draw d = list[b];
 		string cur = d.Date.Substring(0, 4) + "-" + DrawText.Period(d);
 		string next = d.Date.Substring(0, 4) + "-" + DrawText.NextPeriod(d);
-		_baseNote.Text = "基准 " + cur + (b == LastDrawnRow(list) ? "（最新开出）" : "（手动选择）") + " → 算 " + next + " 期";
+		_baseNote.Text = "";   // 用户要求：界面不显示「基准 …（最新开出）→ 算 … 期」这类长提示
 		if (!string.IsNullOrEmpty(_periodNotice))
 		{
 			_baseNote.Text += "  ·  " + _periodNotice;

@@ -766,7 +766,7 @@ public class PlanPage : ContentPage
 
 		Grid op1 = new Grid { ColumnSpacing = 6 };
 		for (int i = 0; i < 3; i++) op1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Star });
-		op1.Add(F("期次(目标期)", _opPeriod), 0, 0);
+		op1.Add(F("期次", _opPeriod), 0, 0);
 		op1.Add(F("连算N期（最多100）", _opTerms), 1, 0);
 		op1.Add(F("方向", _opDir), 2, 0);
 		_ops.Children.Add(op1);
@@ -1041,7 +1041,7 @@ public class PlanPage : ContentPage
 		Draw d = rows[row];
 		string cur = d.Date.Substring(0, 4) + "-" + DrawText.Period(d);
 		string next = d.Date.Substring(0, 4) + "-" + DrawText.NextPeriod(d);
-		return "基准 " + cur + (row == LastDrawnRowIndex(rows) ? "（最新开出）" : "（手动选择）") + " → 算 " + next + " 期";
+		return "";   // 用户要求：期次旁不显示长提示（期次控件本身就显示最新开出的那一期）
 	}
 
 	private static string PrefText(string key, string def)
@@ -1091,7 +1091,7 @@ public class PlanPage : ContentPage
 		// 回填期间不写记忆（重建期次列表等程序化赋值不算用户设置）
 		_ui.Suppress = delegate { return _suspendUiSave; };
 		_ui
-			.Period(_opPeriod, "period")        // 运算页：期次(目标期)，存标签
+			.Period(_opPeriod, "period")        // 运算页：期次（最新开出的那一期），存标签
 			.EntryBox(_opTerms, "terms")        // 运算页：连算N期
 			.Picker(_opDir, "dir")              // 运算页：方向
 			.Picker(_opTongwei, "tongwei")      // 运算页：同位（原版「同名/同位」那一项）
