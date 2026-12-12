@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Dispatching;
@@ -323,6 +323,12 @@ public class HomePage : ContentPage
 		}));
 		root.Children.Add(Row("🎲", "随机公式", "窗口8 · 随机生成公式库", delegate { _ = QFApp.Pages.WindowNav.OpenWindowAsync(this, 7); }));
 		root.Children.Add(Row("📜", "方案脚本", "窗口9 · 脚本编辑与执行", delegate { _ = QFApp.Pages.WindowNav.OpenWindowAsync(this, 8); }));
+		root.Children.Add(Row("🛠", "方案编辑器", "独立页面 · 打开 .fan / 批量改 / 复制（不动原方案）", delegate
+		{
+			// 独立整页：有自己的标题栏与返回，不影响方案页状态
+			try { _ = Navigation.PushAsync(new PlanEditorPage()); }
+			catch { try { _ = Navigation.PushModalAsync(new NavigationPage(new PlanEditorPage())); } catch { } }
+		}));
 
 		root.Children.Add(Section("数据与设置"));
 		root.Children.Add(Row("🎱", "开奖数据", "全部历史记录（只读）", delegate
