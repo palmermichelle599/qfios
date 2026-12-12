@@ -469,7 +469,12 @@ public class PlanEditorPage : ContentPage
 		_body.Children.Add(new Label { Text = "批量（" + Path.GetFileName(_path) + "）", FontSize = 14, FontAttributes = FontAttributes.Bold, TextColor = TitleColor, Margin = new Thickness(12, 6) });
 		Button byType = Small("① 按动作类型改属性 → 0", async delegate { await BatchByTypeAsync(); });
 		Button random = Small("② 批量随机（K 个参数 / 属性 / 项数 / N 份副本）", async delegate { await BatchRandomAsync(); });
-		Button textPath = Small("③ 文本路径（序号连续化 / 分配 txt）", async delegate { await TextPathAsync(); });
+		Button textPath = Small("③ 文本路径（选目录/文件名 → 序号连续化）", async delegate
+		{
+			if (_doc == null) { _status.Text = "先打开方案。"; return; }
+			try { await Navigation.PushAsync(new EditorTextPathPage(_doc, _path)); }
+			catch (Exception ex) { _status.Text = "打开文本路径失败：" + ex.Message; }
+		});
 		Button copy = Small("批量复制 01.fan…NN.fan", async delegate { await BatchCopyAsync(); });
 		Button save = Small("另存副本（XY\\方案组\\编辑输出\\）", async delegate { await SaveCopyAsync(); });
 		foreach (Button b in new[] { byType, random, textPath, copy, save })
