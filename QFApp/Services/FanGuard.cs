@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 
 namespace QFApp.Services;
@@ -41,6 +41,12 @@ public static class FanGuard
 	/// </summary>
 	public static void Write(string path, byte[] data)
 	{
+		Write(path, data, "界面保存");
+	}
+
+	/// <summary>写 .fan（带来源说明，写成功会记一行 方案写入日志.txt）。</summary>
+	public static void Write(string path, byte[] data, string source)
+	{
 		if (string.IsNullOrEmpty(path)) throw new ArgumentException("写入路径为空", "path");
 		if (data == null) throw new ArgumentNullException("data");
 		lock (Gate)
@@ -56,6 +62,32 @@ public static class FanGuard
 		try { dir = Path.GetDirectoryName(path); } catch { }
 		if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 		File.WriteAllBytes(path, data);
+		LogWrite(path, data, source);
+	}
+
+	/// <summary>每次写 .fan 记一行：时间 / 内容哈希 / 大小 / 来源，方便追溯。</summary>
+	private static void LogWrite(string path, byte[] data, string source)
+	{
+		try
+		{
+			string root = XyDirs.Root;
+			if (string.IsNullOrEmpty(root)) return;
+			string log = Path.Combine(root, "方案写入日志.txt");
+			string hash = "";
+			try
+			{
+				using (var sha = System.Security.Cryptography.SHA256.Create())
+				{
+					byte[] h = sha.ComputeHash(data ?? new byte[0]);
+					hash = BitConverter.ToString(h).Replace("-", "").Substring(0, 16);
+				}
+			}
+			catch { }
+			File.AppendAllText(log, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + source + "  " + (data == null ? 0 : data.Length) + " B  sha256:" + hash + "  " + path + "\r\n");
+		}
+		catch
+		{
+		}
 	}
 
 	private static void LogNote(string msg)

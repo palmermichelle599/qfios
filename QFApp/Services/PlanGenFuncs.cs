@@ -913,9 +913,9 @@ public static class PlanGenFuncs
 
 	private static void Write(string path, byte[] data)
 	{
-		string dir = Path.GetDirectoryName(path);
-		MakeDir(dir);
-		File.WriteAllBytes(path, data);
+		// 所有 .fan 写入统一走 FanGuard：计算期间会被拦下（方案文件只读），
+		// 每次写都留一行日志，事后能查「谁在什么时候改了哪个方案」。
+		FanGuard.Write(path, data, "生成类功能");
 	}
 
 	private static string Mb(long bytes)

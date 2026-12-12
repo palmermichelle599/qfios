@@ -209,7 +209,7 @@ public class PlanPage : ContentPage
 	// 「新步骤选择」区当前装着哪一步的参数（只有「返回设置」会设它；点其它步骤不会改）
 	private int _designStep = -1;
 	private readonly Picker _opPeriod = new Picker { Title = "期次", WidthRequest = 130 };
-	private readonly Entry _opTerms = new Entry { Text = "100", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
+	private readonly Entry _opTerms = new Entry { Text = "1", Keyboard = Keyboard.Numeric, WidthRequest = 60 };
 	private readonly Picker _opDir = new Picker { Title = "方向", WidthRequest = 100 };
 	private readonly Picker _opTongwei = new Picker { Title = "同位" };
 	private readonly Picker _opCalc = new Picker { Title = "计算方案" };
@@ -2404,7 +2404,7 @@ public class PlanPage : ContentPage
 				catch
 				{
 				}
-				if (tpl != null) FanGuard.Write(path, tpl);
+				if (tpl != null) FanGuard.Write(path, tpl, "新建方案");
 				else FanGuard.Write(path, new byte[] { 84, 71, 70, 78, 80 });
 			}
 			DirIndex.ClearDir(CurDir);
@@ -3567,7 +3567,7 @@ public class PlanPage : ContentPage
 		{
 			// oldData 为空说明调用方没拿到磁盘原字节，这时不写 .bak，免得把唯一一份原样冲掉
 			// 用户要求：不生成 .bak 备份，直接写回方案文件
-			FanGuard.Write(_currentPath, newData);
+			FanGuard.Write(_currentPath, newData, "设计页保存");
 		}
 		catch (Exception ex)
 		{

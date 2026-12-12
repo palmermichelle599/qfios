@@ -189,6 +189,8 @@ public static class XyFuncRegistry
 		IXyFunc f;
 		if (!Map.TryGetValue(name ?? "", out f)) return null;
 		XyFuncStatus.Enter();
+		// 计算降到 BelowNormal，别和界面线程抢 CPU（iOS 上设优先级可能不支持，忽略即可）
+		try { System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.BelowNormal; } catch { }
 		try
 		{
 			return f.Run(ctx) ?? "";

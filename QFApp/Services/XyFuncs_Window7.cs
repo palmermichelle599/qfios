@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -1975,9 +1975,10 @@ internal static class XyFanganOps
 			XyProgress.End();
 		}
 
-		// 每期结果按「目标期在前」贴出（目标期 = 最后算的那一期）：只倒序显示，计算顺序仍是升序，
-		// 「方案结果」写盘和方案后期处理取前 N 期的先后依赖不受影响。
-		for (int i = periodBlocks.Count - 1; i >= 0; i--) sb.Append(periodBlocks[i]);
+		// 每期结果按**时间升序**贴出：老的在上、最新一期在最下面（用户要求）。
+		// 计算顺序本来就是升序，这里直接按收集顺序输出即可；「方案结果」写盘与后期处理的
+		// 先后依赖不受影响（它们用的是 periodBlocks 之前的 resultSave）。
+		for (int i = 0; i < periodBlocks.Count; i++) sb.Append(periodBlocks[i]);
 
 		sb.Append('\n');
 		if (maxFenXi >= 0)
