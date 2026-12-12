@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Maui;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Graphics;
 
@@ -47,6 +48,13 @@ namespace QFApp.Pages
 			_onPick = onPick;
 			Title = title;
 			BackgroundColor = PageColor;
+			// 全屏呈现 + 列表占满剩余高度（不再半屏卡片、不再截断选项）
+			try
+			{
+				this.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>()
+					.SetModalPresentationStyle(Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
+			}
+			catch { }
 
 			Grid root = new Grid { RowSpacing = 0 };
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -94,9 +102,9 @@ namespace QFApp.Pages
 					StrokeShape = new RoundRectangle { CornerRadius = 6 },
 					Margin = new Thickness(0, 2),
 					Padding = new Thickness(12, 0),
-					HeightRequest = 40
+					HeightRequest = 44
 				};
-				Label text = new Label { FontSize = 13, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
+				Label text = new Label { FontSize = 17, TextColor = TitleColor, VerticalOptions = LayoutOptions.Center };
 				text.SetBinding(Label.TextProperty, new Binding("."));
 				card.Content = text;
 				TapGestureRecognizer tap = new TapGestureRecognizer();
@@ -121,7 +129,7 @@ namespace QFApp.Pages
 				Text = "取消",
 				FontSize = 14,
 				HeightRequest = 40,
-				Margin = new Thickness(12, 6, 12, 12),
+				Margin = new Thickness(12, 6, 12, 34),   // 底部留安全区（Home 指示条）
 				CornerRadius = 10,
 				BackgroundColor = Color.FromArgb("#EEF2F6"),
 				TextColor = TitleColor

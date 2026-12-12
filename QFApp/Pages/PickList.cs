@@ -50,10 +50,15 @@ internal static class PickList
 				// 直接以模态推 sheet（不套 NavigationPage）：
 				// 以前套了 NavigationPage，sheet 自己在 np 里是根页，DismissAsync 只会 PopAsync，
 				// np 这个模态页永远不退 → 表现就是「级别/项数等下拉点不开、改不了」。
-				Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.Page.SetModalPresentationStyle(
-					sheet.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>(),
-					Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
-				await page.Navigation.PushModalAsync(sheet);
+				NavigationPage np = new NavigationPage(sheet);
+				try
+				{
+					Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.Page.SetModalPresentationStyle(
+						np.On<Microsoft.Maui.Controls.PlatformConfiguration.iOS>(),
+						Microsoft.Maui.Controls.PlatformConfiguration.iOSSpecific.UIModalPresentationStyle.FullScreen);
+				}
+				catch { }
+				await page.Navigation.PushModalAsync(np);
 			}
 			catch (Exception ex)
 			{
