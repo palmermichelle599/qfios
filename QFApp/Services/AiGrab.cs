@@ -293,12 +293,38 @@ public static class AiGrab
 				AiGrabEntry[] entries = GroupByPeriod(got.Rows);
 				if (entries.Length > 0)
 				{
+					// 期数口径（用户要求）：目标期 = 开奖记录「最新开出的一期 + 1」，只存目标期这一条
+					Draw latestDrawn = FindLatestDrawn();
+					if (latestDrawn != null)
+					{
+						string targetPeriod = DrawText.NextPeriod(latestDrawn).Trim();
+						string newest = entries[0].Period.ToString();
+						AiGrabEntry hit = null;
+						foreach (AiGrabEntry e2 in entries)
+						{
+							if (SamePeriod(e2.Period.ToString(), targetPeriod)) { hit = e2; break; }
+						}
+						if (hit == null)
+						{
+							string recent = "";
+							for (int ri = 0; ri < Math.Min(3, entries.Length); ri++) recent += (ri > 0 ? "、" : "") + entries[ri].Period + " 期";
+							return Fail(r, "❌ 页面还没有 " + targetPeriod + " 期的数据（最新是 " + newest + " 期），等开奖后再试。\n页面上最近的期号：" + recent);
+						}
+						if (!SamePeriod(newest, targetPeriod))
+							return Fail(r, "❌ 抓到的不是最新一期（页面最新 " + newest + "，目标 " + targetPeriod + "），未保存。");
+						progress?.Report("正在保存…");
+						List<string> paths = SaveAll(r, new[] { hit }, url);
+						if (paths.Count == 0) return Fail(r, "❌ 抓到了，但没存下来，稍后再试一次。");
+						Remember(got.Rule, wantText);
+						return Succeed(r, new[] { hit }, paths, url, html);
+					}
 					progress?.Report("正在保存…");
-					List<string> paths = SaveAll(r, entries, url);
-					if (paths.Count == 0) return Fail(r, "❌ 抓到了，但没存下来，稍后再试一次。");
+					List<string> paths2 = SaveAll(r, entries, url);
+					if (paths2.Count == 0) return Fail(r, "❌ 抓到了，但没存下来，稍后再试一次。");
 					Remember(got.Rule, wantText);
-					return Succeed(r, entries, paths, url, html);
+					return Succeed(r, entries, paths2, url, html);
 				}
+
 			}
 			// 这个网址没抓到 → 继续换下一个
 			if (got != null && got.Problem.Length > 0) lastProblem = got.Problem;
@@ -458,6 +484,28 @@ public static class AiGrab
 
 	// ------------------------------------------------------------------ 期号 / 保存
 
+		/// <summary>开奖记录里最新「已开出」的一期（目标期 = 它的下一期）。</summary>
+		private static Draw FindLatestDrawn()
+		{
+			try
+			{
+				for (int i = DrawStore.Rows.Count - 1; i >= 0; i--)
+				{
+					Draw d = DrawStore.Rows[i];
+					if (d != null && d.Balls != null && d.Balls.Length >= 7 && d.Balls[0] >= 1) return d;
+				}
+			}
+			catch { }
+			return null;
+		}
+
+		private static bool SamePeriod(string a, string b)
+		{
+			if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+			return string.Equals(a.Trim().TrimStart('0'), b.Trim().TrimStart('0'), StringComparison.OrdinalIgnoreCase);
+		}
+
+		/// <summary>把解析出来的行按「期号」归并：新的在前，值去重后按页面顺序（同时记住每个值出现几次）。</summary>
 	/// <summary>把解析出来的行按「期号」归并：新的在前，值去重后按页面顺序（同时记住每个值出现几次）。</summary>
 	private static AiGrabEntry[] GroupByPeriod(List<StatRow> rows)
 	{

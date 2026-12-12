@@ -185,6 +185,32 @@ public class AiGrabPage : ContentPage
 		_kind.TextChanged += delegate { RefreshSaveTo(); };
 		root.Children.Add(Card(kindBox));
 
+		// 期数口径（用户要求）：目标期 = 最新开出的一期 + 1，只显示不可编辑
+		try
+		{
+			Draw latestDrawn = null;
+			for (int i = DrawStore.Rows.Count - 1; i >= 0; i--)
+			{
+				Draw d = DrawStore.Rows[i];
+				if (d != null && d.Balls != null && d.Balls.Length >= 7 && d.Balls[0] >= 1) { latestDrawn = d; break; }
+			}
+			if (latestDrawn != null)
+			{
+				int year = 0;
+				try { if (!string.IsNullOrEmpty(latestDrawn.Date) && latestDrawn.Date.Length >= 4) int.TryParse(latestDrawn.Date.Substring(0, 4), out year); } catch { }
+				string next = DrawText.NextPeriod(latestDrawn).Trim();
+				root.Children.Add(new Label
+				{
+					Text = "本期目标：" + year + "年第" + next + "期（基准 " + latestDrawn.Period + "）",
+					FontSize = 13,
+					FontAttributes = FontAttributes.Bold,
+					TextColor = Color.FromArgb("#1B3A8B"),
+					Margin = new Thickness(14, 2, 14, 0)
+				});
+			}
+		}
+		catch { }
+
 		// ---------------- 2. 网址 ----------------
 		VerticalStackLayout urlBox = new VerticalStackLayout { Spacing = 6 };
 		urlBox.Children.Add(Caption("网址（一行一个，可以填多个）"));
@@ -333,6 +359,13 @@ public class AiGrabPage : ContentPage
 			ShowHint(r.Message, r.Ok);
 			if (r.Ok)
 			{
+				// 抓的是开奖数据类：抓完刷新开奖记录，界面立刻能看到新一期
+				try
+				{
+					if (!string.IsNullOrEmpty(kind) && (kind.IndexOf("开奖", StringComparison.Ordinal) >= 0 || kind.IndexOf("号码", StringComparison.Ordinal) >= 0))
+						await DrawStore.LoadAsync(true);
+				}
+				catch { }
 				_count.Text = r.CountLine;
 				_preview.Text = PreviewText(r);
 				_summary.Text = SummaryText(r);

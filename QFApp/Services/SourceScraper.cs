@@ -67,6 +67,10 @@ public sealed class MultiStatResult
 	public string Error { get; set; } = "";
 	/// <summary>「这些来源里没有第 N 期」的详细说明（不是失败，只是该期还没发布）。</summary>
 	public string MissingPeriodNote { get; set; } = "";
+	/// <summary>失败来源汇总（「失败 N 个：源（原因）」）。</summary>
+	public string FailNote { get; set; } = "";
+	/// <summary>用户中断（剩下的来源标记为「未抓」，不算错误）。</summary>
+	public bool Interrupted { get; set; }
 
 	public int RowCount(int period)
 	{
@@ -279,6 +283,8 @@ public static class SourceScraper
 		// 来源之间并发 MaxSourceParallel 个：某个站点被墙/超时不会拖住别的源
 		SourceResult[] slots = new SourceResult[rules.Count];
 		SemaphoreSlim gate = new SemaphoreSlim(MaxSourceParallel);
+		System.Collections.Concurrent.ConcurrentDictionary<string, int> failStreak = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+		int doneCount = 0;
 		List<Task> tasks = new List<Task>(rules.Count);
 		for (int i = 0; i < rules.Count; i++)
 		{
@@ -286,18 +292,63 @@ public static class SourceScraper
 			ScrapeRule rule = rules[i];
 			tasks.Add(Task.Run(async delegate
 			{
-				await gate.WaitAsync(ct);
-				try
-				{
-					// 进度卡的暂停/中断：暂停在这里原地等，中断抛 OperationCanceledException
-					XyProgress.Checkpoint();
-					progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name);
-					slots[idx] = await ScrapeSourceAsync(rule, progress, ct);
-				}
-				finally
-				{
-					gate.Release();
-				}
+					await gate.WaitAsync(ct);
+					try
+					{
+						XyProgress.Checkpoint();
+						progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name);
+						DateTime t0 = DateTime.Now;
+						int timeoutSec = 20;
+						try { int v; if (int.TryParse(Environment.GetEnvironmentVariable("QFAPP_SOURCE_TIMEOUT"), out v) && v >= 3) timeoutSec = v; } catch { }
+						SourceResult sr = null;
+						string why = "";
+						bool retried = false;
+						for (int attempt = 1; attempt <= 2; attempt++)
+						{
+							try
+							{
+								using (CancellationTokenSource per = CancellationTokenSource.CreateLinkedTokenSource(ct))
+								{
+									per.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
+									sr = await ScrapeSourceAsync(rule, progress, per.Token);
+								}
+								break;
+							}
+							catch (OperationCanceledException)
+							{
+								if (ct.IsCancellationRequested) throw;
+								why = "超时 " + timeoutSec + "s";
+							}
+							catch (Exception ex)
+							{
+								why = ex.GetType().Name + " " + ex.Message;
+							}
+							if (attempt == 1) { retried = true; progress?.Report("来源 " + (idx + 1) + "/" + rules.Count + "：" + rule.Name + "（重试 1 次）"); }
+						}
+						if (sr == null) sr = new SourceResult { Error = why.Length > 0 ? why : "抓取失败" };
+						slots[idx] = sr;
+						if (string.IsNullOrEmpty(sr.Error)) failStreak[rule.Name ?? ""] = 0;
+						else failStreak.AddOrUpdate(rule.Name ?? "", 1, (k, v) => v + 1);
+						progress?.Report("已完成 " + System.Threading.Interlocked.Increment(ref doneCount) + "/" + rules.Count + " 个来源");
+						try
+						{
+							string logDir = null;
+							try { logDir = XyDirs.Root; } catch { }
+							if (!string.IsNullOrEmpty(logDir))
+							{
+								string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\t" + rule.Name + "\t"
+									+ ((int)(DateTime.Now - t0).TotalMilliseconds) + "ms\t"
+									+ (string.IsNullOrEmpty(sr.Error) ? ("成功 " + sr.Rows.Count + " 条") : ("失败：" + sr.Error))
+									+ (retried ? "（重试 1 次）" : "") + "\r\n";
+								System.IO.File.AppendAllText(System.IO.Path.Combine(logDir, "抓取日志.txt"), line);
+							}
+						}
+						catch { }
+					}
+					finally
+					{
+						gate.Release();
+					}
 			}, ct));
 		}
 		try
@@ -306,12 +357,28 @@ public static class SourceScraper
 		}
 		catch (OperationCanceledException)
 		{
-			throw;
+			// 用户中断：剩下的来源标记为「未抓」，不报错
+			result.Interrupted = true;
 		}
 		foreach (SourceResult s in slots)
 		{
 			if (s != null) result.Sources.Add(s);
+			else result.Sources.Add(new SourceResult { Error = result.Interrupted ? "未抓（已中断）" : "未完成" });
 		}
+		try
+		{
+			int failN = 0;
+			System.Text.StringBuilder fn = new System.Text.StringBuilder();
+			foreach (SourceResult s in result.Sources)
+			{
+				if (string.IsNullOrEmpty(s.Error)) continue;
+				failN++;
+				if (fn.Length > 0) fn.Append("；");
+				fn.Append(s.Name).Append("（").Append(s.Error).Append("）");
+			}
+			if (failN > 0) result.FailNote = "失败 " + failN + " 个：" + fn.ToString();
+		}
+		catch { }
 
 		int latest = 0;
 		foreach (SourceResult s in result.Sources)

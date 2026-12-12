@@ -70,12 +70,13 @@ public class ScrapeSourcePage : ContentPage
 	private readonly VerticalStackLayout _aiPanel = new VerticalStackLayout { Spacing = 6, IsVisible = false };
 	private readonly Label _aiTitle = new Label { FontSize = 13, FontAttributes = FontAttributes.Bold, TextColor = TitleColor };
 	private readonly Entry _aiUrl = new Entry { Placeholder = "网页地址（http/https）", FontSize = 11, ClearButtonVisibility = ClearButtonVisibility.WhileEditing };
-	private readonly Editor _aiWant = new Editor { Placeholder = "要抓什么？例：抓这个站的一肖，每期一个生肖", FontSize = 11, HeightRequest = 62, BackgroundColor = Colors.White };
+	private readonly Editor _aiWant = new Editor { Placeholder = "类型/名称（可选，如 一肖-澳门）；结果示例（可选）：期号 → 值", FontSize = 11, HeightRequest = 62, BackgroundColor = Colors.White };
 	private readonly Entry _aiPeriod = new Entry { Placeholder = "测试期号（可留空=最新）", Keyboard = Keyboard.Numeric, FontSize = 11, HorizontalTextAlignment = TextAlignment.Center };
+	private readonly Entry _aiSample = new Entry { Placeholder = "结果示例（可选）：一行「期号 → 值」或「一肖：马」", FontSize = 11, ClearButtonVisibility = ClearButtonVisibility.WhileEditing };
 	private readonly Editor _aiHtml = new Editor { Placeholder = "可选：读取失败时把网页源码粘到这里（会优先用这段 HTML）", FontSize = 10, FontFamily = "Menlo", HeightRequest = 86, BackgroundColor = Colors.White };
 	private readonly Label _aiStatus = new Label { FontSize = 10.5F, TextColor = SubColor, LineBreakMode = LineBreakMode.WordWrap };
 	private readonly Label _aiResult = new Label { FontSize = 10.5F, TextColor = TitleColor, LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
-	private readonly Button _aiGenerateBtn = new Button { Text = "🤖 生成 3 条并测试", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Accent, TextColor = Colors.White };
+	private readonly Button _aiGenerateBtn = new Button { Text = "🚀 开始识别", FontSize = 12, HeightRequest = 34, CornerRadius = 8, BackgroundColor = Accent, TextColor = Colors.White };
 	private readonly Button _aiRetryBtn = new Button { Text = "🔁 让 AI 再试一次", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EAF1FF"), TextColor = Color.FromArgb("#1B3A8B"), IsVisible = false };
 	private readonly Button _aiWebViewBtn = new Button { Text = "🌐 内置浏览器读取", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
 	private readonly Button _aiRefreshBtn = new Button { Text = "🔄 重新抓取", FontSize = 11, HeightRequest = 32, CornerRadius = 8, BackgroundColor = Color.FromArgb("#EEF2F6"), TextColor = TitleColor };
@@ -162,11 +163,18 @@ public class ScrapeSourcePage : ContentPage
 			VerticalOptions = LayoutOptions.Center,
 			LineBreakMode = LineBreakMode.TailTruncation
 		}, 1, 0);
+		Button aiBtn = MakeBtn("🤖 AI 匹配", Color.FromArgb("#2F6BFF"), Colors.White);
+		aiBtn.HeightRequest = 32;
+		aiBtn.Padding = new Thickness(10, 0);
+		aiBtn.Clicked += delegate { OpenAiMatch(); };
 		Button add = MakeBtn("＋ 新增源", Color.FromArgb("#EAF1FF"), Color.FromArgb("#1B3A8B"));
 		add.HeightRequest = 32;
 		add.Padding = new Thickness(10, 0);
 		add.Clicked += delegate { OpenNewForm(); };
-		g.Add(add, 2, 0);
+		HorizontalStackLayout headBtns = new HorizontalStackLayout { Spacing = 6 };
+		headBtns.Children.Add(aiBtn);
+		headBtns.Children.Add(add);
+		g.Add(headBtns, 2, 0);
 		return g;
 	}
 
@@ -181,16 +189,7 @@ public class ScrapeSourcePage : ContentPage
 			StrokeShape = new RoundRectangle { CornerRadius = 9 },
 			Padding = new Thickness(10, 8)
 		};
-		string help =
-			"怎么配：\n" +
-			"① 单页（详情页）：只填「网址」+「正文正则」，正则里用 (?<value>…) 把要统计的值括起来。\n" +
-			"② 列表页（一页多条链接）：再填「列表正则」，用 (?<url>…) 取链接，可选 (?<title>…) 取标题；随后逐条详情抓正文。\n" +
-			"③ 常用正文正则：一肖 (?<period>\\d{1,4})\\s*期[^\\n]{0,30}(?:①肖|一肖)[^\\n]{0,20}(?<value>[鼠牛虎兔龙蛇马羊猴鸡狗猪])\n" +
-			"   号码 (?<value>\\d{2})　尾数 (?<value>[0-9,，]{7,})　文字 (?<value>[^\\n【】]{2,12})\n" +
-			"④ 正文截取（可选）：<div[^>]*class=[\"']content[\"'][^>]*>([\\s\\S]*?)</div>（必须 1 个括号分组）\n" +
-			"⑤ 配完先点「🧪 测试这条规则」验证；测试通过再保存。保存后回统计页选中这个来源即可抓取并存档。\n" +
-			"⑥ 内置源不能删，只能「禁用」；「↺ 恢复内置默认」会丢掉你在这条源上的修改。\n" +
-			"⑦ AI 生成的规则会记在「备注」里（时间 + 你的描述），以后抓不到时先看是不是页面改版了。";
+		string help = "填网址即可，AI 自动识别；也可手动填正则";
 		card.Content = new Label { Text = help, FontSize = 10, TextColor = Color.FromArgb("#35506F"), LineBreakMode = LineBreakMode.WordWrap };
 		return card;
 	}
@@ -872,6 +871,24 @@ public class ScrapeSourcePage : ContentPage
 		return u;
 	}
 
+	/// <summary>顶部「🤖 AI 匹配」：展开 AI 表单（网址必填，类型/名称与结果示例可选），开始识别后自动填表并测试。</summary>
+	private void OpenAiMatch()
+	{
+		try
+		{
+			_aiPanel.IsVisible = true;
+			_aiToggle.IsVisible = false;
+			if ((_aiWant.Text ?? "").Trim().Length == 0)
+			{
+				string k = (_kind.Text ?? "").Trim();
+				if (k.Length > 0) _aiWant.Text = k;
+			}
+			SetAiStatus("填网址（必填）；类型/名称、结果示例可选 → 点「🚀 开始识别」，AI 自动填好 4 个字段并测试。", false);
+			_ = _scroll.ScrollToAsync(_aiUrl, ScrollToPosition.Start, true);
+		}
+		catch { }
+	}
+
 	private void ApplyAiMode()
 	{
 		bool hasKey = ScrapeRuleAi.ApiKey.Length > 0;
@@ -909,6 +926,8 @@ public class ScrapeSourcePage : ContentPage
 			return;
 		}
 		string want = (_aiWant.Text ?? "").Trim();
+		string aiSample = (_aiSample.Text ?? "").Trim();
+		if (aiSample.Length > 0) want = (want.Length > 0 ? want + "\n" : "") + "结果示例：" + aiSample;
 		if (want.Length == 0)
 		{
 			SetAiStatus("先写一句「要抓什么」（例如：抓这个站的一肖，每期一个生肖）。", true);
@@ -987,6 +1006,19 @@ public class ScrapeSourcePage : ContentPage
 
 				// 通过：填表单 + 展示这一次的测试结果（不重复抓取）
 				FillFormFromCandidate(c, url, want);
+				try
+				{
+					string tip = (want ?? "").Trim();
+					if (tip.Length > 24) tip = tip.Substring(0, 24);
+					if (((_name.Text ?? "").Trim().Length == 0) && tip.Length > 0) _name.Text = tip;
+					if (((_kind.Text ?? "").Trim().Length == 0) && tip.Length > 0)
+					{
+						int dash = tip.IndexOf('-');
+						_kind.Text = dash > 0 ? tip.Substring(0, dash) : tip;
+					}
+					_ = _scroll.ScrollToAsync(_name, ScrollToPosition.Start, true);
+				}
+				catch { }
 				_aiResult.Text = report;
 				_aiResult.TextColor = Ok;
 				_aiResult.IsVisible = true;
